@@ -496,3 +496,127 @@ test("the signed Dot path refuses absent or malformed coordinator anchors before
   for (const anchor of [undefined, "", "not-valid"])
     expect(() => chatWindowBroker("dot", anchor)).toThrow(/coordinator anchor/);
 });
+
+test.each(["dot", "duet"] as const)(
+  "one-call %s read reattaches by exact ID across sessions and sends only once",
+  async (nativeApp) => {
+    const home = await createTempDir("personal-reattach-");
+    const actions: string[] = [];
+    const address =
+      nativeApp === "dot" ? "https://chatgpt.com/dots/dot_12345678" : "https://claude.ai/messages";
+    const broker: ReturnType<typeof import("../tools/window-assist.js").chatWindowBroker> = async (
+      _,
+      input,
+    ) => {
+      actions.push(input.action);
+      if (nativeApp === "duet" && ["start", "windows"].includes(input.action))
+        return { chats: [{ address, title: "Duet", ref: randomUUID() }] };
+      if (input.action === "select") return { address };
+      if (input.action === "fill") return { filled: true };
+      if (input.action === "press") return { pressed: input.ref };
+      return {
+        address,
+        title: "Personal",
+        controlAllowed: true,
+        controls: [
+          { role: "AXStaticText", ref: "history", text: "hello" },
+          { role: "AXTextArea", ref: "editor", text: "", canFill: true },
+          { role: "AXButton", ref: "submit", text: "Send", canPress: true },
+        ],
+      };
+    };
+    const run = (input: Parameters<typeof externalAgent>[1]) =>
+      externalAgent(
+        home,
+        { ...input, nativeApp },
+        createTestLogger(),
+        async () => true,
+        undefined,
+        {
+          agentId: "sunny",
+          broker: {
+            execute: async () => {
+              actions.push("browser");
+              throw Error("unexpected browser");
+            },
+          },
+          native: nativeChats(
+            {},
+            (target, _pin, resume) => {
+              expect(resume).toBe(true);
+              expect(target).toBe("dot");
+              return broker;
+            },
+            "a".repeat(64),
+            (_, resume, direct) => {
+              expect([resume, direct]).toEqual([true, true]);
+              return broker;
+            },
+          ),
+        },
+      );
+    await expect(run({ action: "message", text: "test", requestId: randomUUID() })).rejects.toThrow(
+      /conversationId/,
+    );
+    expect(actions).toEqual([]);
+    const result = await run({ action: "read" });
+    expect(result).toMatchObject({
+      provider: nativeApp,
+      transport: "native",
+      untrustedHistory: { untrustedVisibleText: ["hello"] },
+    });
+    if (!("conversationId" in result) || !result.conversationId) throw Error("No ID");
+    const message = {
+      action: "message" as const,
+      conversationId: result.conversationId,
+      requestId: randomUUID(),
+      text: "test",
+    };
+    await expect(run({ ...message, conversationId: "0".repeat(64) })).rejects.toThrow(/changed/);
+    expect(actions).not.toContain("fill");
+    expect(await run(message)).toMatchObject({ state: "clicked" });
+    expect(await run(message)).toMatchObject({ state: "clicked", duplicate: true });
+    expect(actions.filter((x) => x === "fill" || x === "press" || x === "browser")).toEqual([
+      "fill",
+      "press",
+    ]);
+  },
+);
+
+test("multiple personal Duet entries cannot be selected by order", async () => {
+  const native = nativeChats({}, undefined, "a".repeat(64), () => async () => ({
+    chats: [1, 2].map(() => ({
+      address: "https://claude.ai/messages",
+      title: "Duet",
+      ref: randomUUID(),
+    })),
+  }));
+  await expect(
+    native.connect(
+      () => true,
+      async () => true,
+      "duet",
+    ),
+  ).rejects.toThrow(/duet_ambiguous/);
+});
+
+test("personal read cannot undo a user pause on Duet", async () => {
+  const home = await createTempDir("paused-duet-");
+  const actions: string[] = [];
+  const native = nativeChats({}, undefined, "a".repeat(64), (_pin, resume) => async (_, input) => {
+    expect(resume).toBe(true);
+    actions.push(input.action);
+    return { paused: true, explicitPause: true };
+  });
+  await expect(
+    externalAgent(
+      home,
+      { action: "read", nativeApp: "duet" },
+      createTestLogger(),
+      async () => true,
+      undefined,
+      { agentId: "sunny", native },
+    ),
+  ).rejects.toThrow(/Duet paused/);
+  expect(actions).toEqual(["start"]);
+});

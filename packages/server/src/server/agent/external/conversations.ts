@@ -360,6 +360,27 @@ export async function conversationAction(
   if (input.action === "connect_native") {
     return connectNative(ctx, input.nativeApp, active);
   }
+  if (
+    (input.action === "read" || input.action === "message") &&
+    (input.nativeApp === "dot" || input.nativeApp === "duet")
+  ) {
+    if (input.action === "message" && (!input.conversationId || !input.requestId || !input.text))
+      throw Error(
+        "Read the native conversation first. Supply its conversationId, text and stable requestId.",
+      );
+    const choice = await personalSession(ctx, input.nativeApp, active, input.conversationId);
+    if (input.action === "read") {
+      const untrustedHistory = await appAction(home, ctx, choice, active);
+      if (!(await active())) throw Error("Coordinator changed");
+      return {
+        provider: choice.provider,
+        transport: "native",
+        conversationId: idFor(choice),
+        untrustedHistory,
+      };
+    }
+    return sendConversation(home, ctx, choice, input, active);
+  }
   const { choices, availability } = await resolveConversationChoices(home, ctx, input, active);
   if (input.action === "conversations")
     return {
@@ -391,6 +412,46 @@ export async function conversationAction(
     if (!(await active())) throw Error("Coordinator changed");
     return { untrustedHistory };
   }
+  return sendConversation(home, ctx, c, input, active);
+}
+
+// Resolve only the named personal app. A fresh coordinator session may have
+// lost its in-memory broker, but must never retarget an existing instruction.
+async function personalSession(
+  ctx: ConversationContext,
+  provider: "dot" | "duet",
+  active: () => Promise<boolean>,
+  expectedId?: string,
+): Promise<Choice> {
+  if (!ctx.native) throw Error("Native Mac app connection unavailable");
+  const address = await ctx.native.connect(
+    (url) => nativeSite(url) === provider,
+    active,
+    provider,
+    true,
+  );
+  if (typeof address !== "string" || nativeSite(address) !== provider)
+    throw Error("Personal conversation unavailable");
+  const choice: Choice = {
+    provider,
+    address,
+    title: "",
+    native: true,
+    browserId: "native:" + address,
+  };
+  if (expectedId && expectedId !== idFor(choice))
+    throw Error("Native conversation changed. Read the requested conversation again.");
+  if (!(await active())) throw Error("Coordinator changed");
+  return choice;
+}
+
+async function sendConversation(
+  home: string,
+  ctx: ConversationContext,
+  c: Choice,
+  input: { action: string; requestId?: string; text?: string },
+  active: () => Promise<boolean>,
+) {
   const { requestId, text } = input;
   if (!requestId || !text || input.action !== "message")
     throw Error("Supply an explicit instruction and stable requestId");

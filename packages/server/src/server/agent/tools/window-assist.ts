@@ -30,10 +30,14 @@ type Input = z.infer<typeof windowInput>;
 function desktopArgs(pin?: string) {
   return pin ? ["--desktop", pin] : [];
 }
-export function chatWindowBroker(target?: "dot" | "duet" | "claude" | "chatgpt", pin?: string) {
+export function chatWindowBroker(
+  target?: "dot" | "duet" | "claude" | "chatgpt",
+  pin?: string,
+  resume = false,
+) {
   if (target === "dot") {
     if (!pin || !/^[a-f0-9]{64}$/.test(pin)) throw Error("Missing active coordinator anchor");
-    return windowBroker(() => launch(pin, true, "dot-app"), null);
+    return windowBroker(() => launch(pin, true, resume ? "dot-resume" : "dot-app"), null);
   }
   return windowBroker(() => launch(undefined, true, target), null);
 }

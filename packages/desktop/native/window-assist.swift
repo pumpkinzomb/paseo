@@ -24,7 +24,8 @@ func string(_ node: AXUIElement, _ key: String) -> String {
 let directDuet = CommandLine.arguments.count == 3 && ["--duet-app","--duet-resume"].contains(CommandLine.arguments[1])
 let resumeClaude = CommandLine.arguments.count == 3 && ["--claude-resume","--duet-resume"].contains(CommandLine.arguments[1])
 let claudeApp = directDuet || resumeClaude || (CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--claude-app")
-let directDot = CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--dot-app"
+let resumeDot = CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--dot-resume"
+let directDot = resumeDot || (CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--dot-app")
 let conversationOnly = directDot || claudeApp || CommandLine.arguments.dropFirst().first == "--conversation"
 let duetHome = "https://claude.ai/messages"
 func documentURL(_ node: AXUIElement, _ key: String) -> String? {
@@ -213,7 +214,8 @@ func hasGrant(_ store: UserDefaults, _ scope: String, _ pin: String) -> Bool {
 }
 let prefs = UserDefaults(suiteName: "sh.paseo.local.desktop-control")!
 let owner = (globalControl || claudeApp || directDot) ? CommandLine.arguments[2] : ""
-let pausedKey = "NekoClaudePaused.v1"
+let dotPausedKey = "NekoDotPaused.v1"
+let pausedKey = directDot ? dotPausedKey : "NekoClaudePaused.v1"
 let pendingKey = "NekoControlRequest.v1"
 func authorized() -> Bool {
   hasGrant(prefs, requestScope, owner)
@@ -238,7 +240,7 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access
     let dot = action == "open-dot"
     let id = dot ? "com.openai.codex" : "com.anthropic.claudefordesktop"
     func probe() -> String {
-      if !dot && prefs.bool(forKey:pausedKey) { return "paused" }
+      if prefs.bool(forKey:dot ? dotPausedKey : pausedKey) { return "paused" }
       guard trusted && (prefs.string(forKey:desktopKey) != nil || prefs.string(forKey:dot ? dotKey : claudeKey) != nil) else { return "access" }
       var results = [String]()
       for program in NSRunningApplication.runningApplications(withBundleIdentifier:id) {
@@ -288,7 +290,7 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access
       guard trusted else { end("Accessibility required") }
       guard let scope = req["scope"], let key = grantKey(scope) else { end("Invalid permission") }
       prefs.set(req["pin"], forKey:key)
-      if scope != "dot" { prefs.removeObject(forKey: pausedKey) }
+      prefs.removeObject(forKey: scope == "dot" ? dotPausedKey : pausedKey)
     }
     prefs.removeObject(forKey: pendingKey)
   } else if action == "revoke-dot" || action == "revoke-claude" {
@@ -296,7 +298,7 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access
     prefs.removeObject(forKey:scope == "dot" ? dotKey : claudeKey)
     if pending()?["scope"] == scope { prefs.removeObject(forKey:pendingKey) }
   } else if action == "revoke" {
-    for key in [desktopKey, claudeKey, dotKey, pendingKey, pausedKey] { prefs.removeObject(forKey: key) }
+    for key in [desktopKey, claudeKey, dotKey, pendingKey, pausedKey, dotPausedKey] { prefs.removeObject(forKey: key) }
   } else if action != "status" { end("Unknown access action") }
   let req = pending()
   var captureAvailable = false
@@ -319,8 +321,12 @@ if globalControl || claudeApp || directDot {
 }
 // Only an explicit connect_native reaches --dot-app. Passive discovery stays silent.
 let needsGrant = (globalControl || claudeApp || directDot) && !authorized()
+if resumeDot {
+  guard trusted && !needsGrant else { end("dot_access_required: Use connect_native to grant Dot access.") }
+  if prefs.bool(forKey: pausedKey) { end("Dot paused. Use connect_native to reconnect explicitly.") }
+}
 if !trusted || needsGrant {
-  guard !resumeClaude else { end("Permission unavailable") }
+  guard !resumeClaude && !resumeDot else { end("Permission unavailable") }
   let id = UUID().uuidString
   if needsGrant {
     guard pending() == nil else { end("Mac control setup already open") }
@@ -387,6 +393,7 @@ if directDot {
   guard !hasDuetDialog(match.0) else {end("dot_dialog_open: The chat is covered by a dialog.")}
   window = match.0
   windowName = "ChatGPT · Dot"
+  if !resumeDot { prefs.removeObject(forKey: pausedKey) }
   attachedDot = match.1
   hasWindow = true
   canPress = true
@@ -514,7 +521,7 @@ final class Revoke: NSObject {
   }
 }
 let revoker = Revoke()
-if claudeApp {
+if claudeApp || directDot {
   stop.target = revoker
   stop.action = #selector(Revoke.pause)
 }
@@ -823,13 +830,15 @@ var refs = [String: Item]()
     }
     end("claude_address_unconfirmed: Claude 대화 주소를 확인할 수 없습니다.")
   }
+  static func uniqueDuetWindow() -> AXUIElement? {
+    let matches = windowList().filter { chatAddress($0.0) == duetHome }
+    guard matches.count <= 1 else { end("duet_ambiguous: Multiple Duet windows are open.") }
+    return matches.first?.0
+  }
   static func indexDuet() {
     refs.removeAll()
     draft = nil
-    if chatAddress(window) != duetHome,
-      let target = windowList().first(where: { chatAddress($0.0) == duetHome }) {
-      window = target.0
-    }
+    if let target = uniqueDuetWindow() { window = target }
     guard let address = chatAddress(window) else { end("Claude window unavailable") }
     boundChat = address
     let link = address == duetHome ? nil : sidebar(duetOnly:true).first?.0
@@ -879,6 +888,9 @@ var refs = [String: Item]()
     guard let (address, _, _) = chats[ref] else { end("Claude 목록을 새로 고쳐 주세요.") }
     refs.removeAll()
     draft = nil
+    if address == duetHome, let target = uniqueDuetWindow(), !CFEqual(target, window) {
+      end("Duet window changed. Refresh the conversation.")
+    }
     if chatAddress(window) != address {
       if minimized(window) { end("Open the requested chat before minimizing Claude.") }
       if address == duetHome && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.anthropic.claudefordesktop" {
@@ -905,11 +917,12 @@ var refs = [String: Item]()
       let action = input["action"]
     else { end("Invalid request") }
     if (globalControl || claudeApp || directDot) && !authorized() { end("Mac 제어 허용이 해제되었습니다.") }
-    if claudeApp && action == "stop" {
+    if (claudeApp || directDot) && action == "stop" {
       prefs.set(true, forKey: pausedKey)
       send(["stopped": true])
       exit(0)
     }
+    if directDot && prefs.bool(forKey: pausedKey) { end("Dot paused.") }
     if claudeApp && prefs.bool(forKey: pausedKey) { end("Claude 연결이 중지되었습니다.") }
     if claudeApp && action == "duet" { indexDuet(); return }
     if claudeApp && action == "windows" { indexClaude(allowNavigation: input["catalog"] == "explicit"); return }
@@ -1010,7 +1023,7 @@ Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
     // Checking the entire Electron tree on every idle tick can consume most of
     // a core. collect, fill and press each revalidate the bound conversation.
     if directDot {
-      if !authorized() || !AXIsProcessTrusted() || attr(window,kAXRoleAttribute) == nil {exit(0)}
+      if prefs.bool(forKey: pausedKey) || !authorized() || !AXIsProcessTrusted() || attr(window,kAXRoleAttribute) == nil {exit(0)}
       return
     }
     if claudeApp && (prefs.bool(forKey: pausedKey) || attr(window, kAXRoleAttribute) == nil) { exit(0) }

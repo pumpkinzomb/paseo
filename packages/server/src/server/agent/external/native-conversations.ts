@@ -28,9 +28,16 @@ interface Route {
   anchor?: string;
   busy: boolean;
 }
+const isPersonalTarget = (target?: string): target is "dot" | "duet" =>
+  target === "dot" || target === "duet";
 const reuseScope = (target: string) => (target === "dot" ? "dot" : undefined);
 const sessions = new WeakMap<object, Map<string, Route>>();
 const requiresTarget = (target?: string, pin?: string) => !target && !!pin;
+function missingClaudeChat(resume: boolean, stopped: boolean) {
+  if (!resume) return "Claude connected. No matching sidebar chat. Check conversations.";
+  if (stopped) return "Duet paused. Reconnect explicitly with connect_native.";
+  return "Duet unavailable. Check the Claude window and Mac access.";
+}
 const paused = new WeakMap<object, string>();
 const claudeSessions = new WeakMap<
   object,
@@ -93,6 +100,7 @@ export function nativeChats(
       const chats = duetOnly
         ? catalogRows.filter((item) => item.address === "https://claude.ai/messages")
         : catalogRows;
+      if (duetOnly && chats.length > 1) throw Error("duet_ambiguous: Multiple Duet conversations");
       paused.delete(owner);
       if (!duetOnly) state.entries.clear();
       else state.entries.delete("https://claude.ai/messages");
@@ -127,28 +135,30 @@ export function nativeChats(
     valid: (url: string) => boolean,
     active: Active,
     target?: "dot" | "duet" | "chatgpt" | "claude",
+    resume?: boolean,
   ) {
     if (!(await active())) throw Error("Coordinator changed");
     if (requiresTarget(target, pin)) throw Error("Specify nativeApp claude, duet, chatgpt or dot");
     if (["claude", "duet"].includes(target ?? "")) {
       if (pin) {
-        const entries = await refreshClaude(true, target === "duet");
+        const entries = await refreshClaude(!resume, target === "duet");
         if (!(await active())) throw Error("Coordinator changed");
         if (target === "claude" && entries.length)
           return { scope: "claude-app" as const, count: entries.length };
         const selected = entries.find((item) => valid(item.address));
-        if (!selected)
-          throw Error("Claude connected. No matching sidebar chat. Check conversations.");
+        if (!selected) throw Error(missingClaudeChat(Boolean(resume), paused.get(owner) === pin));
         return selected.address;
       }
       if (open === chatWindowBroker) throw Error("Missing active coordinator anchor");
     }
-    if (target === "dot" || target === "duet") {
+    if (isPersonalTarget(target)) {
       const linked = (await list(reuseScope(target))).filter((item) => valid(item.address));
-      if (linked.length === 1 && (await active())) return linked[0].address;
+      if (!(await active())) throw Error("Coordinator changed");
+      if (linked.length > 1) throw Error("Multiple personal conversations connected");
+      if (linked.length === 1) return linked[0].address;
     }
     if (routes.size >= 8) throw Error("Disconnect an old chat first");
-    const broker = open(target, pin);
+    const broker = open(target, pin, resume);
     try {
       const s = snapshot.parse(await broker(owner, { action: "start" }));
       if (!valid(s.address) || !(await active()))
@@ -288,6 +298,11 @@ export function nativeChats(
     const route = routes.get(address);
     if (route?.anchor && route.anchor !== pin) throw Error("Coordinator changed");
     if (!route || route.busy) throw Error("Refresh connected conversations");
+    if (pin && address.startsWith("https://chatgpt.com/dots/")) {
+      routes.delete(address);
+      await route.broker(owner, { action: "stop" }, undefined, true);
+      return;
+    }
     await close(route);
   }
   function hasDot(matches: (address: string) => boolean) {
