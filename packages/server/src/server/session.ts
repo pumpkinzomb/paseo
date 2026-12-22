@@ -43,10 +43,7 @@ import {
 import { issueOwnerTaskStorageAdmission } from "./owner-task-storage-admission.js";
 import { reassignWorkspaceFolder } from "./workspace-folder-reassignment.js";
 import { manageProjectStorage, projectStorageError } from "./project-storage-locations.js";
-import {
-  ensureAutonomousTaskDependencies,
-  persistedAutonomousDependencyFailure,
-} from "./autonomous-task-dependencies.js";
+import { ensureAutonomousTaskDependencies } from "./autonomous-task-dependencies.js";
 import { buildWorktreeSetupDetail } from "./worktree-bootstrap.js";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -7701,7 +7698,7 @@ export class Session {
         case "dependencies": {
           if (!this.authorization.allowsPermission("workspace.write"))
             throw Error("Workspace write access required");
-          return this.ensureTaskDependencies(op.agentId, undefined, op.recheck);
+          return this.ensureTaskDependencies(op.agentId);
         }
         case "inspect":
           return {
@@ -13746,17 +13743,12 @@ export class Session {
   }
 
   /** The target is resolved on this host. No caller-supplied checkout path. */
-  public async ensureTaskDependencies(
-    targetAgentId: string,
-    signal?: AbortSignal,
-    recheck?: boolean,
-  ) {
+  public async ensureTaskDependencies(targetAgentId: string, signal?: AbortSignal) {
     // After restart a registered worker may have no provider runtime. Resolve the
     // target without waking it, and refresh its binding outside registry locks.
     let storedTarget: Awaited<ReturnType<AgentStorage["get"]>> = null;
     return ensureAutonomousTaskDependencies({
-      ...(await this.taskDependencyOptions()),
-      recheck,
+      ...this.taskDependencyOptions(),
       signal,
       refreshScope: async () => {
         const live = this.agentManager.getAgent(targetAgentId);
@@ -13775,24 +13767,14 @@ export class Session {
     });
   }
 
-  private async taskDependencyOptions(): Promise<
-    Omit<Parameters<typeof ensureAutonomousTaskDependencies>[0], "scope">
+  private taskDependencyOptions(): Omit<
+    Parameters<typeof ensureAutonomousTaskDependencies>[0],
+    "scope"
   > {
-    // Signed desktop builds can replace the packaged scripts without changing semver.
-    // Use the physical bundle metadata outside Electron's virtual asar filesystem.
-    const bundle = fileURLToPath(import.meta.url).match(
-      /^(.+\.app\/Contents)\/Resources\/app\.asar\//,
-    );
-    const build = bundle ? await stat(join(bundle[1], "Info.plist")).catch(() => null) : null;
-    const setupVersion = build
-      ? `${this.taskDaemonVersion}:${build.ino}:${build.mtimeMs}`
-      : this.taskDaemonVersion;
     return {
       serverId: this.serverId ?? "",
       registry: this.workspaceRegistry,
       runtime: this.workspaceSetupRuntime,
-      setupVersion,
-      recipeAuthority: (record) => this.taskRecipeAuthority(record, true),
       admit: (workspaceId) =>
         this.agentManager.taskFinalizationGate.admitAutonomousSetup(workspaceId),
       prepare: (workspaceId, setupSignal, validateScope) =>
@@ -14048,26 +14030,19 @@ export class Session {
           }),
         recheckTaskDependencies: async ({ workspaceId, cwd }) =>
           ensureAutonomousTaskDependencies({
-            ...(await this.taskDependencyOptions()),
+            ...this.taskDependencyOptions(),
             scope: () => ({ workspaceId, cwd }),
-            recheck: true,
           }),
         canFinishIssuedTaskSetup: (workspace) =>
           canFinishIssuedNativeTaskSetup({
             workspace,
             serverId: this.serverId,
-            status:
-              this.workspaceSetupObservation.get(workspace.workspaceId)?.status ??
-              (persistedAutonomousDependencyFailure(workspace) ? "failed" : undefined),
             running: this.workspaceSetupRuntime.isRunning(workspace.workspaceId),
           }),
         canRetryTaskSetup: (workspace) =>
           canRetryNativeTaskSetup({
             workspace,
             serverId: this.serverId,
-            status:
-              this.workspaceSetupObservation.get(workspace.workspaceId)?.status ??
-              (persistedAutonomousDependencyFailure(workspace) ? "failed" : undefined),
             running: this.workspaceSetupRuntime.isRunning(workspace.workspaceId),
           }),
         prepareTaskDependencies: (workspaceId, signal, allowProjectAutomaticDonor) =>

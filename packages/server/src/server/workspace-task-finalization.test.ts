@@ -2728,12 +2728,11 @@ it("lets the owner finish only an exact idle issued project preparation", async 
     sourceWorkspaceId: configured!.sourceWorkspaceId,
   });
   const record = (await f.registry.get("task"))!;
-  const allows = (workspace = record, running = false, status?: string) =>
-    canFinishIssuedNativeTaskSetup({ workspace, serverId: "host", status, running });
+  const allows = (workspace = record, running = false) =>
+    canFinishIssuedNativeTaskSetup({ workspace, serverId: "host", running });
   expect(allows()).toBe(true);
   expect(allows({ ...record, creatorAgent: undefined })).toBe(true);
   expect(allows(record, true)).toBe(false);
-  expect(allows(record, false, "running")).toBe(false);
   expect(allows({ ...record, archivedAt: new Date().toISOString() })).toBe(false);
   expect(
     allows({ ...record, managedDependencyPreparation: { ...preparation, projectId: "wrong" } }),
@@ -2751,12 +2750,10 @@ it("explicit native setup retry preserves active writer and foreign host guards 
   const { issueTaskDependencyPreparation } = await import("./workspace-managed-dependencies.js");
   const preparation = await issueTaskDependencyPreparation(f.registry, "host", "task");
   const record = (await f.registry.get("task"))!;
-  const retry = (workspace = record, status = "failed", running = false) =>
-    canRetryNativeTaskSetup({ workspace, serverId: "host", status, running });
+  const retry = (workspace = record, running = false) =>
+    canRetryNativeTaskSetup({ workspace, serverId: "host", running });
   expect(retry()).toBe(true);
-  expect(retry(record, "blocked")).toBe(true);
-  expect(retry(record, "completed")).toBe(false);
-  expect(() => retry(record, "failed", true)).toThrow("still running");
+  expect(() => retry(record, true)).toThrow("still running");
   expect(() =>
     retry({ ...record, managedDependencyPreparation: { ...preparation, writerState: "unknown" } }),
   ).toThrow("closure is unconfirmed");
@@ -2772,7 +2769,6 @@ it("explicit native setup retry preserves active writer and foreign host guards 
     canRetryNativeTaskSetup({
       workspace: { ...record, creatorAgent: undefined },
       serverId: undefined,
-      status: "failed",
       running: false,
     }),
   ).toBe(false);

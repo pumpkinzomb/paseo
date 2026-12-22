@@ -511,6 +511,19 @@ async function finishIssuedTaskSetup(
   await dependencies.emitWorkspaceUpdateForWorkspaceId(workspaceId);
 }
 
+async function dependencySetupAction(
+  workspace: PersistedWorkspaceRecord,
+  dependencies: HandleWorkspaceSetupRunRequestDependencies,
+) {
+  if (workspace.managedDependencyPreparation)
+    return workspace.managedDependencyPreparation.state === "prepared" ? "verify" : null;
+  const commands = await getWorktreeSetupCommands({
+    repoRoot: workspace.cwd,
+    projectConfigStore: dependencies.projectConfigStore,
+  });
+  return commands.length === 0 ? "prepare" : null;
+}
+
 export async function handleWorkspaceSetupRunRequest(
   dependencies: HandleWorkspaceSetupRunRequestDependencies,
   request: Extract<SessionInboundMessage, { type: "workspace.setup.run.request" }>,
@@ -522,15 +535,19 @@ export async function handleWorkspaceSetupRunRequest(
     }
     const consent = await dependencies.clearAutomationBlock(request.workspaceId);
     const finishIssued = !consent && dependencies.canFinishIssuedTaskSetup?.(workspace) === true;
-    const started = consent || finishIssued || dependencies.canRetryTaskSetup?.(workspace) === true;
-    // An empty bootstrap cannot repair a failed dependency claim. The dependency
-    // runtime owns admission and progress, so do not start another setup around it.
-    if (
-      started &&
+    const requested =
+      consent || finishIssued || dependencies.canRetryTaskSetup?.(workspace) === true;
+    // Select the phase from the current project configuration, never from
+    // the previous setup result. The dependency runtime owns its own admission.
+    const action =
+      requested &&
       !consent &&
-      !workspace.managedDependencyPreparation &&
-      persistedAutonomousDependencyFailure(workspace)
-    ) {
+      !finishIssued &&
+      (await dependencySetupAction(workspace, dependencies));
+    let started = requested;
+    if (action) {
+      // Revalidating an existing receipt does not start an installation.
+      started = action === "prepare";
       if (!dependencies.recheckTaskDependencies)
         throw new Error("Task dependency recheck is unavailable");
       const result = await dependencies.recheckTaskDependencies(workspace);
@@ -541,7 +558,7 @@ export async function handleWorkspaceSetupRunRequest(
         finishIssuedTaskSetup(dependencies, workspace, signal),
       );
       await dependencies.emitWorkspaceUpdateForWorkspaceId(request.workspaceId);
-    } else if (started) {
+    } else if (requested) {
       const worktree: WorktreeConfig = {
         worktreePath: workspace.worktreeRoot ?? workspace.cwd,
         branchName: workspace.branch ?? "",

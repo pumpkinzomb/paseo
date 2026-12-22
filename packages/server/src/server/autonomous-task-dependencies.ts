@@ -50,7 +50,7 @@ export function persistedAutonomousDependencyFailure(
   if (recovery.failure) return blocked(recovery.failure.code, recovery.failure.error);
   return blocked(
     "autonomous_retry_interrupted",
-    "Task dependency preparation: the automatic retry was interrupted or never confirmed. Its quota was not reset. Inspect setup before retrying the same task.",
+    "Task dependency preparation: the automatic retry was interrupted or never confirmed. Check the current workspace before resuming.",
   );
 }
 
@@ -73,14 +73,9 @@ interface EnsureOptions {
     error: string | null,
   ) => void;
   log?: (error: unknown) => void;
-  setupVersion?: string;
-  recheck?: boolean;
   maxWaitMs?: number;
   signal?: AbortSignal;
-  recipeAuthority?: (record: PersistedWorkspaceRecord) => string | undefined;
 }
-
-type RetryOptions = EnsureOptions & { recheckAttempt?: string };
 
 function setupFailure(error: unknown): Blocked {
   if (error instanceof TaskDependencySetupError) return blocked(error.code, error.message);
@@ -143,13 +138,13 @@ function writerUnconfirmed(record: PersistedWorkspaceRecord) {
   );
 }
 
-async function checkCandidate(record: PersistedWorkspaceRecord, options: RetryOptions) {
+async function checkCandidate(record: PersistedWorkspaceRecord, options: EnsureOptions) {
   try {
     await taskDependencyIdentity(record, options.serverId);
     if (await hasEntry(path.join(record.cwd, ".managed-dependency-setup.lock")))
       return writerFailure();
     if (
-      canRevalidateFailure(record, options) &&
+      !record.managedDependencyPreparation &&
       (await hasEntry(path.join(record.cwd, "node_modules")))
     )
       return blocked(
@@ -188,63 +183,21 @@ async function verifyPrepared(
   }
 }
 
-// A failed import may have happened before any writer was issued. Re-run the
-// normal preparation gate once after a host upgrade, including pre-version records.
-// Interrupted claims and issued writers must never be reopened by this path.
-function canRevalidateFailure(
-  record: PersistedWorkspaceRecord,
-  options: RetryOptions,
-  authority = options.recipeAuthority?.(record),
-) {
-  const recovery = record.autonomousDependencyRecovery;
-  if (!recovery?.failure || record.managedDependencyPreparation || record.externalOwnerTaskOrigin)
-    return false;
-  const code = recovery.failure.code;
-  // Only the failure observed at the start of an explicit request is eligible.
-  // A waiter must not spend a second retry after joining another request.
-  if (
-    options.recheckAttempt === recovery.attemptId &&
-    [
-      "setup_unavailable",
-      "setup_module_missing",
-      "recipe_unavailable",
-      "donor_invalid",
-      "donor_path_unavailable",
-      "disk_reserve",
-      "setup_timeout",
-      "setup_canceled",
-      "filesystem_permission",
-      "inputs_changed",
-      "prior_tree",
-      "nested_project",
-    ].includes(code)
-  )
-    return true;
-  if (code === "setup_unavailable" || code === "setup_module_missing") {
-    return Boolean(options.setupVersion && recovery.setupVersion !== options.setupVersion);
-  }
-  return Boolean(
-    authority &&
-    ["project_mismatch", "recipe_unavailable", "nested_project"].includes(code) &&
-    recovery.recipeAuthority !== authority,
-  );
-}
-
 async function runRetry(
-  options: RetryOptions,
+  options: EnsureOptions,
   workspaceId: string,
   match: Match,
+  observedAttempt: string | undefined,
   signal: AbortSignal,
 ) {
   await refreshTarget(options);
   const attemptId = randomUUID();
   let claimed = false;
   const row = await options.registry.update(workspaceId, (latest) => {
-    const authority = match(latest) ? options.recipeAuthority?.(latest) : undefined;
     if (
       !match(latest) ||
       finalizing(latest) ||
-      (latest.autonomousDependencyRecovery && !canRevalidateFailure(latest, options, authority)) ||
+      latest.autonomousDependencyRecovery?.attemptId !== observedAttempt ||
       latest.managedDependencyPreparation?.state === "prepared" ||
       writerUnconfirmed(latest)
     )
@@ -255,8 +208,6 @@ async function runRetry(
       autonomousDependencyRecovery: {
         attemptId,
         startedAt: new Date().toISOString(),
-        ...(options.setupVersion ? { setupVersion: options.setupVersion } : {}),
-        ...(authority ? { recipeAuthority: authority } : {}),
       },
     };
   });
@@ -300,11 +251,16 @@ async function runRetry(
   }
 }
 
-function startRetry(options: RetryOptions, workspaceId: string, match: Match) {
+function startRetry(
+  options: EnsureOptions,
+  workspaceId: string,
+  match: Match,
+  observedAttempt: string | undefined,
+) {
   try {
     options.runtime.start(
       workspaceId,
-      (signal) => runRetry(options, workspaceId, match, signal),
+      (signal) => runRetry(options, workspaceId, match, observedAttempt, signal),
       () => options.admit(workspaceId),
     );
   } catch (error) {
@@ -324,17 +280,6 @@ function currentBlocker(record: PersistedWorkspaceRecord) {
   return null;
 }
 
-function retryForObservation(
-  options: EnsureOptions,
-  record: PersistedWorkspaceRecord,
-  index: number,
-): RetryOptions {
-  const recovery = record.autonomousDependencyRecovery;
-  if (index === 0 && options.recheck && recovery?.failure)
-    return { ...options, recheckAttempt: recovery.attemptId };
-  return options;
-}
-
 export async function ensureAutonomousTaskDependencies(options: EnsureOptions): Promise<Result> {
   await refreshTarget(options);
   const initial = options.scope();
@@ -345,6 +290,9 @@ export async function ensureAutonomousTaskDependencies(options: EnsureOptions): 
   const wait = () => options.runtime.wait(workspaceId, until - Date.now(), options.signal);
   const deadlineReached = () => options.signal?.aborted || Date.now() >= until;
   // Wait once for ordinary creation and once (with the same total budget) for our retry.
+  // Only this request's participation in a live run consumes its attempt.
+  // Earlier results are diagnostic, even after a daemon restart.
+  let joined = false;
   for (let index = 0; index < 3; index++) {
     const record = await options.registry.get(workspaceId);
     await refreshTarget(options);
@@ -352,24 +300,29 @@ export async function ensureAutonomousTaskDependencies(options: EnsureOptions): 
     const blocker = currentBlocker(record);
     if (blocker) return blocker;
     if (options.runtime.isRunning(workspaceId)) {
+      joined ||= options.runtime.isAutonomousSetup(workspaceId);
       if (!(await wait())) return preparing;
       continue;
     }
     if (record.managedDependencyPreparation?.state === "prepared")
       return verifyPrepared(options, workspaceId, match);
     if (writerUnconfirmed(record)) return writerFailure();
-    const retry = retryForObservation(options, record, index);
-    const persisted = persistedAutonomousDependencyFailure(record);
-    if (persisted && !canRevalidateFailure(record, retry)) return persisted;
+    if (joined) return persistedAutonomousDependencyFailure(record) ?? preparing;
     if (deadlineReached()) return preparing;
 
     // Scope and exact worktree registration must be checked before claiming work.
-    const failure = await checkCandidate(record, retry);
+    const failure = await checkCandidate(record, options);
     if (failure) return failure;
     if (deadlineReached()) return preparing;
     await refreshTarget(options);
-    const admissionFailure = startRetry(retry, workspaceId, match);
+    const admissionFailure = startRetry(
+      options,
+      workspaceId,
+      match,
+      record.autonomousDependencyRecovery?.attemptId,
+    );
     if (admissionFailure) return admissionFailure;
+    joined = true;
     if (!(await wait())) return preparing;
   }
   return preparing;

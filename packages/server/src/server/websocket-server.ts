@@ -1803,8 +1803,8 @@ export class VoiceAssistantWebSocketServer {
     }));
   }
 
-  public ensureTaskDependencies(callerAgentId: string, signal?: AbortSignal, recheck?: boolean) {
-    return this.taskCompletionSession().ensureTaskDependencies(callerAgentId, signal, recheck);
+  public ensureTaskDependencies(callerAgentId: string, signal?: AbortSignal) {
+    return this.taskCompletionSession().ensureTaskDependencies(callerAgentId, signal);
   }
 
   public async prepareTaskDependencies(workspaceId: string, signal: AbortSignal) {

@@ -2431,9 +2431,9 @@ async function assemblePaseoDaemon({
       daemonConfigStore.get().usage?.enabled === false
         ? Promise.resolve([])
         : pluginRuntime.listUsageReports({ agentId }),
-    ensureTaskDependencies: (agentId, signal, recheck) => {
+    ensureTaskDependencies: (agentId, signal) => {
       if (!wsServer) throw new Error("Task dependency setup is unavailable");
-      return wsServer.ensureTaskDependencies(agentId, signal, recheck);
+      return wsServer.ensureTaskDependencies(agentId, signal);
     },
     changeRequestWatches,
     agentSubscriptions: () => agentSubscriptions,

@@ -573,15 +573,10 @@ pnpm, other package managers, externally enrolled workspaces, custom installers,
 and missing offline packages require a separately reviewed preparation path.
 It does not change a project's lockfile or package manager.
 
-A host update allows one fresh check of a previous setup failure or missing
-setup module before a writer was issued. Changes to the project's recipe
-also allow a fresh check of project mismatches and missing recipes. After
-repairing a pre-install problem on the same host, call `ensure_task_dependencies`
-with `recheck: true` once. Concurrent requests join the running attempt.
-Manual workspace setup retries the same dependency phase for these failed tasks.
-An empty bootstrap cannot mark a failed dependency check complete.
-Interrupted claims, unconfirmed writers, existing trees and receipts stay
-protected.
+Each call to `ensure_task_dependencies` checks the current workspace.
+Previous results are diagnostic only. Concurrent requests share a live attempt.
+Manual workspace setup uses the dependency check for a registered task with no
+bootstrap commands. Active writers, existing trees and receipts stay protected.
 
 For `nested_project`, verify the selected task-local package's tools and lockfile.
 Follow that package's documented workflow when no managed receipt is required.

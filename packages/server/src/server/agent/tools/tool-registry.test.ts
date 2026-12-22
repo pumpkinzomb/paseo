@@ -910,14 +910,13 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
         }
         const setup = await client.callTool({
           name: "ensure_task_dependencies",
-          arguments: { agentId: target, recheck: true },
+          arguments: { agentId: target },
         });
         expect(setup.isError, JSON.stringify(setup)).not.toBe(true);
         const completed = await client.callTool({ name: "complete_task", arguments: task });
         expect(completed.isError, JSON.stringify(completed)).not.toBe(true);
       }
       expect(prepare).toHaveBeenCalledTimes(2);
-      expect(prepare).toHaveBeenCalledWith(target, expect.anything(), true);
       expect(declare).toHaveBeenCalledTimes(2);
       actor.metadata["paseo.coordination-role"] = "worker";
       for (const call of macCalls) expect((await client.callTool(call)).isError).toBe(true);
@@ -937,7 +936,6 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
         ).isError,
       ).toBe(true);
       expect(prepare).toHaveBeenCalledTimes(2);
-      expect(prepare).toHaveBeenCalledWith(target, expect.anything(), true);
       expect(declare).toHaveBeenCalledTimes(2);
     } finally {
       external.mockRestore();

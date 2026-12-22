@@ -147,7 +147,7 @@ it("joins normal setup and serializes one automatic retry across concurrent requ
   ).toBeTruthy();
 });
 
-it("preserves the first typed failure and does not retry after a process restart", async () => {
+it("rechecks the same typed failure after a process restart", async () => {
   const f = await fixture();
   f.options.prepare.mockRejectedValue(
     new TaskDependencySetupError("donor_invalid", "Verified donor is invalid"),
@@ -166,7 +166,7 @@ it("preserves the first typed failure and does not retry after a process restart
       runtime: new WorkspaceSetupRuntime(),
     }),
   ).toEqual(result);
-  expect(f.options.prepare).toHaveBeenCalledTimes(1);
+  expect(f.options.prepare).toHaveBeenCalledTimes(2);
 });
 
 it("preserves accepted completion, as well as a currently running finalizer", async () => {
@@ -271,24 +271,32 @@ it("reuses a closed issued generation without altering its sealed context", asyn
   expect(f.options.prepare).toHaveBeenCalledTimes(1);
 });
 
-it("after a crash, a durable claim does not permit another autonomous writer", async () => {
+it("after a crash, a log entry alone cannot veto a fresh check", async () => {
   const f = await fixture();
   await f.registry.update(f.workspaceId, (row) => ({
     ...row,
     autonomousDependencyRecovery: { attemptId: randomUUID(), startedAt: new Date().toISOString() },
   }));
   const restarted = new FileBackedWorkspaceRegistry(f.file, createTestLogger());
+  f.options.prepare.mockImplementationOnce(async (_id, _signal, validate) => {
+    await validate();
+    await restarted.update(f.workspaceId, (row) => ({
+      ...row,
+      managedDependencyPreparation: { ...f.prep, state: "prepared" },
+    }));
+    return true;
+  });
   expect(
     await ensureAutonomousTaskDependencies({
       ...f.options,
       registry: restarted,
       runtime: new WorkspaceSetupRuntime(),
     }),
-  ).toMatchObject({ code: "autonomous_retry_interrupted" });
-  expect(f.options.prepare).not.toHaveBeenCalled();
+  ).toMatchObject({ status: "ready" });
+  expect(f.options.prepare).toHaveBeenCalledTimes(1);
 });
 
-it("revalidates assignment before binding setup results and preserves the one-shot hold", async () => {
+it("revalidates assignment before binding setup results and logs the attempt", async () => {
   const f = await fixture();
   f.options.prepare.mockImplementation(async (_id, _signal, validate) => {
     f.options.scope.mockReturnValue({ workspaceId: "another-task", cwd: f.cwd });
@@ -305,9 +313,8 @@ it("revalidates assignment before binding setup results and preserves the one-sh
   ).toBeTruthy();
 });
 
-it("rechecks a stale project mismatch exactly once with a new recipe", async () => {
+it("rechecks a stale project mismatch without changing the recipe", async () => {
   const f = await fixture();
-  const authority = "a".repeat(64);
   await f.registry.update(f.workspaceId, (row) => ({
     ...row,
     autonomousDependencyRecovery: {
@@ -316,10 +323,7 @@ it("rechecks a stale project mismatch exactly once with a new recipe", async () 
       failure: { code: "project_mismatch", error: "old host routing" },
     },
   }));
-  expect(await ensureAutonomousTaskDependencies(f.options)).toMatchObject({
-    code: "project_mismatch",
-  });
-  const options = { ...f.options, recipeAuthority: () => authority };
+  const options = f.options;
   expect(
     (
       await Promise.all([
@@ -329,9 +333,6 @@ it("rechecks a stale project mismatch exactly once with a new recipe", async () 
     ).map((x) => x.status),
   ).toEqual(["ready", "ready"]);
   expect(f.options.prepare).toHaveBeenCalledTimes(1);
-  expect((await f.registry.get(f.workspaceId))?.autonomousDependencyRecovery?.recipeAuthority).toBe(
-    authority,
-  );
 });
 
 it("reports the actual prior tree instead of replaying project mismatch, without writing", async () => {
@@ -350,7 +351,6 @@ it("reports the actual prior tree instead of replaying project mismatch, without
   expect(
     await ensureAutonomousTaskDependencies({
       ...f.options,
-      recipeAuthority: () => "b".repeat(64),
     }),
   ).toMatchObject({ code: "prior_tree" });
   expect(await readFile(path.join(f.cwd, "node_modules"), "utf8")).toBe("preserve");
@@ -370,10 +370,7 @@ async function staleSetup() {
       failure: { code: "setup_unavailable", error: "previous host failure" },
     },
   }));
-  return {
-    ...f,
-    options: { ...f.options, recipeAuthority: () => authority, setupVersion: "0.22.3" },
-  };
+  return f;
 }
 
 it("revalidates a legacy host failure exactly once, even for concurrent callers", async () => {
@@ -390,7 +387,7 @@ it("revalidates a legacy host failure exactly once, even for concurrent callers"
   ).toBeUndefined();
 });
 
-it("persists a missing host module without leaking its path and retries after an update", async () => {
+it("persists a missing host module without leaking its path and retries on the same host", async () => {
   const f = await staleSetup();
   f.options.prepare.mockRejectedValueOnce(
     Object.assign(new Error("Cannot find module /private/test/pinned-pnpm-path.mjs"), {
@@ -405,7 +402,6 @@ it("persists a missing host module without leaking its path and retries after an
     registry: new FileBackedWorkspaceRegistry(f.file, createTestLogger()),
     runtime: new WorkspaceSetupRuntime(),
   };
-  expect(await ensureAutonomousTaskDependencies(restarted)).toEqual(result);
   expect(f.options.prepare).toHaveBeenCalledTimes(1);
   // The restarted preparer must publish through the reopened registry too.
   f.options.prepare.mockImplementationOnce(async (_id, _signal, validate) => {
@@ -416,9 +412,7 @@ it("persists a missing host module without leaking its path and retries after an
     }));
     return true;
   });
-  expect(
-    await ensureAutonomousTaskDependencies({ ...restarted, setupVersion: "0.22.4" }),
-  ).toMatchObject({ status: "ready" });
+  expect(await ensureAutonomousTaskDependencies(restarted)).toMatchObject({ status: "ready" });
 });
 
 it.each(["node_modules", ".managed-dependencies.json", ".managed-dependency-setup.lock"])(
@@ -467,12 +461,12 @@ it("replaces stale host errors with a specific nested project result without ret
       status: "blocked",
       code: "nested_project",
     });
-  expect(f.options.prepare).toHaveBeenCalledTimes(1);
+  expect(f.options.prepare).toHaveBeenCalledTimes(2);
   expect(f.options.verifyReady).not.toHaveBeenCalled();
   expect(await readFile(path.join(modules, "marker"), "utf8")).toBe("preserved");
 });
 
-it("does not reopen issued preparation or retry an unchanged host after failure", async () => {
+it("rechecks an unchanged host and allows a closed issued preparation to resume", async () => {
   const f = await staleSetup();
   f.options.prepare.mockRejectedValue(new Error("unexpected host error"));
   for (let i = 0; i < 2; i++)
@@ -483,14 +477,14 @@ it("does not reopen issued preparation or retry an unchanged host after failure"
     ...row,
     managedDependencyPreparation: f.prep,
   }));
-  expect(
-    await ensureAutonomousTaskDependencies({ ...f.options, setupVersion: "0.22.4" }),
-  ).toMatchObject({ code: "setup_unavailable" });
-  expect(f.options.prepare).toHaveBeenCalledTimes(1);
+  expect(await ensureAutonomousTaskDependencies(f.options)).toMatchObject({
+    code: "setup_unavailable",
+  });
+  expect(f.options.prepare).toHaveBeenCalledTimes(3);
 });
 
 it.each(["setup_unavailable", "prior_tree", "donor_invalid", "disk_reserve", "recipe_unavailable"])(
-  "rechecks %s after repair on the same host only on explicit request",
+  "rechecks %s after repair on the same host without an override",
   async (code) => {
     const f = await fixture();
     const error =
@@ -500,13 +494,12 @@ it.each(["setup_unavailable", "prior_tree", "donor_invalid", "disk_reserve", "re
             code as "prior_tree" | "donor_invalid" | "disk_reserve" | "recipe_unavailable",
             "old setup",
           );
-    const options = { ...f.options, setupVersion: "unchanged" };
+    const options = f.options;
     f.options.prepare.mockRejectedValueOnce(error);
     const failed = await ensureAutonomousTaskDependencies(options);
     expect(failed).toMatchObject({ status: "blocked", code });
-    expect(await ensureAutonomousTaskDependencies(options)).toEqual(failed);
     expect(f.options.prepare).toHaveBeenCalledTimes(1);
-    expect(await ensureAutonomousTaskDependencies({ ...options, recheck: true })).toMatchObject({
+    expect(await ensureAutonomousTaskDependencies(options)).toMatchObject({
       status: "ready",
     });
     expect(f.options.prepare).toHaveBeenCalledTimes(2);
@@ -515,7 +508,7 @@ it.each(["setup_unavailable", "prior_tree", "donor_invalid", "disk_reserve", "re
 
 it("never retries the new failure in a recheck or spends another attempt for its waiter", async () => {
   const f = await staleSetup();
-  const options = { ...f.options, recheck: true };
+  const options = f.options;
   f.options.prepare.mockRejectedValue(
     new TaskDependencySetupError("donor_invalid", "cache still empty"),
   );
@@ -527,9 +520,9 @@ it("never retries the new failure in a recheck or spends another attempt for its
   expect(f.options.prepare).toHaveBeenCalledTimes(1);
 });
 
-it("preserves interrupted and writer-owned attempts even with explicit recheck", async () => {
+it("protects an unknown writer but ignores a stale log after closure", async () => {
   const f = await staleSetup();
-  const options = { ...f.options, recheck: true };
+  const options = f.options;
   await f.registry.update(f.workspaceId, (row) => ({
     ...row,
     managedDependencyPreparation: { ...f.prep, writerState: "unknown" },
@@ -542,10 +535,8 @@ it("preserves interrupted and writer-owned attempts even with explicit recheck",
     managedDependencyPreparation: undefined,
     autonomousDependencyRecovery: { attemptId: randomUUID(), startedAt: new Date().toISOString() },
   }));
-  expect(await ensureAutonomousTaskDependencies(options)).toMatchObject({
-    code: "autonomous_retry_interrupted",
-  });
-  expect(f.options.prepare).not.toHaveBeenCalled();
+  expect(await ensureAutonomousTaskDependencies(options)).toMatchObject({ status: "ready" });
+  expect(f.options.prepare).toHaveBeenCalledTimes(1);
 });
 
 it("manual setup retries the failed dependency phase until verified, without empty bootstrap success", async () => {
@@ -568,13 +559,11 @@ it("manual setup retries the failed dependency phase until verified, without emp
             workspace,
             serverId: "host",
             running: f.runtime.isRunning(workspaceId),
-            status: progress.at(-1) ?? "completed",
           }),
         recheckTaskDependencies: async (workspace) =>
           ensureAutonomousTaskDependencies({
             ...options,
             scope: () => workspace,
-            recheck: true,
             report: (_, status) => progress.push(status),
           }),
         startWorkspaceSetup,

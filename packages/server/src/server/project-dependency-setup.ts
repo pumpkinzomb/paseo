@@ -652,13 +652,11 @@ export async function resolveProjectDependencyRecipe(options: {
 export function canFinishIssuedNativeTaskSetup(options: {
   workspace: PersistedWorkspaceRecord;
   serverId: string | undefined;
-  status: string | undefined;
   running: boolean;
 }) {
-  const { workspace, serverId, status, running } = options;
+  const { workspace, serverId, running } = options;
   const preparation = workspace.managedDependencyPreparation;
   return Boolean(
-    !status &&
     !running &&
     serverId &&
     isRegisteredInternalTaskDependencyScope(workspace, serverId) &&
@@ -677,16 +675,16 @@ export function canFinishIssuedNativeTaskSetup(options: {
 export function canRetryNativeTaskSetup(options: {
   workspace: PersistedWorkspaceRecord;
   serverId: string | undefined;
-  status: string | undefined;
   running: boolean;
 }) {
-  const { workspace, serverId, status, running } = options;
+  const { workspace, serverId, running } = options;
   if (!serverId || !isRegisteredInternalTaskDependencyScope(workspace, serverId)) return false;
+  if (
+    (workspace.taskCompletion && workspace.taskCompletion.state !== "invalidated") ||
+    (workspace.taskFinalization && workspace.taskFinalization.phase !== "invalidated")
+  )
+    throw new Error("Task completion or finalization is in progress");
   const preparation = workspace.managedDependencyPreparation;
-  // A completed bootstrap from an older request can mask an unresolved setup failure.
-  const staleCompletion =
-    status === "completed" && !preparation && workspace.autonomousDependencyRecovery?.failure;
-  if (!staleCompletion && status !== "failed" && status !== "blocked") return false;
   if (running || (preparation && preparation.writerState !== "closed"))
     throw new Error("Task setup is still running or dependency writer closure is unconfirmed");
   if (

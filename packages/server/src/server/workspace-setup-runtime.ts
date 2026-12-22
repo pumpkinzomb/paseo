@@ -1,6 +1,7 @@
 export type WorkspaceSetupOperation = (signal: AbortSignal) => Promise<void>;
 
 interface WorkspaceSetupRun {
+  autonomous: boolean;
   controller: AbortController;
   completion: Promise<void>;
 }
@@ -10,6 +11,10 @@ export class WorkspaceSetupRuntime {
   private readonly runs = new Map<string, WorkspaceSetupRun>();
   isRunning(workspaceId: string) {
     return this.runs.has(workspaceId);
+  }
+
+  isAutonomousSetup(workspaceId: string) {
+    return this.runs.get(workspaceId)?.autonomous === true;
   }
 
   start(
@@ -23,6 +28,7 @@ export class WorkspaceSetupRuntime {
     if (!admitAutonomous) this.beforeStart?.(workspaceId);
     const controller = new AbortController();
     const run: WorkspaceSetupRun = {
+      autonomous: Boolean(admitAutonomous),
       controller,
       completion: Promise.resolve(),
     };
