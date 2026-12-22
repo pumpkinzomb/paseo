@@ -16,7 +16,7 @@ import { captureDelegatedWorkspaceReadPin } from "./delegated-workspace-files.js
 import { workerWorkspaceReads } from "./worker-workspace-read.js";
 import { DAEMON_PERMISSIONS } from "@getpaseo/protocol/messages";
 import pino from "pino";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi, onTestFinished } from "vitest";
 import * as runner from "../providers/workspace-command-review.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -974,3 +974,97 @@ test("Mac access reuses a single coordinator grant and never guesses between mul
   live.set("second", "second");
   expect(await managerMacPin(deps, home)).toBe(fallback);
 });
+
+test.skipIf(process.platform !== "darwin").each(["dot", "duet"] as const)(
+  "bound lead routes preferred %s through native MCP read, send and reply",
+  async (nativeApp) => {
+    const home = await createTempDir("native-manager-");
+    const deps = createMinimalDeps({
+      paseoHome: home,
+      serverId: "book",
+      callerAgentId: "agent-1",
+      agentCallerBound: true,
+      toolsConfig: {
+        enabled: true,
+        groups: { browser: true, orchestration: true, schedules: true, changeRequests: true },
+      },
+    });
+    const actor = {
+      ...deps.agentManager.getAgent("agent-1")!,
+      session: {},
+      labels: {},
+      metadata: { "paseo.coordination-role": "lead" },
+    };
+    deps.agentManager.getAgent = (() => actor) as typeof deps.agentManager.getAgent;
+    const address =
+      nativeApp === "dot"
+        ? "neko-dot:24d3b096-4845-4766-971a-b160ffd72a5b"
+        : "https://claude.ai/messages";
+    let presses = 0;
+    let draft = "";
+    const broker: ReturnType<typeof macAssist.chatWindowBroker> = async (_, input) => {
+      if (nativeApp === "duet" && ["start", "windows"].includes(input.action))
+        return { chats: [{ address, ref: "24d3b096-4845-4766-971a-b160ffd72a5b", title: "Duet" }] };
+      if (input.action === "select") return { address };
+      if (input.action === "fill") {
+        draft = input.text!;
+        return { filled: true };
+      }
+      if (input.action === "press") {
+        presses++;
+        return { pressed: input.ref };
+      }
+      return {
+        address,
+        title: "Personal",
+        controlAllowed: true,
+        controls: [
+          { role: "AXStaticText", ref: "a", text: presses ? draft + " OK" : "ready" },
+          { role: "AXTextArea", ref: "b", text: "", canFill: true },
+          { role: "AXButton", ref: "c", text: "Send", canPress: true },
+        ],
+      };
+    };
+    const dot = vi.spyOn(macAssist, "chatWindowBroker").mockReturnValue(broker);
+    const duet = vi.spyOn(macAssist, "claudeAppBroker").mockReturnValue(broker);
+    onTestFinished(() => {
+      dot.mockRestore();
+      duet.mockRestore();
+    });
+    const server = await createAgentMcpServer(deps);
+    const client = new Client({ name: "chat-native", version: "1" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const call = async (args: Record<string, string>) => {
+      const result = await client.callTool({
+        name: "external_agent",
+        arguments: { nativeApp, ...args },
+      });
+      expect(result.isError, JSON.stringify(result)).not.toBe(true);
+      return result.structuredContent!;
+    };
+    try {
+      await server.connect(b);
+      await client.connect(a);
+      const first = await call({ action: "read", transport: "preferred" });
+      expect(first).toMatchObject({ transport: "native", provider: nativeApp });
+      const route = { transport: "native", conversationId: String(first.conversationId) };
+      expect(
+        await call({
+          ...route,
+          action: "message",
+          requestId: "215f721b-f354-49f8-a7c7-a69c7b166af8",
+          text: "probe",
+        }),
+      ).toMatchObject({ state: "clicked" });
+      expect(await call({ ...route, action: "read" })).toMatchObject({
+        untrustedHistory: { untrustedVisibleText: ["probe OK"] },
+      });
+      expect(presses).toBe(1);
+      expect(nativeApp === "dot" ? duet : dot).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+      await server.close();
+      await removeTempDir(home);
+    }
+  },
+);

@@ -2377,7 +2377,11 @@ function createToolCatalog(
           return { content: [], structuredContent: { available: true, count } };
         }
         const pin =
-          !input.transport && session && process.platform === "darwin" && (await active())
+          input.transport !== "cli" &&
+          input.transport !== "dot-cli" &&
+          session &&
+          process.platform === "darwin" &&
+          (await active())
             ? await managerMacPin(options, home)
             : undefined;
         const result = await externalAgent(home, input, childLogger, active, undefined, {
