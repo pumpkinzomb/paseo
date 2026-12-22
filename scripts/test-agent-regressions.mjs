@@ -29,6 +29,7 @@ const tests = [
   "agent/external/dot-events",
   "agent/external/dot-link",
   "agent/external/native-conversations",
+  "agent/external/native-conversations.ipc",
   "agent/external/conversations.browser",
   "authorization/index",
   "agent/host-operations/index",
@@ -102,6 +103,16 @@ const vitest = join(dirname(require.resolve("vitest/package.json")), "vitest.mjs
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
 if (process.platform === "darwin") {
+  const desktop = fileURLToPath(new URL("../packages/desktop/", import.meta.url));
+  const desktopRequire = createRequire(join(desktop, "package.json"));
+  const desktopVitest = join(dirname(desktopRequire.resolve("vitest/package.json")), "vitest.mjs");
+  const native = spawnSync(
+    process.execPath,
+    [desktopVitest, "run", "src/features/personal-chat.test.ts"],
+    { cwd: desktop, env, stdio: "inherit" },
+  );
+  if (native.error) throw native.error;
+  if (native.status !== 0) process.exit(native.status ?? 1);
   const probe = spawnSync("codex", ["--version"], { env, stdio: "ignore", timeout: 5000 });
   if (probe.status === 0) env.NEKO_TEST_CODEX_SANDBOX = "1";
   else if (probe.error?.code === "ENOENT")

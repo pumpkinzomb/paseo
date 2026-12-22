@@ -360,3 +360,139 @@ test.each([true, false])(
     expect(attempts).toBe(explicitPause ? 1 : 2);
   },
 );
+
+test("a Claude announcement over the personal URL never counts as a reply or an editor", async () => {
+  const address = "https://claude.ai/messages";
+  const chat = { address, title: "Duet", ref: randomUUID() };
+  const actions: string[] = [];
+  let dialog = true;
+  const client = nativeChats({}, undefined, "a".repeat(64), () => async (_, input) => {
+    actions.push(input.action);
+    if (input.action === "start") return { chats: [chat] };
+    if (input.action === "select") return { address };
+    return {
+      address,
+      title: "Duet",
+      controlAllowed: true,
+      dialog,
+      controls: [
+        { role: "AXStaticText", ref: "text", text: dialog ? "Opus" : "reply" },
+        { role: "AXTextArea", ref: "field", canFill: true, text: "" },
+      ],
+    };
+  });
+  await client.list("duet");
+  await expect(client.act(address, async () => true)).rejects.toThrow("duet_dialog_open");
+  await expect(client.act(address, async () => true, "hello")).rejects.toThrow("duet_dialog_open");
+  expect(actions).not.toContain("fill");
+  expect(actions).not.toContain("press");
+  dialog = false;
+  expect(await client.act(address, async () => true)).toMatchObject({
+    untrustedVisibleText: ["reply"],
+  });
+});
+
+test.each(["switched", "minimized", "read-only"])(
+  "Dot never presses Send after the conversation becomes %s during entry",
+  async (scenario) => {
+    const address = "https://chatgpt.com/dots/dot_12345678";
+    let filled = false;
+    let presses = 0;
+    const active = async () => true;
+    const native = nativeChats({}, () => async (_, input) => {
+      if (input.action === "fill") {
+        filled = true;
+        return { filled: true };
+      }
+      if (input.action === "press") {
+        presses++;
+        return { pressed: input.ref };
+      }
+      return {
+        address: filled && scenario === "switched" ? address + "-other" : address,
+        title: "Dot",
+        controlAllowed: !filled || scenario !== "read-only",
+        minimized: filled && scenario === "minimized",
+        controls: [
+          { role: "AXTextArea", ref: "field", canFill: true, text: "Message" },
+          { role: "AXButton", ref: "button", canPress: true, text: "Send" },
+        ],
+      };
+    });
+    await native.connect((url) => url === address, active, "dot");
+    const result = native.act(address, active, "test");
+    if (scenario === "switched") await expect(result).rejects.toThrow("Conversation changed");
+    else expect((await result).state).toBe("check_draft");
+    expect(filled).toBe(true);
+    expect(presses).toBe(0);
+  },
+);
+
+test.each(["dot", "duet"] as const)(
+  "already minimized %s uses only exposed controls without raising a window",
+  async (provider) => {
+    const address =
+      provider === "dot" ? "https://chatgpt.com/dots/dot_12345678" : "https://claude.ai/messages";
+    const actions: string[] = [];
+    let capable = false;
+    const active = async () => true;
+    const native = nativeChats({}, () => async (_, input) => {
+      actions.push(input.action);
+      if (input.action === "fill") return { filled: true };
+      if (input.action === "press") return { pressed: input.ref };
+      return {
+        address,
+        title: provider,
+        controlAllowed: true,
+        minimized: true,
+        backgroundInput: capable,
+        controls: [
+          { role: "AXTextArea", ref: "f", canFill: true, text: "Message" },
+          { role: "AXButton", ref: "b", canPress: true, text: "Send" },
+        ],
+      };
+    });
+    await native.connect((url) => url === address, active, provider);
+    actions.length = 0;
+    expect((await native.act(address, active, "test")).state).toBe("not_sent");
+    expect(actions).toEqual(["snapshot"]);
+    actions.length = 0;
+    capable = true;
+    expect((await native.act(address, active, "test")).state).toBe("clicked");
+    expect(actions).toEqual(["snapshot", "fill", "snapshot", "press"]);
+  },
+);
+
+test("Dot connects with the existing coordinator grant and cannot transfer across anchors", async () => {
+  const address = "https://chatgpt.com/dots/dot_test1234";
+  const owner = {};
+  const active = async () => true;
+  let calls = 0;
+  const pin = "a".repeat(64);
+  const open: typeof import("../tools/window-assist.js").chatWindowBroker = (target, anchor) => {
+    expect(target).toBe("dot");
+    expect(anchor).toBe(pin);
+    return async () => {
+      calls++;
+      return {
+        address,
+        title: "Dot",
+        controlAllowed: true,
+        controls: [{ role: "AXStaticText", text: "ok", ref: "one" }],
+      };
+    };
+  };
+  const first = nativeChats(owner, open, pin);
+  const other = nativeChats(owner, open, "b".repeat(64));
+  await first.connect((url) => url === address, active, "dot");
+  expect(await other.list("dot")).toEqual([]);
+  await expect(other.act(address, active)).rejects.toThrow(/Coordinator changed/);
+  await expect(other.disconnect(address)).rejects.toThrow(/Coordinator changed/);
+  expect(calls).toBe(1);
+  expect(await first.act(address, active)).toMatchObject({ state: "read" });
+});
+test("the signed Dot path refuses absent or malformed coordinator anchors before spawning", async () => {
+  const { chatWindowBroker } = await import("../tools/window-assist.js");
+  for (const anchor of [undefined, "", "not-valid"])
+    expect(() => chatWindowBroker("dot", anchor)).toThrow(/coordinator anchor/);
+});

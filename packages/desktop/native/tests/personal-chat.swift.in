@@ -1,0 +1,81 @@
+import AppKit
+import Foundation
+final class AXUIElement: NSObject {
+ var attrs:[String:Any]
+ init(_ role:String,_ fields:[String:Any]=[:],_ kids:[AXUIElement]=[]) {
+  attrs=fields
+  attrs["AXRole"]=role
+  attrs["AXChildren"]=kids
+ }
+}
+func attr(_ node:AXUIElement,_ key:String)->AnyObject?{node.attrs[key] as AnyObject?}
+func string(_ node:AXUIElement,_ key:String)->String{node.attrs[key] as? String ?? ""}
+func documentURL(_ node:AXUIElement,_ key:String)->String?{node.attrs[key] as? String}
+var isMinimized = true
+func minimized(_ n:AXUIElement)->Bool{isMinimized}
+func bounds(_ n:AXUIElement)->CGRect?{nil}
+func AXIsProcessTrusted()->Bool{true}
+func authorized()->Bool{true}
+func webDocument(_ win:AXUIElement)->String?{"app://local/index.html"}
+let directDot=CommandLine.arguments[1]=="dot"
+let scenario=CommandLine.arguments[2]
+let claudeApp = !directDot, canPress=true,conversationOnly=true
+let duetHome="https://claude.ai/messages"
+let url=directDot ? "https://chatgpt.com/dots/dot_0123456789" : duetHome
+let boundChat:String?=url
+let row=AXUIElement("AXLink",["AXSelected":true,"AXURL":url])
+let nav=AXUIElement("AXNavigation",[:],[row])
+let field=AXUIElement("AXTextArea",["AXEnabled":true,"AXValue":scenario=="draft" ? "existing draft" : "","AXPlaceholderValue":directDot ? "Message" : "Claude Duet 앱에 메시지 보내기"])
+let button=AXUIElement("AXButton",["AXTitle":directDot ? "Send" : "Claude와 대화하기","AXEnabled":true])
+let reply=AXUIElement("AXStaticText",["AXValue":"no response yet"])
+let heading=AXUIElement("AXHeading",["AXURL":url])
+let main=AXUIElement("AXGroup",["AXSubrole":"AXLandmarkMain"],[heading,reply,field,button])
+let window=AXUIElement("AXWindow",["AXTitle":"Test"],[nav,main])
+let foreign=AXUIElement("AXWindow")
+for n in [row,nav,heading,field,button,reply,main]{n.attrs["AXWindow"]=window}
+if scenario=="foreign"{field.attrs["AXWindow"]=foreign}
+var snapshotTitle="Test"
+func valid()->Bool{!directDot || dotConversation(window)?.address==url}
+func AXUIElementIsAttributeSettable(_ n:AXUIElement,_ key:CFString,_ v:inout DarwinBoolean)->AXError{v=DarwinBoolean(n===field);return .success}
+func AXUIElementSetAttributeValue(_ n:AXUIElement,_ key:CFString,_ val:CFString)->AXError{
+ precondition(n===field && (val as String)=="FIXTURE")
+ n.attrs["AXValue"]=val as String
+ if scenario=="restored"{isMinimized=false}
+ if scenario=="changed"{row.attrs["AXURL"]=url+"other"}
+ return .success
+}
+var clicks=0
+var draftSnapshots=0
+func AXUIElementPerformAction(_ n:AXUIElement,_ key:CFString)->AXError{
+ precondition(n===button && (key as String)=="AXPress" && scenario=="normal" && clicks==0 && isMinimized && (directDot || draftSnapshots >= 2))
+ clicks+=1;field.attrs["AXValue"]="";reply.attrs["AXValue"]="synthetic reply";return .success
+}
+
+// PART 0
+
+// PART 1
+
+// PART 2
+
+// PART 3
+
+static func input(_ input:[String:String]){
+ let action=input["action"]!
+ if action=="stop"{send(["stopped":true]);return}
+ if action=="duet" || action=="windows"{catalog();return}
+ if action=="select"{send(["address":url]);return}
+
+// Duet replaces its voice button only after the composer has processed the edit.
+ if action=="snapshot" && !directDot && string(field,"AXValue")=="FIXTURE" {
+  draftSnapshots+=1
+  if draftSnapshots==2 {button.attrs["AXTitle"]="보내기"}
+ }
+
+// PART 4
+    if action == "point" {end("unexpected")
+
+// PART 5
+
+func catalog(){send(["backgroundInput":Controls.collect().filter{$0.role=="AXTextArea"}.count==1,"minimized":true,"chats":[["title":"Duet","address":url,"ref":UUID().uuidString]]])}
+if directDot {Controls.snapshot()}else{catalog()}
+while let line=readLine(){Controls.input(try! JSONDecoder().decode([String:String].self,from:Data(line.utf8)))}

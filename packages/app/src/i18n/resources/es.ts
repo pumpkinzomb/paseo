@@ -6,6 +6,7 @@ import { pluginSettings } from "./plugin-settings";
 export const es: TranslationResources = {
   dotLink: en.dotLink,
   macControl: {
+    dot: "El coordinador puede leer tu conversación personal con Dot, compartirla con el modelo y enviar mensajes hasta que revoques el acceso.",
     screen: "Grabación de pantalla",
     screenHint: "Para enviar una imagen de la ventana seleccionada al modelo. No se graba audio.",
     setup: "Permitir accesibilidad",

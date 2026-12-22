@@ -6,6 +6,7 @@ import { pluginSettings } from "./plugin-settings";
 export const zhCN: TranslationResources = {
   dotLink: en.dotLink,
   macControl: {
+    dot: "在你撤销授权之前，协调员可以读取个人 Dot 对话、与模型分享内容并发送消息。",
     screen: "屏幕录制",
     screenHint: "仅在向模型发送所选窗口的截图时需要。不会录音。",
     setup: "允许辅助功能访问",

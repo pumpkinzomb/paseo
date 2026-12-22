@@ -20,7 +20,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { z } from "zod";
+import { readPin, key, type Pin } from "@/default-assistant/coordinator-pin";
 import { useShallow } from "zustand/shallow";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
@@ -45,13 +45,6 @@ import { toErrorMessage } from "@/utils/error-messages";
 
 // The daemon's currentAgentId also changes when a project lead is created.
 // Pin an explicit conversation anchor on this device and resolve its current segment on open.
-const key = "neko.sidebar.coordinator.v1";
-const schema = z.object({
-  serverId: z.string().min(1),
-  agentId: z.string().min(1),
-  name: z.string().min(1),
-});
-type Pin = z.infer<typeof schema>;
 interface Host {
   serverId: string;
   hostLabel: string;
@@ -64,16 +57,6 @@ type Step =
   | { kind: "name"; host: Host }
   | { kind: "create"; host: Host; name: string }
   | { kind: "rename"; pin: Pin };
-
-async function readPin() {
-  const value = await AsyncStorage.getItem(key);
-  if (!value) return null;
-  try {
-    return schema.safeParse(JSON.parse(value)).data ?? null;
-  } catch {
-    return null;
-  }
-}
 
 function useCoordinator(onNavigate: () => void) {
   const { t } = useTranslation();

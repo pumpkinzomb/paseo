@@ -6,6 +6,7 @@ import { pluginSettings } from "./plugin-settings";
 export const ru: TranslationResources = {
   dotLink: en.dotLink,
   macControl: {
+    dot: "Пока вы не отзовёте доступ, координатор может читать вашу личную переписку с Dot, передавать её модели и отправлять сообщения.",
     screen: "Запись экрана",
     screenHint: "Для отправки снимка выбранного окна модели. Звук не записывается.",
     setup: "Разрешить универсальный доступ",

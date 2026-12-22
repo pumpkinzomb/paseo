@@ -359,23 +359,35 @@ export interface DesktopLocalUpdateBridge {
   cancel?(): Promise<boolean>;
 }
 export interface MacAccessState {
-  duet?: "ready" | "minimized" | "missing" | "paused" | "access";
+  duet?: "ready" | "dialog" | "minimized" | "missing" | "paused" | "access" | "ambiguous";
+  dot?: MacAccessState["duet"];
   screen: boolean;
   captureAvailable: boolean;
   accessibility: boolean;
   desktop: boolean;
   claude: boolean;
   requestId: string;
-  scope: "" | "mac" | "claude";
+  dotGranted?: boolean;
+  scope: "" | "mac" | "claude" | "dot";
 }
 export interface DesktopHostBridge {
-  dotLink?: (
-    input:
-      | { action: "connect"; key: string; tunnel: string }
-      | { action: "status" | "disconnect" | "retry" | "pair" | "tunnels" | "keys" | "plugins" },
-  ) => Promise<"starting" | "offline" | "online" | "paired" | "off" | "error">;
+  dotLink?: (input: {
+    action: "status" | "disconnect" | "retry" | "pair" | "plugins";
+  }) => Promise<"starting" | "offline" | "online" | "paired" | "off" | "error">;
   macControl?: (
-    action: "status" | "duet" | "open" | "screen" | "drag" | "allow" | "cancel" | "revoke",
+    action:
+      | "status"
+      | "open-dot"
+      | "open-duet"
+      | "duet"
+      | "open"
+      | "screen"
+      | "drag"
+      | "allow"
+      | "cancel"
+      | "revoke-dot"
+      | "revoke-claude"
+      | "revoke",
     requestId?: string,
   ) => Promise<MacAccessState | undefined>;
   googleCalendar?: (

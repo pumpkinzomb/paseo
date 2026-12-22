@@ -5,6 +5,8 @@ const snapshot = z.object({
   title: z.string(),
   controlAllowed: z.boolean(),
   minimized: z.boolean().optional(),
+  backgroundInput: z.boolean().optional(),
+  dialog: z.boolean().optional(),
   controls: z.array(
     z.object({
       role: z.string(),
@@ -22,6 +24,8 @@ interface Route {
   title: string;
   address: string;
   writable: boolean;
+  minimized?: boolean;
+  anchor?: string;
   busy: boolean;
 }
 const reuseScope = (target: string) => (target === "dot" ? "dot" : undefined);
@@ -96,7 +100,7 @@ export function nativeChats(
       return chats.map(({ address, title }) => ({
         address,
         title,
-        writable: data.minimized !== true,
+        writable: data.minimized !== true || (duetOnly && data.backgroundInput === true),
       }));
     } catch (error) {
       claudeSessions.delete(owner);
@@ -144,7 +148,7 @@ export function nativeChats(
       if (linked.length === 1 && (await active())) return linked[0].address;
     }
     if (routes.size >= 8) throw Error("Disconnect an old chat first");
-    const broker = open(target);
+    const broker = open(target, pin);
     try {
       const s = snapshot.parse(await broker(owner, { action: "start" }));
       if (!valid(s.address) || !(await active()))
@@ -153,6 +157,7 @@ export function nativeChats(
       routes.set(s.address, {
         broker,
         address: s.address,
+        anchor: pin,
         title: s.title,
         writable: s.controlAllowed,
         busy: false,
@@ -164,10 +169,20 @@ export function nativeChats(
     }
   }
   async function inspect(route: Route) {
+    if (route.anchor && route.anchor !== pin) throw Error("Coordinator changed");
     const s = snapshot.parse(await route.broker(owner, { action: "snapshot" }));
     if (s.address !== route.address) throw Error("Conversation changed");
 
-    route.writable = s.controlAllowed && !s.minimized;
+    if (s.dialog)
+      throw Error(
+        "duet_dialog_open: Claude is showing a dialog over Duet. Check the dialog before reading or writing. Do not count it as a reply.",
+      );
+    route.minimized = s.minimized === true;
+    const personal =
+      route.address === "https://claude.ai/messages" ||
+      route.address.startsWith("https://chatgpt.com/dots/");
+    route.writable =
+      s.controlAllowed && (!route.minimized || (personal && s.backgroundInput === true));
     return s.controls;
   }
   async function list(scope?: "duet" | "dot") {
@@ -176,6 +191,7 @@ export function nativeChats(
     const result =
       scope !== "dot" && (app() || restore) ? await refreshClaude(false, duetOnly) : [];
     for (const r of routes.values()) {
+      if (r.anchor && r.anchor !== pin) continue;
       if (scope === "dot" && !r.address.startsWith("https://chatgpt.com/dots/")) continue;
       if (r.busy || (duetOnly && r.address !== "https://claude.ai/messages")) continue;
       r.busy = true;
@@ -233,6 +249,7 @@ export function nativeChats(
       };
     const fields = controls.filter((c) => c.canFill && c.role === "AXTextArea");
     if (!r.writable || fields.length !== 1) return { state: "not_sent" };
+    const initiallyMinimized = r.minimized;
     const fill = await r.broker(owner, { action: "fill", ref: fields[0].ref, text });
     if (fill.filled !== true) return { state: "check_draft" };
     // Electron can replace the microphone with Send after the AX write returns.
@@ -246,7 +263,8 @@ export function nativeChats(
           c.role === "AXButton" &&
           ["Send", "Send message", "Send Message", "메시지 보내기", "보내기"].includes(c.text),
       );
-      if (buttons.length > 1) return { state: "check_draft" };
+      if (!r.writable || r.minimized !== initiallyMinimized || buttons.length > 1)
+        return { state: "check_draft" };
       if (buttons[0]?.canPress) {
         sendRef = buttons[0].ref;
         break;
@@ -266,6 +284,7 @@ export function nativeChats(
       return;
     }
     const route = routes.get(address);
+    if (route?.anchor && route.anchor !== pin) throw Error("Coordinator changed");
     if (!route || route.busy) throw Error("Refresh connected conversations");
     await close(route);
   }

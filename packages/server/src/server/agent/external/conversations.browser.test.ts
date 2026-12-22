@@ -90,6 +90,14 @@ test.each(["chatgpt", "claude", "dot", "duet"])(
     };
     const run = (params: Parameters<typeof externalAgent>[1]) =>
       externalAgent(home, params, createTestLogger(), active, undefined, ctx);
+    if (provider === "dot" || provider === "duet") {
+      expect(await run({ action: "conversations", nativeApp: provider })).toMatchObject({
+        untrustedConversations: [{ provider, transport: "shared-browser" }],
+      });
+      expect(
+        await run({ action: "conversations", nativeApp: provider === "dot" ? "duet" : "dot" }),
+      ).toMatchObject({ untrustedConversations: [] });
+    }
     const list = await run({ action: "conversations" });
     if (!("untrustedConversations" in list)) throw Error("Missing conversation list");
     expect(list.untrustedConversations).toHaveLength(1);

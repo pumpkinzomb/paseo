@@ -210,17 +210,21 @@ Claude, Codex, OpenCode, Cursor가 인증된 내장 MCP 도구의 요청을 발�
 
 Codex, Claude 및 새로 추가하는 대화 연결은 경과 시간만으로 만료시키지 않는다. 이 기준은 병합 시에도 유지한다. 개별 요청의 응답 대기 시간과 연결 수명은 별개다.
 
-개인 Duet은 `external_agent connect_native`에서 `nativeApp=duet`을 지정하고 반환된 대화 ID로 바로 읽는다. `conversations nativeApp=duet`은 일반 세션을 열거하지 않는다. Claude 앱에 열린 Duet은 최소화된 상태에서도 접근성 문구만 읽고 입력하거나 창을 복원하지 않는다. 일반 대화 목록이 필요할 때만 `nativeApp=claude`로 연결한다. 최초 허용 후 시간 제한은 없다. 재시작 후 같은 코디네이터의 목록 조회 시 연결을 복구하며, 메시지를 다시 보내지 않는다. 중지 또는 `disconnect_native`는 자동 복구를 멈춘다. 허용 해제 후에는 다시 동의해야 한다. ChatGPT와 Dot은 선택한 창의 대화 한 개를 대화가 바뀌거나 사용자가 중지할 때까지 공유한다. 창 제목만으로 자동 전송하지 않는다. `list`의 `native` 목록과 `conversations`의 대화 ID로 `read`, `message`, `disconnect_native`를 사용한다. 읽기는 현재 표시된 접근성 문구로 한정된다. `clicked`는 버튼 조작만 확인한 상태다. 전송 뒤 같은 대화에서 답장을 확인한다.
+설정 → 외부 에이전트에서 ChatGPT Dot 또는 Claude Duet의 연결을 누르면 macOS에서는 네이티브 앱을 먼저 확인한다. ChatGPT의 경우 공식 앱에 codex://orbit 열기를 요청할 수 있다. 이 링크는 개인 대화의 식별자가 아니다. 공통 index.html 화면에서는 선택된 탐색 항목과 본문의 대화 주소가 일치하고 입력란이 하나일 때만 후보로 삼는다. 창 감지는 실제 연결이나 발송 성공을 의미하지 않는다. 식별에 실패하면 사용자가 코디네이터의 공유 브라우저를 선택할 수 있다. 다른 플랫폼에서는 공유 브라우저가 열린다. 이 방식에는 API 키가 필요 없다. 직접 로그인해 개인 대화를 열어 두면 `external_agent conversations`에 `nativeApp=dot` 또는 `nativeApp=duet`을 지정해 같은 작업 공간의 공유 탭과 앱 연결을 함께 조회할 수 있다. `shared-browser`는 주소가 일치하는 탭을 뜻한다. 로그인 성공 여부와 실제 송수신은 각각 확인한다. 여러 경로가 있을 때는 대상 ID를 확인하고 같은 요청을 중복 전송하지 않는다.
 
-개인 Dot 조회는 `conversations nativeApp=dot`으로 연결된 네이티브 창만 확인한다. ChatGPT가 앱 공통 주소(`index.html`)만 노출하면 `dot_app_shell`로 구분한다. 창 제목이나 사이드바 링크로 대화 대상을 추측하지 않는다. 최소화된 창은 주소와 본문이 확인될 때 읽기만 가능하다. 빈 본문은 연결을 유지하고 나중에 다시 조회할 수 있다.
+Claude 앱에서 개인 Duet은 `external_agent connect_native`에서 `nativeApp=duet`을 지정하고 반환된 대화 ID로 바로 읽는다. `conversations nativeApp=duet`은 일반 세션을 열거하지 않는다. 이미 최소화된 개인 Duet과 Dot은 앱이 현재 대화와 편집 가능한 입력란을 제공할 때만 창 복원 없이 입력을 시도한다. 전송 전에 같은 창 상태와 대화, 입력 내용, 전송 버튼을 재확인한다. 일반 대화 목록이 필요할 때만 `nativeApp=claude`로 연결한다. 최초 허용 후 시간 제한은 없다. 재시작 후 같은 코디네이터의 목록 조회 시 연결을 복구하며, 메시지를 다시 보내지 않는다. 중지 또는 `disconnect_native`는 자동 복구를 멈춘다. 허용 해제 후에는 다시 동의해야 한다. 일반 ChatGPT는 사용자가 선택한 대화 한 개를 공유한다. 개인 Dot은 기존 Mac 제어를 허용받은 코디네이터가 connect_native nativeApp=dot으로 요청할 때만 열려 있는 개인 창 하나를 확인한다. 이 경로는 창을 띄우거나 전환하지 않는다. 현재 대화나 코디네이터가 바뀌면 다시 확인한다. 창 제목만으로 자동 전송하지 않는다. `list`의 `native` 목록과 `conversations`의 대화 ID로 `read`, `message`, `disconnect_native`를 사용한다. 읽기는 현재 표시된 접근성 문구로 한정된다. `clicked`는 버튼 조작만 확인한 상태다. 전송 뒤 같은 대화에서 답장을 확인한다.
 
-설정 → 외부 에이전트 → Anthropic → Claude Duet에서 개인 창을 확인한다. 이 검사는 창의 주소와 최소화 여부만 보고 대화 전환이나 전송을 하지 않는다. 창 감지와 메시지 왕복은 구분한다.
+첫 `connect_native nativeApp=dot` 요청은 손쉬운 사용과 현재 코디네이터의 Dot 허용을 확인하고, 필요할 때만 Mac 제어 설정을 연다. 같은 코디네이터에 Mac 전체 제어를 허용했다면 추가 허용은 필요 없다. Dot 개별 허용은 Claude나 다른 앱에는 적용되지 않는다. 목록 조회는 허용 창을 띄우지 않는다.
+
+개인 Dot 조회는 `conversations nativeApp=dot`으로 공유 탭, 연결된 앱 창과 구독된 이벤트 경로를 확인한다. 개인 Dot이 식별되지 않으면 `dot_unidentified`, 후보가 여러 개면 `dot_ambiguous`, Mac 제어 권한이 없으면 `dot_access_required`로 구분한다. 창 제목이나 사이드바 링크로 대화 대상을 추측하지 않는다. 최소화 상태에서 입력을 지원하지 않으면 읽기만 가능하다. 빈 본문은 연결을 유지하고 나중에 다시 조회할 수 있다.
+
+설정 → 외부 에이전트 → Anthropic → Claude Duet에서 개인 창을 확인한다. 창이 없으면 앱 실행을 요청할 수 있다. 확인 중에는 메시지를 전송하지 않는다. 창 감지와 메시지 왕복은 구분한다.
 
 ### Dot의 공식 MCP 이벤트 연결
 
 개인 Dot으로 새 요청을 보내고 그 답을 받는 선택형 연결이다. 일반 Codex 세션이나 과거 Dot DM을 가져오지 않는다. [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)와 [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)을 사용한다. Beeper 설치, 브라우저 쿠키, ChatGPT 앱 창이 필요 없다.
 
-1. 데스크톱 설정 → 외부 에이전트 → OpenAI → ChatGPT Dot에서 본인 전용 OpenAI 터널 ID와 Tunnels → Use로 제한한 실행 키를 입력한다. 프로필별로 OS 암호화 저장소를 사용한다. 다른 사용자와 터널, 키, 연결 코드를 공유하지 않는다.
+1. 기본 연결 화면에는 터널 ID와 API 키를 입력하지 않는다. 기존 터널이 있는 기기에서만 상태 확인과 해제를 제공한다.
 2. 연결 시 공식 tunnel-client 배포 파일을 검증한 후 앱이 실행 중일 때만 로컬 임의 포트의 전용 엔드포인트를 연결한다. 앱을 다시 열면 저장된 설정을 사용한다. 연결 해제는 로컬 키, 구독과 페어링 코드를 지운다. OpenAI의 키 폐기는 별도다.
 3. 터널이 준비되면 ChatGPT 플러그인에서 본인만 사용할 수 있게 해당 터널을 연결한다. 연결 코드 복사를 누르고 개인 Dot에서 `neko.request` 구독 인수 `pair`에 코드를 넣는다. 이벤트마다 같은 request_id로 get_neko_request를 호출하고 결과는 같은 request_id와 text로 reply_to_neko에 한 번 반환하도록 지정한다. API 키를 대화에 넣지 않는다.
 4. 코디네이터의 `external_agent conversations nativeApp=dot` 결과에서 `transport=mcp-events`를 확인한다. 명시적인 사용자 지시를 받으면 반환된 conversationId와 새 UUID requestId로 message를 한 번 호출한다. accepted는 웹훅 접수에 해당한다. read에서 해당 ID의 상태가 answered인지 확인한다. 불확실하면 재발송하지 않는다.

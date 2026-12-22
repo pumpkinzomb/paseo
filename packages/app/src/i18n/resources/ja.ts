@@ -6,6 +6,7 @@ import { pluginSettings } from "./plugin-settings";
 export const ja: TranslationResources = {
   dotLink: en.dotLink,
   macControl: {
+    dot: "コーディネーターは、許可を取り消すまで個人の Dot の会話を読み、モデルと共有し、メッセージを送信できます。",
     screen: "画面収録",
     screenHint: "選択したウインドウの画像をモデルに送るときだけ必要です。音声は録音しません。",
     setup: "アクセシビリティを許可",

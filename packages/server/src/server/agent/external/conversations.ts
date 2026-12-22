@@ -1,3 +1,4 @@
+import { personalSite } from "@getpaseo/protocol/personal-chat";
 import { dotAction, dotRoute } from "./dot-events.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -29,8 +30,8 @@ function idFor(c: Choice) {
   return digest(JSON.stringify([c.provider, c.address, c.browserId]));
 }
 export function site(url: string) {
-  if (/^https:\/\/chatgpt\.com\/dots\/(?!home\/?$)[a-zA-Z0-9_-]{8,128}\/?$/.test(url)) return "dot";
-  if (/^https:\/\/claude\.ai\/duet(?:\/chan_[a-zA-Z0-9_-]{6,128})?\/?$/.test(url)) return "duet";
+  const personal = personalSite(url);
+  if (personal) return personal;
   if (/^https:\/\/chatgpt\.com\/c\/[a-zA-Z0-9_-]{8,100}\/?$/.test(url)) return "chatgpt";
   if (/^https:\/\/claude\.ai\/chat\/[a-f0-9-]{36}\/?$/i.test(url)) return "claude";
 }
@@ -242,10 +243,28 @@ async function connectNative(
     }),
   };
 }
+async function personalChoices(ctx: ConversationContext, provider: "dot" | "duet") {
+  const [native, shared] = await Promise.allSettled([
+    nativeChoices(ctx, provider),
+    webChoices(ctx),
+  ]);
+  const tabs =
+    shared.status === "fulfilled" ? shared.value.filter((c) => c.provider === provider) : [];
+  if (native.status === "rejected" && !tabs.length) throw native.reason;
+  return {
+    choices: [
+      ...(native.status === "fulfilled" ? native.value.filter((c) => c.provider === provider) : []),
+      ...tabs,
+    ],
+    availability: { webAvailable: shared.status === "fulfilled" },
+  };
+}
 async function discoverChoices(
   ctx: ConversationContext,
   input: { action: string; nativeApp?: string; conversationId?: string },
 ) {
+  if (input.action === "conversations" && (input.nativeApp === "dot" || input.nativeApp === "duet"))
+    return personalChoices(ctx, input.nativeApp);
   const address = "https://claude.ai/messages";
   const duetId = idFor({
     provider: "duet",
@@ -254,20 +273,21 @@ async function discoverChoices(
     native: true,
     browserId: "native:" + address,
   });
-  const duetOnly =
-    input.action === "conversations" ? input.nativeApp === "duet" : input.conversationId === duetId;
-  if (duetOnly) return { choices: await nativeChoices(ctx, "duet"), availability: {} };
+  if (input.action !== "conversations" && input.conversationId === duetId)
+    return { choices: await nativeChoices(ctx, "duet"), availability: {} };
   const dotOnly =
-    input.action === "conversations"
-      ? input.nativeApp === "dot"
-      : input.conversationId &&
-        ctx.native?.hasDot(
-          (url) =>
-            idFor({ provider: "dot", address: url, title: "", browserId: "native:" + url }) ===
-            input.conversationId,
-        );
+    input.action !== "conversations" &&
+    input.conversationId &&
+    ctx.native?.hasDot(
+      (url) =>
+        idFor({ provider: "dot", address: url, title: "", browserId: "native:" + url }) ===
+        input.conversationId,
+    );
   if (dotOnly) return { choices: await nativeChoices(ctx, "dot"), availability: {} };
   const [web, codex] = await Promise.allSettled([webChoices(ctx), codexChoices(ctx.codexSocket)]);
+  const tabs = web.status === "fulfilled" ? web.value : [];
+  if (input.conversationId && tabs.some((tab) => idFor(tab) === input.conversationId))
+    return { choices: tabs, availability: { webAvailable: true } };
   const choices = [
     ...(await nativeChoices(ctx)),
     ...(web.status === "fulfilled" ? web.value : []),
@@ -317,6 +337,7 @@ export async function conversationAction(
       untrustedConversations: choices.map((c) => ({
         provider: c.provider,
         title: c.title,
+        ...(c.browserId && !c.native && !c.events ? { transport: "shared-browser" } : {}),
         ...(c.events ? { transport: "mcp-events", writable: true } : {}),
         ...(c.native ? { transport: "native", writable: c.writable } : {}),
         conversationId: idFor(c),

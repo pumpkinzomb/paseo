@@ -1557,11 +1557,18 @@ async function bootstrap(): Promise<void> {
       return;
     }
     if (
-      action !== "duet" &&
-      action !== "status" &&
-      action !== "revoke" &&
-      action !== "allow" &&
-      action !== "cancel"
+      typeof action !== "string" ||
+      ![
+        "open-dot",
+        "open-duet",
+        "duet",
+        "status",
+        "revoke",
+        "revoke-dot",
+        "revoke-claude",
+        "allow",
+        "cancel",
+      ].includes(action)
     )
       throw Error("Invalid access operation");
     const args = ["--mac-access", action];
@@ -1573,7 +1580,7 @@ async function bootstrap(): Promise<void> {
     const file = path.resolve(path.dirname(process.execPath), "../Helpers/paseo-window-assist");
     const { stdout } = await macControlAsync(execFile)(file, args, {
       encoding: "utf8",
-      timeout: 5000,
+      timeout: 8000,
       maxBuffer: 4096,
     });
     const result = JSON.parse(stdout);
