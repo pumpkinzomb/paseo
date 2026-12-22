@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
       return ipcRenderer.invoke("local-update:request", token);
     },
   },
+  personalMethod: (input: unknown) => ipcRenderer.invoke("neko:personal-method", input),
   dotLink: (input: unknown) => ipcRenderer.invoke("neko:dot-link", input),
   googleCalendar: (selection: "choose" | "add" | { remove: string } | string[]) =>
     ipcRenderer.invoke("neko:calendar:google", selection),

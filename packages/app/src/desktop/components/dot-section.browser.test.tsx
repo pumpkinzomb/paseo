@@ -7,15 +7,22 @@ import { DotSection } from "./dot-section";
 const openChat = vi.hoisted(() => vi.fn());
 vi.mock("./personal-chat", () => ({ openPersonalChat: openChat }));
 const provider = vi.hoisted(() => vi.fn());
+const methods = vi.hoisted(() => ({ current: undefined as undefined | ReturnType<typeof vi.fn> }));
 const bridge = vi.hoisted(() => vi.fn());
 vi.mock("@/desktop/host", async (original) => ({
   ...(await original<typeof import("@/desktop/host")>()),
   isElectronRuntimeMac: () => true,
-  getDesktopHost: () => ({ platform: "darwin", macControl: provider, dotLink: bridge }),
+  getDesktopHost: () => ({
+    platform: "darwin",
+    macControl: provider,
+    dotLink: bridge,
+    personalMethod: methods.current,
+  }),
 }));
 afterEach(() => {
   cleanup();
   bridge.mockReset();
+  methods.current = undefined;
 });
 it("opens both personal chats without a tunnel or API key form", async () => {
   const lang = i18n.language;
@@ -112,4 +119,29 @@ it("shows the Dot grant on first use and revokes only Dot", async () => {
   expect(provider).toHaveBeenCalledWith("revoke-dot", undefined);
   await vi.waitFor(() => expect(screen.getAllByText(i18n.t("macControl.revoke"))).toHaveLength(1));
   expect(screen.getByText("Claude · Duet")).toBeTruthy();
+});
+
+it("offers CLI and native for Dot and native alone for Duet without opening an app", async () => {
+  const save = vi.fn(
+    async ({ provider: target, method }) => method ?? (target === "dot" ? "cli" : "native"),
+  );
+  methods.current = save;
+  provider.mockClear();
+  bridge.mockResolvedValue("off");
+  render(
+    <I18nextProvider i18n={i18n}>
+      <DotSection />
+    </I18nextProvider>,
+  );
+  await screen.findByText(i18n.t("dotLink.cliHint"));
+  expect(screen.getAllByText("CLI")).toHaveLength(1);
+  expect(screen.getAllByText(i18n.t("dotLink.nativeMethod"))).toHaveLength(2);
+  expect(screen.getAllByText(i18n.t("dotLink.openChat"))).toHaveLength(1);
+  await page.elementLocator(screen.getAllByText(i18n.t("dotLink.nativeMethod"))[0]).click();
+  await vi.waitFor(() => expect(screen.getAllByText(i18n.t("dotLink.openChat"))).toHaveLength(2));
+  expect(save).toHaveBeenCalledWith({ provider: "dot", method: "native" });
+  await page.elementLocator(screen.getByText("CLI")).click();
+  await screen.findByText(i18n.t("dotLink.cliHint"));
+  expect(save).toHaveBeenCalledWith({ provider: "dot", method: "cli" });
+  expect(provider).not.toHaveBeenCalled();
 });

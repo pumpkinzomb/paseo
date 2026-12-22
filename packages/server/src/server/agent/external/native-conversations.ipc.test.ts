@@ -103,9 +103,12 @@ describe.skipIf(process.platform !== "darwin")("minimized personal chat IPC", ()
         if (scenario === "changed") await expect(sent).rejects.toThrow(/changed|변경/);
         else if (scenario === "ignored")
           await expect(sent).resolves.toMatchObject({ state: "unknown" });
-        else if (scenario === "restored" || (scenario === "noPress" && provider === "duet")) {
+        else if (scenario === "restored") {
           await expect(sent).resolves.toMatchObject({ state: "check_draft" });
-        } else if (["normal", "delayed", "timeout"].includes(scenario)) {
+        } else if (
+          ["normal", "delayed", "timeout"].includes(scenario) ||
+          (scenario === "noPress" && provider === "duet")
+        ) {
           expect(await sent).toMatchObject({ state: "clicked" });
           expect(await native.act(address, active)).toMatchObject({
             untrustedVisibleText: expect.arrayContaining(["synthetic reply"]),

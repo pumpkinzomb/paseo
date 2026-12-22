@@ -349,7 +349,7 @@ async function resolveConversationChoices(
 interface ConversationInput {
   action: string;
   nativeApp?: "dot" | "duet" | "chatgpt" | "claude";
-  transport?: "dot-cli";
+  transport?: "dot-cli" | "cli" | "native" | "preferred";
   conversationId?: string;
   text?: string;
   requestId?: string;
@@ -375,7 +375,7 @@ async function dotCliAction(
       if (input.action === "read")
         return {
           provider: "dot",
-          transport: "dot-cli",
+          transport: input.transport,
           conversationId: id,
           untrustedTitle: title,
           untrustedHistory: history,
@@ -396,7 +396,8 @@ export async function conversationAction(
   input: ConversationInput,
   active: () => Promise<boolean>,
 ) {
-  if (input.transport === "dot-cli") return dotCliAction(home, ctx, input, active);
+  if (["dot-cli", "cli"].includes(String(input.transport)))
+    return dotCliAction(home, ctx, input, active);
   if (input.action === "connect_native") {
     return connectNative(ctx, input.nativeApp, active);
   }

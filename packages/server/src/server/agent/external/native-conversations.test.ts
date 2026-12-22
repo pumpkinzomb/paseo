@@ -1,3 +1,4 @@
+import { personalPreference } from "@getpaseo/protocol/personal-preferences";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { nativeChats } from "./native-conversations.js";
@@ -559,7 +560,20 @@ test.each(["dot", "duet"] as const)(
       /conversationId/,
     );
     expect(actions).toEqual([]);
-    const result = await run({ action: "read" });
+    expect(await personalPreference(home, { provider: nativeApp })).toBe(
+      nativeApp === "dot" ? "cli" : "native",
+    );
+    if (nativeApp === "duet") {
+      await expect(
+        personalPreference(home, { provider: nativeApp, method: "cli" }),
+      ).rejects.toThrow("Unsupported");
+      await expect(run({ action: "read", transport: "cli" })).rejects.toThrow("Unsupported");
+      await expect(run({ action: "read", transport: "dot-cli" })).rejects.toThrow("dot-cli");
+    } else await personalPreference(home, { provider: nativeApp, method: "native" });
+    await expect(run({ action: "message", transport: "preferred" })).rejects.toThrow("Read first");
+    expect(actions).toEqual([]);
+    const result = await run({ action: "read", transport: "preferred" });
+
     expect(result).toMatchObject({
       provider: nativeApp,
       transport: "native",

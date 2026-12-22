@@ -1,3 +1,4 @@
+import type { PersonalConnectionRequest, PersonalMethod } from "@getpaseo/protocol/personal-chat";
 import { Platform } from "react-native";
 import { getElectronHost } from "@/desktop/electron/host";
 import type { BrowserKeyboardPolicy } from "@/keyboard";
@@ -371,6 +372,7 @@ export interface MacAccessState {
   scope: "" | "mac" | "claude" | "dot";
 }
 export interface DesktopHostBridge {
+  personalMethod?: (input: PersonalConnectionRequest) => Promise<PersonalMethod>;
   dotLink?: (input: {
     action: "status" | "disconnect" | "retry" | "pair" | "plugins";
   }) => Promise<"starting" | "offline" | "online" | "paired" | "off" | "error">;

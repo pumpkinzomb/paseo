@@ -6,7 +6,11 @@ import { pluginSettings } from "./plugin-settings";
 export const ko: TranslationResources = {
   dotLink: {
     sharedGuide:
-      "Mac에서는 설치된 앱을 먼저 확인해요. 대화를 확인할 수 없으면 공유 브라우저에서 로그인할 수 있어요.",
+      "리드와 코디네이터가 함께 사용할 Mac 연결 방식을 선택하세요. 전송에 실패해도 다른 방식으로 자동 전환하지 않아요.",
+    nativeMethod: "네이티브 앱",
+    cliHint:
+      "요청할 때 ChatGPT에 포함된 CLI로 연결해요. 앱 창을 열지 않으며 한 줄에 100자까지 보낼 수 있어요.",
+    methodError: "연결 설정을 확인할 수 없어요. 방식을 다시 선택해 주세요.",
     native: "앱에서 개인 대화 찾기",
     detected: "개인 대화 확인됨 · 전송 전 리드와 코디네이터가 연결을 확인해요.",
     blocked: "앱 안내창을 닫고 다시 확인하세요.",

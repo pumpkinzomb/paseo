@@ -1,3 +1,5 @@
+import { personalPreference } from "@getpaseo/protocol/personal-preferences";
+import { getPaseoHome } from "./daemon/daemon-manager.js";
 import { COMPATIBLE_DESKTOP_PROFILE, PRODUCT_DISPLAY_NAME } from "./product-brand.js";
 import { recoverInterruptedArchiveRetirement } from "@getpaseo/server/daemon-control";
 import { createLiveInstalledUpdateCoordinator } from "./local-update/installed-update-coordinator.js";
@@ -1528,6 +1530,11 @@ async function bootstrap(): Promise<void> {
   registerDialogHandlers();
   registerNotificationHandlers();
   registerMicrophonePermissionHandlers();
+  ipcMain.handle("neko:personal-method", (event, input) => {
+    if (process.platform !== "darwin" || !app.isPackaged || !isTrustedAppFrame(event))
+      throw Error("Requires the local Mac app");
+    return personalPreference(getPaseoHome(), input);
+  });
   ipcMain.handle("neko:dot-link", (event, input: unknown) => {
     if (!app.isPackaged || !isTrustedAppFrame(event)) throw Error("Local desktop required");
     return dotLink(input);

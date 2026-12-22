@@ -1,5 +1,9 @@
 import { openPersonalChat } from "./personal-chat";
-import type { PersonalProvider } from "@getpaseo/protocol/personal-chat";
+import {
+  personalConnections,
+  type PersonalProvider,
+  type PersonalMethod,
+} from "@getpaseo/protocol/personal-chat";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { View } from "react-native";
 import { AppearanceText as Text } from "@/appearance/text";
@@ -17,17 +21,14 @@ export function DotSection() {
   return (
     <View style={styles.groups}>
       <Text style={styles.help}>{t("dotLink.sharedGuide")}</Text>
-      <SettingsSection title="OpenAI">
-        <SettingsCard>
-          <PersonalRow provider="dot" />
-          <ExistingDotTunnel />
-        </SettingsCard>
-      </SettingsSection>
-      <SettingsSection title="Anthropic">
-        <SettingsCard>
-          <PersonalRow provider="duet" />
-        </SettingsCard>
-      </SettingsSection>
+      {(Object.keys(personalConnections) as PersonalProvider[]).map((provider) => (
+        <SettingsSection key={provider} title={personalConnections[provider].vendor}>
+          <SettingsCard>
+            <PersonalRow provider={provider} />
+            {provider === "dot" && <ExistingDotTunnel />}
+          </SettingsCard>
+        </SettingsSection>
+      ))}
     </View>
   );
 }
@@ -35,6 +36,44 @@ function PersonalRow({ provider }: { provider: PersonalProvider }) {
   const { t } = useTranslation();
   const mac = isElectronRuntimeMac();
   const access = getDesktopHost()?.macControl;
+  const preference = mac ? getDesktopHost()?.personalMethod : undefined;
+  const { methods, label } = personalConnections[provider];
+  const [method, setMethod] = useState<PersonalMethod>("native");
+  const [saving, setSaving] = useState(Boolean(preference));
+  const [issue, setIssue] = useState(false);
+  useEffect(() => {
+    if (!preference) return;
+    let live = true;
+    async function load() {
+      if (!preference) return;
+      try {
+        const saved = await preference({ provider });
+        if (live) setMethod(saved);
+      } catch {
+        if (live) setIssue(true);
+      } finally {
+        if (live) setSaving(false);
+      }
+    }
+    void load();
+    return () => {
+      live = false;
+    };
+  }, [preference, provider]);
+  async function select(next: PersonalMethod) {
+    if (!preference || saving) return;
+    setSaving(true);
+    try {
+      setMethod(await preference({ provider, method: next }));
+      setIssue(false);
+      setExpanded(false);
+      setState("native");
+    } catch {
+      setIssue(true);
+    } finally {
+      setSaving(false);
+    }
+  }
   const [state, setState] = useState<
     | "shared"
     | "starting"
@@ -60,7 +99,11 @@ function PersonalRow({ provider }: { provider: PersonalProvider }) {
     }
   }, [provider]);
   const connect = useCallback(async () => {
-    if (!mac || !access) return web();
+    if (!mac) return web();
+    if (!access) {
+      setState("unidentified");
+      return;
+    }
     setState("starting");
     try {
       const result = (await access(provider === "dot" ? "open-dot" : "open-duet"))?.[provider];
@@ -80,17 +123,38 @@ function PersonalRow({ provider }: { provider: PersonalProvider }) {
     }
   }, [access, mac, provider, web]);
   const toggle = useCallback(() => setExpanded((v) => !v), []);
-  const fallback = mac && !["native", "starting", "detected", "opened"].includes(state);
+  const fallback =
+    method === "native" && mac && !["native", "starting", "detected", "opened"].includes(state);
+  const hint = method === "cli" ? t("dotLink.cliHint") : t(`dotLink.${state}`);
+  const choose: Record<PersonalMethod, () => void> = {
+    native: () => void select("native"),
+    cli: () => void select("cli"),
+  };
   return (
     <>
-      <SettingsRow
-        label={provider === "dot" ? "ChatGPT Dot" : "Claude Duet"}
-        hint={t(`dotLink.${state}`)}
-      >
-        <Button variant="outline" disabled={state === "starting"} onPress={connect}>
-          {t("dotLink.openChat")}
-        </Button>
+      <SettingsRow label={label} hint={issue ? t("dotLink.methodError") : hint}>
+        {method === "native" && (
+          <Button variant="outline" disabled={saving || state === "starting"} onPress={connect}>
+            {t("dotLink.openChat")}
+          </Button>
+        )}
       </SettingsRow>
+      {mac && preference && (
+        <View style={styles.panel}>
+          <View style={styles.row}>
+            {methods.map((option) => (
+              <Button
+                key={option}
+                variant={method === option ? "default" : "outline"}
+                disabled={saving || state === "starting" || (!issue && method === option)}
+                onPress={choose[option]}
+              >
+                {option === "cli" ? "CLI" : t("dotLink.nativeMethod")}
+              </Button>
+            ))}
+          </View>
+        </View>
+      )}
       {fallback && (
         <View style={styles.panel}>
           {state === "access" && (

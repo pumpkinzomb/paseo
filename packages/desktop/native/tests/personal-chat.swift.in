@@ -59,8 +59,14 @@ func AXUIElementSetAttributeValue(_ n:AXUIElement,_ key:CFString,_ val:CFString)
 var clicks=0
 var draftSnapshots=0
 func AXUIElementPerformAction(_ n:AXUIElement,_ key:CFString)->AXError{
- precondition(n===button && (key as String)=="AXPress" && ["normal","delayed","timeout","ignored"].contains(scenario) && clicks==0 && isMinimized && (directDot || draftSnapshots >= 2))
- clicks+=1;if scenario=="ignored" {return .success};field.attrs["AXValue"]="";reply.attrs["AXValue"]="synthetic reply";return .success
+ precondition(n===button && (key as String)=="AXPress" && ["normal","delayed","timeout","ignored","noPress"].contains(scenario) && clicks==0 && isMinimized && (directDot || draftSnapshots >= 2))
+ clicks+=1
+ if scenario=="noPress"{
+  precondition(!directDot)
+  Timer.scheduledTimer(withTimeInterval:2.0,repeats:false){_ in field.attrs["AXValue"]="";reply.attrs["AXValue"]="synthetic reply"}
+  return .success
+ }
+ if scenario=="ignored" {return .success};field.attrs["AXValue"]="";reply.attrs["AXValue"]="synthetic reply";return .success
 }
 
 // PART 0

@@ -5,7 +5,11 @@ import { pluginGallery } from "./plugin-gallery";
 export const en = {
   dotLink: {
     sharedGuide:
-      "On Mac, check the installed app first. If the conversation cannot be identified, sign in through the shared browser.",
+      "Choose a Mac connection shared by leads and coordinators. Failed sends never switch methods automatically.",
+    nativeMethod: "Native app",
+    cliHint:
+      "Connects on demand through the CLI bundled with ChatGPT. No visible window. Send one line of up to 100 characters.",
+    methodError: "Couldn't read or save this preference. Select a method again.",
     native: "Find personal chat in the app",
     detected:
       "Personal chat detected. Leads and coordinators verify the connection before sending.",
