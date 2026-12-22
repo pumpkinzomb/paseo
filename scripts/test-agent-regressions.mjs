@@ -26,6 +26,7 @@ const tests = [
   "workspace-task-finalization",
   "agent/tools/tool-recovery",
   "agent/external/external",
+  "agent/external/dot-cli",
   "agent/external/dot-events",
   "agent/external/dot-link",
   "agent/external/native-conversations",

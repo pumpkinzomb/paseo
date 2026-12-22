@@ -113,7 +113,7 @@ test.each(["chatgpt", "claude", "dot", "duet"])(
     };
     await expect(
       externalAgent(home, input, createTestLogger(), async () => false, undefined, ctx),
-    ).rejects.toThrow("active coordinator");
+    ).rejects.toThrow("active lead or coordinator");
     const routes = await run({ action: "list" });
     expect(routes).toMatchObject({
       targets: [],

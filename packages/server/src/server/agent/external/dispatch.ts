@@ -25,6 +25,7 @@ export const externalInput = {
     "connect_native",
     "disconnect_native",
   ]),
+  transport: z.literal("dot-cli").optional(),
   nativeApp: z.enum(["dot", "duet", "chatgpt", "claude"]).optional(),
   conversationId: z
     .string()
@@ -122,7 +123,7 @@ async function listRoutes(
     codex,
     native,
     guidance:
-      "targets are saved routes only. codex counts recent sessions including inactive ones. Use conversations for IDs. direct lists open shared Dot/Duet pages, not proof of login. Use message with an exact, user-identified conversationId. For a direct user request about personal Dot or Duet on Mac, use read with nativeApp dot or duet first. This connects and reads only that app in one call, without a saved target or a browser. For an explicitly requested send, use message with the same nativeApp, returned conversationId, text and stable requestId. Verify with read using the same nativeApp and ID. Never switch routes on failure. Use a paired mcp-events route only if requested or no native connection is available. This includes only Neko exchanges, not earlier DMs. accepted is webhook acceptance only. Read to verify answered. Never switch destinations automatically. Never infer a recipient from a title or retry an unconfirmed send.",
+      "targets are saved routes only. codex counts recent sessions including inactive ones. Use conversations for IDs. direct lists open shared Dot/Duet pages, not proof of login. Use message with an exact, user-identified conversationId. For personal Dot on Mac prefer external_agent read with nativeApp dot and transport dot-cli. Confirm the primary Dot with the user request. For explicit sends use message with that same transport, app, conversationId, requestId and one plain line up to 100 characters. Read again to verify the reply. IDs expire after two minutes idle. Never retry uncertain delivery or switch routes automatically. For personal Duet or explicitly requested native Dot on Mac, use read with nativeApp dot or duet first. This connects and reads only that app in one call, without a saved target or a browser. For an explicitly requested send, use message with the same nativeApp, returned conversationId, text and stable requestId. Verify with read using the same nativeApp and ID. Never switch routes on failure. Use a paired mcp-events route only if requested or no native connection is available. This includes only Neko exchanges, not earlier DMs. accepted is webhook acceptance only. Read to verify answered. Never switch destinations automatically. Never infer a recipient from a title or retry an unconfirmed send.",
     targets: targets.map((item) => ({
       id: item.id,
       name: item.name,
@@ -131,6 +132,10 @@ async function listRoutes(
     })),
     recent: messages.map(({ id, target, state }) => ({ id, target, state })),
   };
+}
+function checkTransport(input: Args) {
+  if (input.transport && (input.nativeApp !== "dot" || !["read", "message"].includes(input.action)))
+    throw Error("dot-cli supports only read or message with nativeApp dot");
 }
 export async function externalAgent(
   home: string,
@@ -143,7 +148,8 @@ export async function externalAgent(
   },
   context?: ConversationContext,
 ) {
-  if (!(await active())) throw Error("Requires the active coordinator");
+  if (!(await active())) throw Error("Requires an active lead or coordinator");
+  checkTransport(input);
   await mkdir(folder(home), { mode: 0o700, recursive: true });
   if (
     ["conversations", "read", "message", "connect_native", "disconnect_native"].includes(

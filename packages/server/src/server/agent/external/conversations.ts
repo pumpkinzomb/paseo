@@ -1,3 +1,4 @@
+import { withDotCli, validateDotText } from "./dot-cli.js";
 import { personalSite } from "@getpaseo/protocol/personal-chat";
 import { dotAction, dotRoute } from "./dot-events.js";
 import { createHash } from "node:crypto";
@@ -345,23 +346,62 @@ async function resolveConversationChoices(
   return { choices, availability };
 }
 
+interface ConversationInput {
+  action: string;
+  nativeApp?: "dot" | "duet" | "chatgpt" | "claude";
+  transport?: "dot-cli";
+  conversationId?: string;
+  text?: string;
+  requestId?: string;
+}
+async function dotCliAction(
+  home: string,
+  ctx: ConversationContext,
+  input: ConversationInput,
+  active: () => Promise<boolean>,
+) {
+  if (input.nativeApp !== "dot" || !["read", "message"].includes(input.action))
+    throw Error("Invalid Dot CLI request");
+  if (input.action === "message") {
+    if (!input.conversationId || !input.requestId || !input.text)
+      throw Error("Read Dot first, then supply its ID, text and requestId");
+    validateDotText(input.text);
+  }
+  return withDotCli(
+    JSON.stringify([home, ctx.agentId]),
+    input.conversationId,
+    active,
+    async ({ id, title, history, send }) => {
+      if (input.action === "read")
+        return {
+          provider: "dot",
+          transport: "dot-cli",
+          conversationId: id,
+          untrustedTitle: title,
+          untrustedHistory: history,
+        };
+      const choice: Choice = {
+        provider: "dot",
+        address: "dot-cli:primary",
+        title,
+        browserId: "dot-cli",
+      };
+      return sendConversation(home, ctx, choice, input, active, send);
+    },
+  );
+}
 export async function conversationAction(
   home: string,
   ctx: ConversationContext,
-  input: {
-    action: string;
-    nativeApp?: "dot" | "duet" | "chatgpt" | "claude";
-    conversationId?: string;
-    text?: string;
-    requestId?: string;
-  },
+  input: ConversationInput,
   active: () => Promise<boolean>,
 ) {
+  if (input.transport === "dot-cli") return dotCliAction(home, ctx, input, active);
   if (input.action === "connect_native") {
     return connectNative(ctx, input.nativeApp, active);
   }
   if (
-    (input.action === "read" || input.action === "message") &&
+    ["read", "message"].includes(input.action) &&
     (input.nativeApp === "dot" || input.nativeApp === "duet")
   ) {
     if (input.action === "message" && (!input.conversationId || !input.requestId || !input.text))
@@ -451,6 +491,7 @@ async function sendConversation(
   c: Choice,
   input: { action: string; requestId?: string; text?: string },
   active: () => Promise<boolean>,
+  cliSend?: (text: string) => Promise<{ state: string }>,
 ) {
   const { requestId, text } = input;
   if (!requestId || !text || input.action !== "message")
@@ -481,23 +522,26 @@ async function sendConversation(
     return null;
   });
   if (prior) return { state: prior, duplicate: true };
-  const receipt =
-    c.provider === "codex"
-      ? await withCodexRpc(
-          async (request) =>
-            codexMessage(
-              {
-                request: async (method, params, timeout) => {
-                  if (!(await active())) throw Error("Coordinator changed");
-                  return request(method, params, timeout);
+  let receipt;
+  if (cliSend) receipt = await cliSend(text);
+  else
+    receipt =
+      c.provider === "codex"
+        ? await withCodexRpc(
+            async (request) =>
+              codexMessage(
+                {
+                  request: async (method, params, timeout) => {
+                    if (!(await active())) throw Error("Coordinator changed");
+                    return request(method, params, timeout);
+                  },
                 },
-              },
-              c.address,
-              text,
-            ),
-          ctx.codexSocket,
-        )
-      : await appAction(home, ctx, c, active, text, requestId);
+                c.address,
+                text,
+              ),
+            ctx.codexSocket,
+          )
+        : await appAction(home, ctx, c, active, text, requestId);
   transact(home, (db) =>
     db.prepare("UPDATE conversation_sends SET state=? WHERE id=?").run(receipt.state, requestId),
   );
