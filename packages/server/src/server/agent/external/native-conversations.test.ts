@@ -560,16 +560,18 @@ test.each(["dot", "duet"] as const)(
       /conversationId/,
     );
     expect(actions).toEqual([]);
-    expect(await personalPreference(home, { provider: nativeApp })).toBe(
-      nativeApp === "dot" ? "cli" : "native",
-    );
+    expect(await personalPreference(home, { provider: nativeApp })).toBe("native");
     if (nativeApp === "duet") {
       await expect(
         personalPreference(home, { provider: nativeApp, method: "cli" }),
       ).rejects.toThrow("Unsupported");
       await expect(run({ action: "read", transport: "cli" })).rejects.toThrow("Unsupported");
       await expect(run({ action: "read", transport: "dot-cli" })).rejects.toThrow("dot-cli");
-    } else await personalPreference(home, { provider: nativeApp, method: "native" });
+    } else {
+      await personalPreference(home, { provider: nativeApp, method: "cli" });
+      expect(await personalPreference(home, { provider: nativeApp })).toBe("cli");
+      await personalPreference(home, { provider: nativeApp, method: "native" });
+    }
     await expect(run({ action: "message", transport: "preferred" })).rejects.toThrow("Read first");
     expect(actions).toEqual([]);
     const result = await run({ action: "read", transport: "preferred" });

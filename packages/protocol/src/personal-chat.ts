@@ -12,7 +12,7 @@ export function personalSite(url: string): PersonalProvider | undefined {
 export const personalMethods = ["cli", "native"] as const;
 export type PersonalMethod = (typeof personalMethods)[number];
 export const personalConnections = {
-  dot: { vendor: "OpenAI", label: "ChatGPT Dot", methods: ["cli", "native"] },
+  dot: { vendor: "OpenAI", label: "ChatGPT Dot", methods: ["native", "cli"] },
   duet: { vendor: "Anthropic", label: "Claude Duet", methods: ["native"] },
 } as const satisfies Record<
   PersonalProvider,

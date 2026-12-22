@@ -194,23 +194,23 @@ print("ok")
 );
 
 it.skipIf(process.platform !== "darwin")(
-  "limits Duet's implicit press to the exact verified draft and same window",
+  "limits the personal app implicit press to the exact verified draft and same window",
   () => {
     const swift = readFileSync(
       new URL("../../native/window-assist.swift", import.meta.url),
       "utf8",
     );
     const fn = swift.slice(
-      swift.indexOf("func duetSendCandidate("),
+      swift.indexOf("func personalSendCandidate("),
       swift.indexOf("struct Item {"),
     );
     const input = `${fn}
-precondition(duetSendCandidate("AXButton","보내기",true,true))
-precondition(duetSendCandidate("AXButton","Send message",true,true))
-precondition(!duetSendCandidate("AXButton","보내기",false,true))
-precondition(!duetSendCandidate("AXButton","보내기",true,false))
-precondition(!duetSendCandidate("AXLink","보내기",true,true))
-precondition(!duetSendCandidate("AXButton","Forward",true,true))
+precondition(personalSendCandidate("AXButton","보내기",true,true))
+precondition(personalSendCandidate("AXButton","Send message",true,true))
+precondition(!personalSendCandidate("AXButton","보내기",false,true))
+precondition(!personalSendCandidate("AXButton","보내기",true,false))
+precondition(!personalSendCandidate("AXLink","보내기",true,true))
+precondition(!personalSendCandidate("AXButton","Forward",true,true))
 print("ok")
 `;
     expect(execFileSync("swift", ["-"], { input, encoding: "utf8", timeout: 20000 }).trim()).toBe(

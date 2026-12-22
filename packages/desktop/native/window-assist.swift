@@ -580,9 +580,9 @@ func conversationRect(background: Bool, sameWindow: Bool, hidden: Bool,
   guard let frame, let rect, !rect.isEmpty, frame.contains(rect) else {return nil}
   return rect
 }
-// Claude Desktop may omit AXPress on a working Send button. Only attempt
+// Electron may omit AXPress on a working Send button. Only attempt
 // this on the verified personal composer after our own draft was read back.
-func duetSendCandidate(_ role: String, _ text: String, _ hasDraft: Bool, _ sameWindow: Bool) -> Bool {
+func personalSendCandidate(_ role: String, _ text: String, _ hasDraft: Bool, _ sameWindow: Bool) -> Bool {
   hasDraft && sameWindow && role == "AXButton" &&
     ["Send", "Send message", "Send Message", "메시지 보내기", "보내기"].contains(text)
 }
@@ -668,17 +668,17 @@ var refs = [String: Item]()
   static var personal: Bool {
     conversationOnly && (boundChat == duetHome || dotURL(boundChat) != nil)
   }
-  static func duetDraftButton(_ item: Item) -> Bool {
-    guard boundChat == duetHome, let (field,expected) = draft,
-      draftMinimized == snapshotMinimized, duetEditor(field),
+  static func personalDraftButton(_ item: Item) -> Bool {
+    guard personal, let (field,expected) = draft,
+      draftMinimized == snapshotMinimized, (boundChat == duetHome ? duetEditor(field) : dotEditor(field)),
       let parent = attr(field,kAXWindowAttribute), CFEqual(parent,window),
       let owner = attr(item.node,kAXWindowAttribute) else { return false }
-    return duetSendCandidate(item.role,item.text,attr(field,kAXValueAttribute) as? String == expected,
+    return personalSendCandidate(item.role,item.text,attr(field,kAXValueAttribute) as? String == expected,
       CFEqual(owner,window))
   }
   static func pressable(_ item: Item) -> Bool {
     canPress
-      && (!personal || item.role != "AXButton" || supportsPress(item.node) || duetDraftButton(item))
+      && (!personal || item.role != "AXButton" || supportsPress(item.node) || personalDraftButton(item))
       && [
         "AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuButton", "AXPopUpButton",
         "AXRow",
@@ -703,13 +703,6 @@ var refs = [String: Item]()
       return
     }
     let controls = collect()
-    // A visible, enabled send button without AXPress can acknowledge a click
-    // without sending. Do not create a draft when this is already known.
-    let unavailable = personal && controls.contains { item in
-      item.role == "AXButton" &&
-        ["Send", "Send message", "Send Message", "메시지 보내기", "보내기"].contains(item.text) &&
-        attr(item.node,kAXEnabledAttribute) as? Bool == true && !supportsPress(item.node) && !duetDraftButton(item)
-    }
     let list: [[String: Any]] = controls.map { item in
       let id = UUID().uuidString
       refs[id] = item
@@ -723,10 +716,10 @@ var refs = [String: Item]()
       return row
     }
     guard valid() else { end("대화가 변경되었습니다.") }
-    let background = !unavailable && snapshotMinimized && canOperateChat() &&
+    let background = snapshotMinimized && canOperateChat() &&
       (draft != nil || list.filter { $0["canFill"] as? Bool == true }.count == 1)
     send([
-      "title": snapshotTitle, "controls": list, "controlAllowed": canPress && !unavailable && (!conversationOnly || canOperateChat()) && (!snapshotMinimized || background),
+      "title": snapshotTitle, "controls": list, "controlAllowed": canPress && (!conversationOnly || canOperateChat()) && (!snapshotMinimized || background),
       "minimized":snapshotMinimized,"backgroundInput":background,
       "address": boundChat ?? "",
     ])
@@ -1029,7 +1022,7 @@ var refs = [String: Item]()
       // out after accepting the edit. Read back only. Never retry the write.
       var verified = written == .success && (attr(item.node, kAXValueAttribute) as? String) == text
       if conversationOnly && !verified && (written == .success || written == .cannotComplete) {
-        let deadline = ProcessInfo.processInfo.systemUptime + (boundChat == duetHome ? 5.5 : 2.5)
+        let deadline = ProcessInfo.processInfo.systemUptime + (personal ? 5.5 : 2.5)
         while ProcessInfo.processInfo.systemUptime < deadline {
           RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
           guard canOperateChat() else { break }
@@ -1053,7 +1046,7 @@ var refs = [String: Item]()
       if personal, let (field, expected) = pendingDraft {
         // Electron can acknowledge an AX action without consuming the draft.
         // Observe only; never repeat a press or bring the window forward.
-        let deadline = ProcessInfo.processInfo.systemUptime + (boundChat == duetHome ? 5.5 : 1.2)
+        let deadline = ProcessInfo.processInfo.systemUptime + 5.5
         while ProcessInfo.processInfo.systemUptime < deadline {
           guard canOperateChat(), let value = attr(field,kAXValueAttribute) as? String else { break }
           if value.isEmpty {

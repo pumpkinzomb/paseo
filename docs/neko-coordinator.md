@@ -210,7 +210,7 @@ Claude, Codex, OpenCode, Cursor가 인증된 내장 MCP 도구의 요청을 발�
 
 Codex, Claude 및 새로 추가하는 대화 연결은 경과 시간만으로 만료시키지 않는다. 이 기준은 병합 시에도 유지한다. 개별 요청의 응답 대기 시간과 연결 수명은 별개다.
 
-설정 → 외부 에이전트에서 Mac의 개인 비서별 연결 방식을 고른다. Dot은 CLI가 기본이며 네이티브 앱도 지원한다. Duet은 네이티브 앱만 지원한다. 같은 데몬에 연결한 리드와 코디네이터는 선택을 공유한다. 지원 목록과 기본 순서는 `packages/protocol/src/personal-chat.ts`의 `personalConnections`에서 관리한다. 설정은 지원 여부를 표시하며 로그인이나 실시간 수신을 보장하지 않는다.
+설정 → 외부 에이전트에서 Mac의 개인 비서별 연결 방식을 고른다. Dot과 Duet은 네이티브 앱이 기본이다. Dot은 CLI도 선택할 수 있다. 같은 데몬에 연결한 리드와 코디네이터는 선택을 공유한다. 지원 목록과 기본 순서는 `packages/protocol/src/personal-chat.ts`의 `personalConnections`에서 관리한다. 설정은 지원 여부를 표시하며 로그인이나 실시간 수신을 보장하지 않는다.
 
 `external_agent read`에 `nativeApp=dot` 또는 `nativeApp=duet`과 `transport=preferred`를 지정한다. 전송은 읽기에서 반환된 transport와 conversationId, 같은 nativeApp 및 요청별 UUID requestId를 사용한다. Dot CLI는 번들 CLI에서 현재 개인 대화를 열고 100자 이내의 한 줄만 보낸다. 2분간 사용하지 않은 터미널은 닫히며 다시 읽어 대상을 확인한다. 기존 dot-cli 지정과 transport를 생략한 네이티브 호출도 지원한다. 전송이 불확실하면 다른 경로로 재시도하지 않는다.
 
