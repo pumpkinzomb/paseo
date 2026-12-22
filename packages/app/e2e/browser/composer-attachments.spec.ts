@@ -23,6 +23,7 @@ import {
   fillComposerDraft,
   dropFileOnComposer,
   pasteFilesIntoComposer,
+  pasteClipboardIntoComposer,
   sendDraftToQueue,
   expectQueuedMessageButton,
   startRunningMockAgent,
@@ -62,6 +63,42 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("Composer attachments", () => {
+  test("pasting copied document text keeps the text and attaches its image", async ({
+    page,
+    withWorkspace,
+  }) => {
+    const workspace = await withWorkspace({ prefix: "paste-document-" });
+    await workspace.navigateTo();
+    await clickNewChat(page);
+    await expectComposerVisible(page);
+    const text = "Copied paragraph with 한글.\nSecond line.";
+
+    await pasteClipboardIntoComposer({
+      page,
+      text,
+      html: "<p>Copied paragraph with 한글.</p><p>Second line.</p>",
+      png: MINIMAL_PNG,
+    });
+
+    await expectComposerDraft(page, text);
+    await expectAttachmentPill(page, "composer-image-attachment-pill");
+  });
+
+  test("pasting an image without text attaches it and leaves the draft empty", async ({
+    page,
+    withWorkspace,
+  }) => {
+    const workspace = await withWorkspace({ prefix: "paste-image-" });
+    await workspace.navigateTo();
+    await clickNewChat(page);
+    await expectComposerVisible(page);
+
+    await pasteClipboardIntoComposer({ page, png: MINIMAL_PNG });
+
+    await expectAttachmentPill(page, "composer-image-attachment-pill");
+    await expectComposerDraft(page, "");
+  });
+
   test("selected file shows a loading attachment until upload is acknowledged", async ({
     page,
     withWorkspace,
@@ -232,8 +269,8 @@ test.describe("Composer attachments", () => {
 
     const root = page.getByTestId("message-input-root").filter({ visible: true }).first();
     const pills = page.getByTestId("composer-image-attachment-pill");
-    await root.evaluate((element, base64) => {
-      const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    await root.evaluate((element, png) => {
+      const bytes = new Uint8Array(png);
       const paste = new DataTransfer();
       paste.items.add(new File([bytes], "Screenshot.png"));
       Object.defineProperty(paste, "items", { value: [] });
@@ -242,11 +279,11 @@ test.describe("Composer attachments", () => {
       input.dispatchEvent(
         new ClipboardEvent("paste", { clipboardData: paste, bubbles: true, cancelable: true }),
       );
-    }, MINIMAL_PNG.toString("base64"));
+    }, Array.from(MINIMAL_PNG));
     await expect(pills).toHaveCount(1);
 
-    await root.evaluate((element, base64) => {
-      const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    await root.evaluate((element, png) => {
+      const bytes = new Uint8Array(png);
       const drop = new DataTransfer();
       drop.items.add(new File([bytes], "Finder-image.png", { type: "image/png" }));
       Object.defineProperty(drop, "files", { value: [] });
@@ -255,7 +292,7 @@ test.describe("Composer attachments", () => {
           new DragEvent(type, { dataTransfer: drop, bubbles: true, cancelable: true }),
         );
       }
-    }, MINIMAL_PNG.toString("base64"));
+    }, Array.from(MINIMAL_PNG));
     await expect(pills).toHaveCount(2);
   });
 

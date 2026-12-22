@@ -24,6 +24,7 @@ import {
 import {
   ensureResidentBrowserWebview as ensureResidentBrowserWebviewDefault,
   repairMissingBrowserRegistrations,
+  waitForGuestViewport,
   removeResidentBrowserWebview,
   resizeResidentBrowserWebview,
   getResidentBrowserWebview,
@@ -351,11 +352,18 @@ async function handleBrowserAutomationRequest(params: {
           });
           return;
         }
-        agentScope = { ...scope, networkMode: loopback ? "remote-loopback" : "remote-public" };
+        agentScope = {
+          ...scope,
+          networkMode: loopback ? "remote-loopback" : "remote-public",
+        };
       }
       const payload = agentScope
         ? await openBrowserTabForRequest({ ...tabParams, scope: agentScope })
-        : await openSharedBrowserTabForRequest({ ...tabParams, serverId, readPreviewHosts });
+        : await openSharedBrowserTabForRequest({
+            ...tabParams,
+            serverId,
+            readPreviewHosts,
+          });
       if (payload.ok && payload.result.command === "new_tab") {
         trackAgentBrowserTab(
           request,
@@ -380,7 +388,11 @@ async function handleBrowserAutomationRequest(params: {
   if (request.command.command === "resize") {
     client.sendBrowserAutomationExecuteResponse({
       type: "browser.automation.execute.response",
-      payload: resizeBrowserTabForRequest({ request, serverId, scope }),
+      payload: await resizeBrowserTabForRequest({
+        request,
+        serverId,
+        scope,
+      }).catch((error) => normalizeThrownBridgeError(request.requestId, error)),
     });
     return;
   }
@@ -391,7 +403,11 @@ async function handleBrowserAutomationRequest(params: {
         type: "browser.automation.execute.response",
         payload: scope
           ? await closeBrowserTabForRequest({ request, scope, browserHost })
-          : await closeSharedBrowserTabForRequest({ request, serverId, browserHost }),
+          : await closeSharedBrowserTabForRequest({
+              request,
+              serverId,
+              browserHost,
+            }),
       });
     } catch (error) {
       client.sendBrowserAutomationExecuteResponse({
@@ -486,7 +502,10 @@ function withBrowserPlacement(
   ) {
     revealExistingWorkspaceBrowserPage(workspaceKey, result.browserId);
   }
-  return { ...result, shownBeside: browserIsBeside(workspaceKey, result.browserId) };
+  return {
+    ...result,
+    shownBeside: browserIsBeside(workspaceKey, result.browserId),
+  };
 }
 
 function resolveWorkspaceUploadRoot(input: {
@@ -538,12 +557,19 @@ async function forwardAutomationRequest(params: {
 
   try {
     const run = () =>
-      executeAutomationCommand(request, { serverId: normalizedServerId, uploadRoot });
+      executeAutomationCommand(request, {
+        serverId: normalizedServerId,
+        uploadRoot,
+      });
     const browserId =
       "browserId" in request.command.args ? request.command.args.browserId : undefined;
     const payload = browserId
       ? await withResidentBrowserPageActivity(
-          { browserId, serverId: normalizedServerId, workspaceId: normalizedWorkspaceId },
+          {
+            browserId,
+            serverId: normalizedServerId,
+            workspaceId: normalizedWorkspaceId,
+          },
           run,
         )
       : await run();
@@ -573,7 +599,11 @@ function resolveAgentBrowserScope(
 ): DesktopAgentBrowserScope | undefined {
   if (!request.agentBrowserIsolation || !serverId || !request.workspaceId || !request.agentId)
     return undefined;
-  return { serverId, workspaceId: request.workspaceId, agentId: request.agentId };
+  return {
+    serverId,
+    workspaceId: request.workspaceId,
+    agentId: request.agentId,
+  };
 }
 
 const browserPartitionKey = (scope: DesktopAgentBrowserScope) =>
@@ -602,7 +632,11 @@ async function closeBrowserTabForRequest(params: {
       message: "Cannot close a browser tab without a workspace context.",
     });
   await removeWorkspaceBrowserPage({ workspaceKey, browserId, browserHost });
-  return { requestId: request.requestId, ok: true, result: { command: "close_tab", browserId } };
+  return {
+    requestId: request.requestId,
+    ok: true,
+    result: { command: "close_tab", browserId },
+  };
 }
 
 async function openBrowserTabForRequest(params: {
@@ -701,11 +735,11 @@ async function openBrowserTabForRequest(params: {
   };
 }
 
-function resizeBrowserTabForRequest(params: {
+async function resizeBrowserTabForRequest(params: {
   request: BrowserAutomationExecuteRequest;
   serverId?: string;
   scope?: DesktopAgentBrowserScope;
-}): BrowserAutomationResponsePayload {
+}): Promise<BrowserAutomationResponsePayload> {
   const { request, serverId, scope } = params;
   const command = request.command as Extract<
     BrowserAutomationExecuteRequest["command"],
@@ -753,6 +787,14 @@ function resizeBrowserTabForRequest(params: {
   useBrowserStore
     .getState()
     .setBrowserViewport(browserId, createFixedBrowserViewport(dimensions.width, dimensions.height));
+
+  if (!(await waitForGuestViewport(browserId, dimensions))) {
+    return browserAutomationFailure({
+      requestId: request.requestId,
+      code: "browser_timeout",
+      message: "The browser page did not reach the requested viewport size.",
+    });
+  }
 
   return {
     requestId: request.requestId,
@@ -880,7 +922,10 @@ async function openSharedBrowserTabForRequest(params: {
     });
   }
 
-  const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
+  const workspaceKey = buildWorkspaceTabPersistenceKey({
+    serverId,
+    workspaceId,
+  });
   if (!workspaceKey) {
     return browserAutomationFailure({
       requestId: request.requestId,
@@ -937,7 +982,12 @@ async function openSharedBrowserTabForRequest(params: {
   const explorerPaneId = beside ? layout.ensureExplorerSidebar(workspaceKey) : null;
   const target = { kind: "browser" as const, browserId };
   const placement = explorerPaneId ? { mode: "pane" as const, paneId: explorerPaneId } : undefined;
-  const tabId = layout.openTab({ workspaceKey, target, intent: "background", placement });
+  const tabId = layout.openTab({
+    workspaceKey,
+    target,
+    intent: "background",
+    placement,
+  });
 
   if (browserHost?.executeAutomationCommand) {
     let registered = false;
@@ -983,7 +1033,13 @@ async function openSharedBrowserTabForRequest(params: {
   return {
     requestId: request.requestId,
     ok: true,
-    result: { command: "new_tab", shownBeside, browserId, workspaceId, url: normalizedUrl },
+    result: {
+      command: "new_tab",
+      shownBeside,
+      browserId,
+      workspaceId,
+      url: normalizedUrl,
+    },
   };
 }
 

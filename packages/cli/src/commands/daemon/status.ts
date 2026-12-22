@@ -39,9 +39,16 @@ export async function runStatusCommand(
     target.kind === "instance"
       ? localStatus(target.home, instance)
       : { host: describeDaemonTarget(target) };
+  const timeout = defaultConnectTimeout(target, target.kind === "endpoint" ? undefined : 1_500);
   const observed =
     target.kind === "endpoint" || instance?.listen
-      ? await probeDaemonStatus(target, instance, local, options.providers)
+      ? await probeDaemonStatus({
+          target,
+          instance,
+          local,
+          timeout,
+          includeProviders: options.providers,
+        })
       : { connectedDaemon: "not_probed" };
   const data: Record<string, unknown> = { ...local, ...observed };
   return {
@@ -62,13 +69,19 @@ export async function runStatusCommand(
   };
 }
 
-async function probeDaemonStatus(
-  target: DaemonTarget,
-  instance: Awaited<ReturnType<typeof readDaemonInstance>>,
-  local: Record<string, unknown>,
-  includeProviders?: boolean,
-) {
-  const timeout = defaultConnectTimeout(target, 1_500);
+async function probeDaemonStatus({
+  target,
+  instance,
+  local,
+  timeout,
+  includeProviders,
+}: {
+  target: DaemonTarget;
+  instance: Awaited<ReturnType<typeof readDaemonInstance>>;
+  local: Record<string, unknown>;
+  timeout: number;
+  includeProviders?: boolean;
+}) {
   let connectedDaemon = "unreachable";
   let note: string | undefined;
   let live: Record<string, unknown> = {};
@@ -115,7 +128,11 @@ async function probeDaemonStatus(
         !(requestError instanceof DaemonConnectionError) ||
         requestError.code !== "DAEMON_REQUEST_TIMEOUT"
       ) {
-        throw { ...failure, message: note, details: { ...local, ...live, connectedDaemon } };
+        throw {
+          ...failure,
+          message: note,
+          details: { ...local, ...live, connectedDaemon },
+        };
       }
     } else {
       live = {

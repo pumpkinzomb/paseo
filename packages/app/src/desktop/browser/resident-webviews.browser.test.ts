@@ -21,6 +21,7 @@ import {
   suspendBrowserSurfacePointerEvents,
   takeResidentBrowserWebview,
   withResidentBrowserPageActivity,
+  waitForGuestViewport,
 } from "./resident-webviews";
 import {
   setCommandCenterFocusRestoreElement,
@@ -57,7 +58,12 @@ function ensureTestBrowser(input: {
 
 function prepareTestBrowser(
   webview: HTMLElement,
-  input: { browserId: string; serverId?: string; workspaceId: string; initialUrl?: string | null },
+  input: {
+    browserId: string;
+    serverId?: string;
+    workspaceId: string;
+    initialUrl?: string | null;
+  },
 ): void {
   prepareBrowserWebview(webview, {
     partition: "persist:paseo-browser",
@@ -67,7 +73,10 @@ function prepareTestBrowser(
   });
 }
 
-function presentTestBrowser(browserId: string): { surface: HTMLElement; present: () => void } {
+function presentTestBrowser(browserId: string): {
+  surface: HTMLElement;
+  present: () => void;
+} {
   const webview = ensureTestBrowser({
     browserId,
     workspaceId: "workspace-drag",
@@ -81,7 +90,9 @@ function presentTestBrowser(browserId: string): { surface: HTMLElement; present:
     throw new Error("Expected resident browser surface");
   }
   const present = () =>
-    presentBrowserWebview(browserId, webview, anchor, anchor, { mode: "responsive" });
+    presentBrowserWebview(browserId, webview, anchor, anchor, {
+      mode: "responsive",
+    });
   present();
   return { surface: webview.parentElement, present };
 }
@@ -170,7 +181,9 @@ describe("resident browser webviews", () => {
       expect((first.surface as HTMLElement).style.visibility).toBe("hidden");
       expect((second.surface as HTMLElement).style.visibility).toBe("hidden");
 
-      presentBrowserWebview("project-first", first.guest, anchor, anchor, { mode: "responsive" });
+      presentBrowserWebview("project-first", first.guest, anchor, anchor, {
+        mode: "responsive",
+      });
       expect(first.setAudioMuted).toHaveBeenLastCalledWith(false);
       expect(second.setAudioMuted).toHaveBeenLastCalledWith(true);
       expect((second.surface as HTMLElement).style.visibility).toBe("hidden");
@@ -182,7 +195,9 @@ describe("resident browser webviews", () => {
       expect(first.guest.isConnected).toBe(true);
       expect((first.surface as HTMLElement).style.visibility).toBe("hidden");
 
-      presentBrowserWebview("project-second", second.guest, anchor, anchor, { mode: "responsive" });
+      presentBrowserWebview("project-second", second.guest, anchor, anchor, {
+        mode: "responsive",
+      });
       expect(second.setAudioMuted).toHaveBeenLastCalledWith(false);
       expect(first.setAudioMuted).toHaveBeenLastCalledWith(true);
       presentBrowserWebview(
@@ -194,7 +209,9 @@ describe("resident browser webviews", () => {
         false,
       );
       expect(second.setAudioMuted).toHaveBeenLastCalledWith(true);
-      presentBrowserWebview("project-first", first.guest, anchor, anchor, { mode: "responsive" });
+      presentBrowserWebview("project-first", first.guest, anchor, anchor, {
+        mode: "responsive",
+      });
       expect(first.setAudioMuted).toHaveBeenLastCalledWith(false);
       expect(first.guest.parentElement).toBe(first.surface);
     } finally {
@@ -217,9 +234,15 @@ describe("resident browser webviews", () => {
         serverId: "server-a",
         workspaceId: "private-project",
         profileHost,
-        agentScope: { serverId: "server-a", workspaceId: "private-project", agentId: "agent-a" },
+        agentScope: {
+          serverId: "server-a",
+          workspaceId: "private-project",
+          agentId: "agent-a",
+        },
       });
-      presentBrowserWebview("private-agent", guest, anchor, anchor, { mode: "responsive" });
+      presentBrowserWebview("private-agent", guest, anchor, anchor, {
+        mode: "responsive",
+      });
       ready = true;
       guest.dispatchEvent(new Event("dom-ready"));
       expect(setAudioMuted).toHaveBeenLastCalledWith(true);
@@ -232,7 +255,11 @@ describe("resident browser webviews", () => {
   });
 
   it("keeps scoped background work paintable until the last action finishes", async () => {
-    const scope = { browserId: "scoped", workspaceId: "room", serverId: "host" };
+    const scope = {
+      browserId: "scoped",
+      workspaceId: "room",
+      serverId: "host",
+    };
     const guest = ensureResidentBrowserWebview({
       ...scope,
       url: "https://example.test",
@@ -446,7 +473,9 @@ describe("resident browser webviews", () => {
       expect(pointer()).toBeNull();
       const parkedGuest = getResidentBrowserWebview(browserId)!;
       const parkedParent = parkedGuest.parentElement;
-      presentBrowserWebview(browserId, parkedGuest, host, clip, { mode: "responsive" });
+      presentBrowserWebview(browserId, parkedGuest, host, clip, {
+        mode: "responsive",
+      });
       expect(getResidentBrowserWebview(browserId)).toBe(parkedGuest);
       expect(parkedGuest.parentElement).toBe(parkedParent);
       expect(parkedGuest.getAttribute("partition")).toMatch(/^paseo-agent-browser-/);
@@ -501,7 +530,9 @@ describe("resident browser webviews", () => {
         keepGuestMounted: true,
       })!;
       const permanentParent = guest.parentElement!;
-      presentBrowserWebview(browserId, guest, anchor, clip, { mode: "responsive" });
+      presentBrowserWebview(browserId, guest, anchor, clip, {
+        mode: "responsive",
+      });
       expect(guest.parentElement).toBe(permanentParent);
       expect(permanentParent.dataset.paseoPresentedGuest).toBe("true");
       expect(permanentParent.style.left).toBe("40px");
@@ -512,7 +543,9 @@ describe("resident browser webviews", () => {
       expect(guest.parentElement).toBe(permanentParent);
       expect(permanentParent.style.width).toBe("1px");
       expect(permanentParent.querySelector("[data-automation-pointer]")).toBeNull();
-      presentBrowserWebview(browserId, guest, anchor, clip, { mode: "responsive" });
+      presentBrowserWebview(browserId, guest, anchor, clip, {
+        mode: "responsive",
+      });
       expect(guest.parentElement).toBe(permanentParent);
       expect(permanentParent.querySelector("[data-automation-pointer]")).not.toBeNull();
     } finally {
@@ -606,7 +639,10 @@ describe("resident browser webviews", () => {
       const guest = document.createElement("webview");
       const mute = vi.fn();
       Object.assign(guest, { setAudioMuted: mute });
-      prepareTestBrowser(guest, { browserId: "pane-owned", workspaceId: "room" });
+      prepareTestBrowser(guest, {
+        browserId: "pane-owned",
+        workspaceId: "room",
+      });
       const paint = (visible: boolean) =>
         showPaneOwnedBrowserWebview(
           "pane-owned",
@@ -788,9 +824,12 @@ describe("resident browser webviews", () => {
       profileHost,
     };
     const first = ensureTestBrowser(input);
-    expect(ensureResidentBrowserWebview({ ...input, partition: "persist:paseo-browser" })).toBe(
-      first,
-    );
+    expect(
+      ensureResidentBrowserWebview({
+        ...input,
+        partition: "persist:paseo-browser",
+      }),
+    ).toBe(first);
     const partition = "persist:paseo-profile-work";
     const replaced = ensureResidentBrowserWebview({ ...input, partition });
     expect(replaced).not.toBe(first);
@@ -816,7 +855,9 @@ describe("resident browser webviews", () => {
     const readSecondId = vi
       .fn()
       .mockImplementationOnce(() => {
-        throw new Error("Guest ID pending");
+        throw new Error(
+          "The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.",
+        );
       })
       .mockReturnValue(202);
     Object.assign(secondWebview, { getWebContentsId: readSecondId });
@@ -862,12 +903,19 @@ describe("resident browser webviews", () => {
     Object.assign(guest, { getWebContentsId: () => 3170 });
     guest.dispatchEvent(new Event("did-attach"));
     await vi.waitFor(() =>
-      expect(attachedBrowsers).toContainEqual({ ...input, webContentsId: 3170 }),
+      expect(attachedBrowsers).toContainEqual({
+        ...input,
+        webContentsId: 3170,
+      }),
     );
   });
 
   it("registers an agent guest with its prepared partition before a page becomes ready", async () => {
-    const agentScope = { agentId: "agent-a", serverId: "server-a", workspaceId: "workspace-a" };
+    const agentScope = {
+      agentId: "agent-a",
+      serverId: "server-a",
+      workspaceId: "workspace-a",
+    };
     const partition = "paseo-agent-browser-test";
     const guest = ensureResidentBrowserWebview({
       browserId: "agent-browser-a",
@@ -1142,16 +1190,126 @@ describe("resident browser webviews", () => {
 
 it("repairs only missing resident tabs in the caller's own workspace and profile", async () => {
   const browserId = "visible";
-  const guest = ensureTestBrowser({ browserId, workspaceId: "here", url: "https://example.test" })!;
+  const guest = ensureTestBrowser({
+    browserId,
+    workspaceId: "here",
+    url: "https://example.test",
+  })!;
   Object.defineProperty(guest, "getWebContentsId", { value: () => 733 });
-  const input = { serverId: "server-a", workspaceId: "here", listed: new Set<string>() };
-  expect(await repairMissingBrowserRegistrations({ ...input, workspaceId: "elsewhere" })).toBe(
-    false,
-  );
+  const input = {
+    serverId: "server-a",
+    workspaceId: "here",
+    listed: new Set<string>(),
+  };
+  expect(
+    await repairMissingBrowserRegistrations({
+      ...input,
+      workspaceId: "elsewhere",
+    }),
+  ).toBe(false);
   expect(await repairMissingBrowserRegistrations({ ...input, agentId: "private" })).toBe(false);
-  expect(await repairMissingBrowserRegistrations({ ...input, listed: new Set([browserId]) })).toBe(
-    false,
-  );
+  expect(
+    await repairMissingBrowserRegistrations({
+      ...input,
+      listed: new Set([browserId]),
+    }),
+  ).toBe(false);
   expect(await repairMissingBrowserRegistrations(input)).toBe(true);
-  expect(attachedBrowsers.at(-1)).toMatchObject({ browserId, webContentsId: 733 });
+  expect(attachedBrowsers.at(-1)).toMatchObject({
+    browserId,
+    webContentsId: 733,
+  });
+});
+
+describe("guest viewport confirmation", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    clearResidentBrowserWebviewsForTests();
+  });
+
+  function resize(read: () => Promise<boolean>, guestId = () => 42) {
+    const browserId = "resizing";
+    const webview = ensureTestBrowser({
+      browserId,
+      workspaceId: "workspace",
+      url: "https://example.com",
+    });
+    if (!webview) throw new Error("Missing webview");
+    Object.assign(webview, {
+      getWebContentsId: guestId,
+      executeJavaScript: read,
+    });
+    return waitForGuestViewport(browserId, { width: 1024, height: 768 });
+  }
+
+  function startResize(read: () => Promise<boolean>, guestId = () => 42) {
+    const results: boolean[] = [];
+    void resize(read, guestId).then((value) => results.push(value));
+    return results;
+  }
+
+  async function expectTimeout(results: boolean[]) {
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(results).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(results).toEqual([false]);
+  }
+
+  it("times out at five seconds when the first read stalls", async () => {
+    const stalled = new Promise<boolean>(() => {});
+    await expectTimeout(startResize(() => stalled));
+  });
+
+  it("times out at five seconds when dimensions stay wrong", async () => {
+    await expectTimeout(startResize(async () => false));
+  });
+
+  it("propagates unexpected guest lookup errors", async () => {
+    const failure = new Error("Guest destroyed");
+    const result = resize(
+      async () => true,
+      () => {
+        throw failure;
+      },
+    );
+    const check = expect(result).rejects.toBe(failure);
+    await vi.advanceTimersByTimeAsync(5000);
+    await check;
+  });
+
+  it("waits for attachment before reading the viewport", async () => {
+    let id = 0;
+    const reads: number[] = [];
+    const results = startResize(
+      async () => {
+        reads.push(id);
+        return true;
+      },
+      () => id,
+    );
+    await vi.advanceTimersByTimeAsync(50);
+    expect(reads).toEqual([]);
+    expect(results).toEqual([]);
+    id = 42;
+    await vi.advanceTimersByTimeAsync(4949);
+    expect(results).toEqual([true]);
+  });
+
+  it("ignores a matching read from a guest replaced during evaluation", async () => {
+    let id = 42;
+    const results = startResize(
+      async () => {
+        const original = id === 42;
+        await Promise.resolve();
+        id = 43;
+        return original;
+      },
+      () => id,
+    );
+    await expectTimeout(results);
+  });
 });

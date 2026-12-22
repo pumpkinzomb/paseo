@@ -260,7 +260,6 @@ import {
   AgentNotFoundError,
   ensureAgentLoaded,
   ensureUnarchivedAgentLoaded,
-  loadAgentCommands,
   loadAgentHistory,
   type AgentHistorySource,
 } from "./agent/agent-loading.js";
@@ -9664,7 +9663,11 @@ export class Session {
 
     try {
       await cancelAgentRunCommand(
-        { agentManager: this.agentManager, logger: this.sessionLogger },
+        {
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+          logger: this.sessionLogger,
+        },
         agentId,
       );
       if (requestId) {
@@ -9997,22 +10000,18 @@ export class Session {
     );
 
     try {
-      const source = await loadAgentCommands(agentId, {
-        agentManager: this.agentManager,
-        agentStorage: this.agentStorage,
-        logger: this.sessionLogger,
-      });
-      if (source?.kind === "draft") {
-        const commands = dedupeSlashCommands(
-          await this.agentManager.listDraftCommands(source.config),
-        );
-        this.emit({
-          type: "list_commands_response",
-          payload: { agentId, commands, error: null, requestId },
-        });
-        return;
-      }
-      const agent = source?.agent ?? null;
+      const existing = this.agentManager.getAgent(agentId);
+      // Check the record even when loaded: a timeline read loads an archived agent for history,
+      // and listing its commands would start the provider process.
+      const stored = await this.agentStorage.get(agentId);
+      const agent =
+        !stored?.archivedAt && (existing || stored)
+          ? await ensureAgentLoaded(agentId, {
+              agentManager: this.agentManager,
+              agentStorage: this.agentStorage,
+              logger: this.sessionLogger,
+            })
+          : null;
 
       if (agent?.session?.listCommands) {
         const commands = dedupeSlashCommands(await agent.session.listCommands());

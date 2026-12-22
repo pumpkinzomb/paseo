@@ -1,7 +1,14 @@
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { boundedDiscoveryPage, createHostResolver, type HostOperations } from "./index.js";
+import {
+  createHostObservationResolver,
+  createHostResolver,
+  boundedDiscoveryPage,
+  createToolHosts,
+  HostObservationError,
+  type HostOperations,
+} from "./index.js";
 
 type Handler = ((event?: unknown) => void) | null;
 
@@ -158,6 +165,24 @@ function makeCompatAgentRecord(
   };
 }
 
+function serverInfo(serverId: string, features: Record<string, boolean>) {
+  return {
+    type: "status",
+    payload: {
+      status: "server_info",
+      serverId,
+      hostname: null,
+      version: null,
+      features,
+    },
+  };
+}
+function agentsResponse(requestId: unknown, entries: unknown[], subscriptionId?: string) {
+  return {
+    type: "fetch_agents_response",
+    payload: { requestId, entries, pageInfo: emptyPage, subscriptionId },
+  };
+}
 async function connectCompatDiscoveryHost(options: {
   serverId?: string;
   features?: Record<string, boolean>;
@@ -179,10 +204,7 @@ async function connectCompatDiscoveryHost(options: {
       socket.onmessage?.({
         data: JSON.stringify({
           type: "session",
-          message: {
-            type: "status",
-            payload: { status: "server_info", serverId, hostname: null, version: null, features },
-          },
+          message: serverInfo(serverId, features),
         }),
       });
       return;
@@ -209,30 +231,26 @@ async function connectCompatDiscoveryHost(options: {
       socket.onmessage?.({
         data: JSON.stringify({
           type: "session",
-          message: {
-            type: "fetch_agents_response",
-            payload: {
-              requestId: frame.message.requestId,
-              entries: (options.agents ?? []).map((agent) => ({
-                agent,
-                project: {
-                  projectKey: "proj_compat",
-                  projectName: "Compat",
-                  workspaceName: "compat-ws",
-                  checkout: {
-                    cwd: agent.cwd,
-                    isGit: false,
-                    currentBranch: null,
-                    remoteUrl: null,
-                    worktreeRoot: null,
-                    isPaseoOwnedWorktree: false,
-                    mainRepoRoot: null,
-                  },
+          message: agentsResponse(
+            frame.message.requestId,
+            (options.agents ?? []).map((agent) => ({
+              agent,
+              project: {
+                projectKey: "proj_compat",
+                projectName: "Compat",
+                workspaceName: "compat-ws",
+                checkout: {
+                  cwd: agent.cwd,
+                  isGit: false,
+                  currentBranch: null,
+                  remoteUrl: null,
+                  worktreeRoot: null,
+                  isPaseoOwnedWorktree: false,
+                  mainRepoRoot: null,
                 },
-              })),
-              pageInfo: emptyPage,
-            },
-          },
+              },
+            })),
+          ),
         }),
       });
       return;
@@ -268,7 +286,10 @@ function resolverFor(client: DaemonClient, caller: Caller | null) {
     },
     local: {} as HostOperations,
     hosts: () => ({
-      directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+      directory: async () => ({
+        self: { serverId: "origin", label: "Origin" },
+        hosts: [],
+      }),
       use: (_serverId, action) => action(client),
     }),
   });
@@ -307,15 +328,23 @@ test("remote worker archive forwards the bound session instead of checking the L
     },
     local: {} as HostOperations,
     hosts: () => ({
-      directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+      directory: async () => ({
+        self: { serverId: "origin", label: "Origin" },
+        hosts: [],
+      }),
       use: (_serverId, action) => action(client),
     }),
   });
   const agentId = "abc123ab-1234-4234-8234-abc123abc123";
   const invoke = () =>
     resolver.use("srv_older", (host) => host.archiveAgent!({ agentId }, {} as never));
-  await expect(invoke()).resolves.toMatchObject({ structuredContent: { success: true } });
-  expect(archive).toHaveBeenCalledWith(agentId, { leadId: "caller", serverId: "origin" });
+  await expect(invoke()).resolves.toMatchObject({
+    structuredContent: { success: true },
+  });
+  expect(archive).toHaveBeenCalledWith(agentId, {
+    leadId: "caller",
+    serverId: "origin",
+  });
   participant = false;
   await expect(invoke()).rejects.toThrow("active project session");
   expect(archive).toHaveBeenCalledTimes(1);
@@ -357,7 +386,9 @@ async function forwardedMode(caller: Caller | null, args: Record<string, unknown
     host.createAgent(args, {} as never),
   );
   creating.catch(() => {});
-  const request = (await socket.createRequest()) as { config: { modeId?: string } };
+  const request = (await socket.createRequest()) as {
+    config: { modeId?: string };
+  };
   return request.config.modeId;
 }
 
@@ -377,7 +408,10 @@ test("a remote child of the same provider starts in its caller's mode", async ()
 
 test("an explicit mode wins over the caller's mode on a remote host", async () => {
   expect(
-    await forwardedMode(visibleCodexCaller, { ...createArgs, settings: { modeId: "auto" } }),
+    await forwardedMode(visibleCodexCaller, {
+      ...createArgs,
+      settings: { modeId: "auto" },
+    }),
   ).toBe("auto");
 });
 
@@ -395,7 +429,9 @@ async function forwardedWorktreeSource(args: Record<string, unknown>) {
     host.createWorkspace({ isolation: "worktree", path: "/repo/older", ...args }, {} as never),
   );
   creating.catch(() => {});
-  const request = (await socket.workspaceCreateRequest()) as { source: Record<string, unknown> };
+  const request = (await socket.workspaceCreateRequest()) as {
+    source: Record<string, unknown>;
+  };
   return request.source;
 }
 
@@ -420,7 +456,12 @@ test("a remote worktree that branches off a pull request is refused, as on the l
   await expect(
     resolverFor(client, null).use("srv_older", (host) =>
       host.createWorkspace(
-        { isolation: "worktree", path: "/repo/older", mode: "branch-off", prNumber: 42 },
+        {
+          isolation: "worktree",
+          path: "/repo/older",
+          mode: "branch-off",
+          prNumber: 42,
+        },
         {} as never,
       ),
     ),
@@ -637,7 +678,12 @@ test("remote terminal metadata is bound to the exact destination workspace and o
                 workspaceId: workspace.id,
                 title: "private output",
               },
-              { id: "sibling", name: "sibling", cwd: "/repo/older/subdir", workspaceId: "other" },
+              {
+                id: "sibling",
+                name: "sibling",
+                cwd: "/repo/older/subdir",
+                workspaceId: "other",
+              },
               { id: "old", name: "legacy", cwd: "/repo/older" },
             ],
           },
@@ -732,7 +778,11 @@ test("metadata route uses the same workspace.read permission for workers and Lea
     createHostResolver({
       serverId: "origin",
       callerAgentId: "not-a-lead",
-      caller: () => ({ provider: "claude", background: false, currentModeId: mode }),
+      caller: () => ({
+        provider: "claude",
+        background: false,
+        currentModeId: mode,
+      }),
       callerPolicy: {
         assertMutableLabels() {},
         async assertLineage() {},
@@ -740,21 +790,28 @@ test("metadata route uses the same workspace.read permission for workers and Lea
       },
       local: {} as HostOperations,
       hosts: () => ({
-        directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+        directory: async () => ({
+          self: { serverId: "origin", label: "Origin" },
+          hosts: [],
+        }),
         use,
       }),
       lockedCwd,
     });
   const list = (host: HostOperations) => host.listTerminals({ workspaceId: workspace.id }, {});
   await expect(
-    resolver("project-write").use("srv_older", list, { workspaceMetadataOnly: true }),
+    resolver("project-write").use("srv_older", list, {
+      workspaceMetadataOnly: true,
+    }),
   ).rejects.toThrow("Workspace read permission denied");
   expect(use).toHaveBeenCalledExactlyOnceWith("srv_older", expect.any(Function), undefined, [
     "workspace.read",
   ]);
   use.mockClear();
   await expect(
-    resolver("auto", "/repo/this").use("srv_older", list, { workspaceMetadataOnly: true }),
+    resolver("auto", "/repo/this").use("srv_older", list, {
+      workspaceMetadataOnly: true,
+    }),
   ).rejects.toThrow("local working directory");
   expect(use).not.toHaveBeenCalled();
   await expect(
@@ -769,7 +826,11 @@ test("broad remote requests and unverifiable registry IDs never call the metadat
   const findWorkspace = vi.fn().mockResolvedValue({ ...workspace, id: "sibling" });
   const listTerminals = vi.fn();
   const listWorkspaceScripts = vi.fn();
-  const backend = { findWorkspace, listTerminals, listWorkspaceScripts } as unknown as DaemonClient;
+  const backend = {
+    findWorkspace,
+    listTerminals,
+    listWorkspaceScripts,
+  } as unknown as DaemonClient;
   const resolver = resolverFor(backend, visibleCodexCaller);
   for (const params of [{ all: true }, { cwd: "/other" }, {}]) {
     await expect(
@@ -896,7 +957,12 @@ test("capable remote host routes listWorkspaces, inspectWorkspace, and listAgent
             payload: {
               requestId: frame.message.requestId,
               entries: [remoteWorkspace],
-              pageInfo: { nextCursor: null, prevCursor: null, hasMore: true, totalCount: 25 },
+              pageInfo: {
+                nextCursor: null,
+                prevCursor: null,
+                hasMore: true,
+                totalCount: 25,
+              },
             },
           },
         }),
@@ -930,7 +996,12 @@ test("capable remote host routes listWorkspaces, inspectWorkspace, and listAgent
             payload: {
               requestId: frame.message.requestId,
               entries: [{ agent: remoteAgent, project: projectPlacement }],
-              pageInfo: { nextCursor: null, prevCursor: null, hasMore: true, totalCount: 42 },
+              pageInfo: {
+                nextCursor: null,
+                prevCursor: null,
+                hasMore: true,
+                totalCount: 42,
+              },
             },
           },
         }),
@@ -989,7 +1060,12 @@ test("capable remote host routes listWorkspaces, inspectWorkspace, and listAgent
 
   const listedAgents = await resolverFor(client, null).use("srv_modern", (host) =>
     host.listAgents(
-      { query: "Relay", workspaceId: "wks_remote_1", cwd: "~/repo", limit: 5 },
+      {
+        query: "Relay",
+        workspaceId: "wks_remote_1",
+        cwd: "~/repo",
+        limit: 5,
+      },
       {} as never,
     ),
   );
@@ -1085,7 +1161,11 @@ test("older remote daemon fallback pages past 200 items and applies local filter
             payload: {
               requestId: frame.message.requestId,
               entries: slice,
-              pageInfo: { nextCursor, prevCursor: null, hasMore: nextCursor !== null },
+              pageInfo: {
+                nextCursor,
+                prevCursor: null,
+                hasMore: nextCursor !== null,
+              },
             },
           },
         }),
@@ -1122,7 +1202,11 @@ test("older remote daemon fallback pages past 200 items and applies local filter
             payload: {
               requestId: frame.message.requestId,
               entries: slice,
-              pageInfo: { nextCursor, prevCursor: null, hasMore: nextCursor !== null },
+              pageInfo: {
+                nextCursor,
+                prevCursor: null,
+                hasMore: nextCursor !== null,
+              },
             },
           },
         }),
@@ -1233,7 +1317,11 @@ test("older remote daemon fallback finds background workspace on exact ID query 
             payload: {
               requestId: frame.message.requestId,
               entries: slice,
-              pageInfo: { nextCursor, prevCursor: null, hasMore: nextCursor !== null },
+              pageInfo: {
+                nextCursor,
+                prevCursor: null,
+                hasMore: nextCursor !== null,
+              },
             },
           },
         }),
@@ -1458,7 +1546,10 @@ test("bounded discovery exposes stable exact IDs and a continuation before a pag
   expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(6 * 1024);
   const offset = first.nextOffset!;
   const second = boundedDiscoveryPage("agents", rows.slice(offset), offset, 30, false);
-  expect(second.agents[0]).toMatchObject({ agentId: `ag_${offset}`, cwd: "/remote/actual" });
+  expect(second.agents[0]).toMatchObject({
+    agentId: `ag_${offset}`,
+    cwd: "/remote/actual",
+  });
   const compact = boundedDiscoveryPage(
     "agents",
     [{ ...rows[0]!, labels: { huge: "x".repeat(7000) } }],
@@ -1467,7 +1558,10 @@ test("bounded discovery exposes stable exact IDs and a continuation before a pag
     false,
   );
   expect(compact.detailsOmitted).toBe(true);
-  expect(compact.agents[0]).toMatchObject({ agentId: "ag_0", cwd: "/remote/actual" });
+  expect(compact.agents[0]).toMatchObject({
+    agentId: "ag_0",
+    cwd: "/remote/actual",
+  });
 });
 
 test("remote workspace inspection rejects wrong destination identity and scopes the host request to read", async () => {
@@ -1488,7 +1582,10 @@ test("remote workspace inspection rejects wrong destination identity and scopes 
     },
     local: {} as HostOperations,
     hosts: () => ({
-      directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+      directory: async () => ({
+        self: { serverId: "origin", label: "Origin" },
+        hosts: [],
+      }),
       use,
     }),
   });
@@ -1501,4 +1598,231 @@ test("remote workspace inspection rejects wrong destination identity and scopes 
   expect(use).toHaveBeenCalledWith("srv_older", expect.any(Function), undefined, [
     "workspace.read",
   ]);
+});
+
+function remoteObservationHarness(holdTimelineSubscription = false) {
+  let directoryReads = 0;
+  const unexpectedLocal = () => {
+    throw new Error("Unexpected local observation");
+  };
+  let hostStatus: "online" | "offline" | "connecting" | "removed" = "online";
+  let dropRoute: () => void = () => {};
+  const timelineRequested = Promise.withResolvers<void>();
+  const agent = makeCompatAgentRecord({
+    id: "ag_remote_1",
+    title: "Remote Worker",
+  });
+
+  const toolHosts = createToolHosts(
+    {
+      list: async () => {
+        directoryReads++;
+        return {
+          self: { serverId: "origin", label: "Origin" },
+          hosts:
+            hostStatus === "removed"
+              ? []
+              : [
+                  {
+                    registrationId: "remote",
+                    serverId: "srv_remote",
+                    status: hostStatus,
+                    label: null,
+                    source: { id: "manual", key: "remote" },
+                    metadata: {},
+                    enabled: true,
+                    targetDescription: "Remote",
+                    lastOnlineAt: null,
+                    nextRetryAt: null,
+                    error: null,
+                  },
+                ],
+        };
+      },
+      openRoute: async ({ frame, ended }) => {
+        let closed = false;
+        const reply = (message: object) => {
+          if (!closed) void frame(JSON.stringify({ type: "session", message }));
+        };
+        dropRoute = () => {
+          if (closed) return;
+          closed = true;
+          ended("host_offline", "Host srv_remote disconnected");
+        };
+        return {
+          send(data: string | Uint8Array) {
+            if (closed) return;
+            const envelope = JSON.parse(
+              typeof data === "string" ? data : new TextDecoder().decode(data),
+            ) as { type: string; message?: Record<string, unknown> };
+            if (envelope.type === "hello") {
+              reply(
+                serverInfo("srv_remote", {
+                  ownedSubscriptions: true,
+                  backgroundWorkspaces: true,
+                }),
+              );
+              return;
+            }
+            const msg = envelope.message;
+            if (!msg) return;
+            if (msg.type === "agent.timeline.set_subscription.request") {
+              timelineRequested.resolve();
+              if (!holdTimelineSubscription) {
+                reply({
+                  type: "agent.timeline.set_subscription.response",
+                  payload: {
+                    requestId: msg.requestId,
+                    subscriptionId: "sub_timeline_1",
+                    agentIds: msg.agentIds,
+                  },
+                });
+              }
+            } else if (msg.type === "fetch_agents_request") {
+              reply(agentsResponse(msg.requestId, [], "sub_agents_1"));
+            } else if (msg.type === "fetch_agent_request") {
+              reply({
+                type: "fetch_agent_response",
+                payload: {
+                  requestId: msg.requestId,
+                  agent,
+                  project: null,
+                  error: null,
+                },
+              });
+            } else if (msg.type === "wait_for_finish_request") {
+              reply({
+                type: "wait_for_finish_response",
+                payload: {
+                  requestId: msg.requestId,
+                  status: "idle",
+                  final: agent,
+                  error: null,
+                  lastMessage: "Initial idle",
+                },
+              });
+            } else if (msg.type === "subscription.release.request") {
+              reply({
+                type: "subscription.release.response",
+                payload: {
+                  requestId: msg.requestId,
+                  subscriptionId: msg.subscriptionId,
+                },
+              });
+            }
+          },
+          close() {
+            closed = true;
+          },
+        };
+      },
+    },
+    [],
+  );
+
+  return {
+    resolver: createHostObservationResolver({
+      serverId: "origin",
+      local: { wait: unexpectedLocal, observe: unexpectedLocal },
+      hosts: () => toolHosts,
+    }),
+    directoryReads: () => directoryReads,
+    timelineRequested: timelineRequested.promise,
+    setHostStatus: (next: typeof hostStatus) => {
+      hostStatus = next;
+    },
+    dropRoute: () => dropRoute(),
+  };
+}
+
+test.each([
+  { status: "offline", reason: "unreachable" },
+  { status: "connecting", reason: "connecting" },
+  { status: "removed", reason: "removed" },
+] as const)(
+  "remote observation reports HostObservationError ($reason) when the routed connection drops after setup",
+  async ({ status, reason }) => {
+    const h = remoteObservationHarness();
+    const lifetime = new AbortController();
+    const errors: unknown[] = [];
+    const firstError = Promise.withResolvers<unknown>();
+
+    const error = await h.resolver.use(
+      "srv_remote",
+      async (host) => {
+        const release = await host.observe(
+          "ag_remote_1",
+          () => {},
+          lifetime.signal,
+          (observed) => {
+            errors.push(observed);
+            firstError.resolve(observed);
+          },
+        );
+        expect((await host.wait("ag_remote_1", lifetime.signal)).status).toBe("idle");
+        h.setHostStatus(status);
+        h.dropRoute();
+        const result = await firstError.promise;
+        await release();
+        return result;
+      },
+      lifetime.signal,
+    );
+
+    expect(error).toBeInstanceOf(HostObservationError);
+    expect(error).toMatchObject({ reason });
+    expect(errors).toHaveLength(1);
+  },
+);
+
+test("remote observation rejects when the routed connection drops during subscription bootstrap", async () => {
+  const h = remoteObservationHarness(true);
+  const lifetime = new AbortController();
+
+  const outcome = await h.resolver.use(
+    "srv_remote",
+    async (host) => {
+      const observing = host.observe(
+        "ag_remote_1",
+        () => {},
+        lifetime.signal,
+        () => {},
+      );
+      await h.timelineRequested;
+      h.setHostStatus("offline");
+      h.dropRoute();
+      return observing.catch((error: unknown) => error);
+    },
+    lifetime.signal,
+  );
+
+  expect(outcome).toBeInstanceOf(HostObservationError);
+  expect(outcome).toMatchObject({ reason: "unreachable" });
+});
+
+test("remote observation does not report an error when aborted cleanly", async () => {
+  const h = remoteObservationHarness();
+  const lifetime = new AbortController();
+  const errors: unknown[] = [];
+
+  let readsBeforeAbort = 0;
+  await h.resolver.use(
+    "srv_remote",
+    async (host) => {
+      const release = await host.observe(
+        "ag_remote_1",
+        () => {},
+        lifetime.signal,
+        (error) => errors.push(error),
+      );
+      readsBeforeAbort = h.directoryReads();
+      lifetime.abort();
+      h.dropRoute();
+      await release();
+    },
+    lifetime.signal,
+  );
+
+  expect(h.directoryReads()).toBe(readsBeforeAbort);
+  expect(errors).toEqual([]);
 });

@@ -1,5 +1,8 @@
 import { SidebarConnectedDevicesContent } from "./sidebar-connected-devices";
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { Fragment, useCallback, useMemo, useRef, useState, type ReactElement } from "react";
+import type { View } from "react-native";
+import { PluginSidebarItem } from "@/plugins/sidebar-items";
+import type { PluginSidebarNavItem } from "@/sidebar-nav";
 import { useTranslation } from "react-i18next";
 import Archive from "lucide-react-native/icons/archive";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
@@ -30,7 +33,9 @@ import { SidebarFooterMenuTrigger } from "./sidebar-footer-menu-trigger";
 import { SidebarHelpMenuItems } from "./sidebar-help-menu";
 import { builtinSidebarNavIcon } from "@/sidebar-nav";
 
-const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+const mutedIconMapping = (theme: Theme) => ({
+  color: theme.colors.foregroundMuted,
+});
 const ThemedFolderPlus = withUnistyles(FolderPlus);
 const ThemedUsageIcon = withUnistyles(builtinSidebarNavIcon("usage"));
 const ThemedServer = withUnistyles(Server);
@@ -51,9 +56,14 @@ const addHostLeading = <ThemedPlus size={ICON_SIZE.sm} uniProps={mutedIconMappin
 const HOSTS_PAGE_ID = "hosts";
 const HELP_PAGE_ID = "help";
 
+export type SidebarFooterOverflowEntry =
+  | { kind: "action"; action: SidebarFooterAction }
+  | { kind: "plugin"; item: PluginSidebarNavItem<"footer"> };
+
 export interface SidebarFooterOverflowMenuProps {
-  /** The footer actions that did not fit in the row, in row order. */
-  actions: readonly SidebarFooterAction[];
+  /** Overflowed footer controls and plugin items, in exact footer row order. */
+  entries: readonly SidebarFooterOverflowEntry[];
+  onBeforePluginNavigate?: () => void;
   labels: {
     addProject: string;
     archived: string;
@@ -78,7 +88,8 @@ export interface SidebarFooterOverflowMenuProps {
  * own in the row, open as pages of this menu.
  */
 export function SidebarFooterOverflowMenu({
-  actions,
+  entries,
+  onBeforePluginNavigate,
   labels,
   onAddProject,
   onArchived,
@@ -91,6 +102,11 @@ export function SidebarFooterOverflowMenu({
 }: SidebarFooterOverflowMenuProps): ReactElement {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<View | null>(null);
+  const beforePluginNavigate = useCallback(() => {
+    setOpen(false);
+    onBeforePluginNavigate?.();
+  }, [onBeforePluginNavigate]);
   const openUsage = useOpenSidebarUsage();
   const newAgentKeys = useShortcutKeys("paseo/project.open");
   const settingsKeys = useShortcutKeys("paseo/settings.toggle");
@@ -106,7 +122,7 @@ export function SidebarFooterOverflowMenu({
 
   const pages = useMemo((): MenuPageDefinition[] => {
     const result: MenuPageDefinition[] = [];
-    if (actions.includes("hosts")) {
+    if (entries.some((entry) => entry.kind === "action" && entry.action === "hosts")) {
       result.push({
         id: HOSTS_PAGE_ID,
         title: labels.hosts,
@@ -119,18 +135,22 @@ export function SidebarFooterOverflowMenu({
         ),
       });
     }
-    if (actions.includes("devices")) {
+    if (entries.some((entry) => entry.kind === "action" && entry.action === "devices")) {
       result.push({
         id: "devices",
         title: t("connectedDevices.title"),
         content: <SidebarConnectedDevicesContent active={open} />,
       });
     }
-    if (actions.includes("help")) {
-      result.push({ id: HELP_PAGE_ID, title: helpLabel, content: <SidebarHelpMenuItems /> });
+    if (entries.some((entry) => entry.kind === "action" && entry.action === "help")) {
+      result.push({
+        id: HELP_PAGE_ID,
+        title: helpLabel,
+        content: <SidebarHelpMenuItems />,
+      });
     }
     return result;
-  }, [actions, helpLabel, labels.hosts, onAddHost, onManageHosts, onOpenHostSettings, open, t]);
+  }, [entries, helpLabel, labels.hosts, onAddHost, onManageHosts, onOpenHostSettings, open, t]);
 
   function renderAction(action: SidebarFooterAction): ReactElement {
     switch (action) {
@@ -231,6 +251,7 @@ export function SidebarFooterOverflowMenu({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <SidebarFooterMenuTrigger
+        buttonRef={triggerRef}
         icon={ChevronUp}
         label={t("sidebar.actions.moreActions")}
         menuOpen={open}
@@ -245,7 +266,27 @@ export function SidebarFooterOverflowMenu({
         scrollable
         testID="sidebar-footer-overflow-menu"
       >
-        {actions.map(renderAction)}
+        {entries.map((entry, index) => {
+          const previous = entries[index - 1];
+          const needsSeparator =
+            previous !== undefined && (previous.kind === "plugin") !== (entry.kind === "plugin");
+          return (
+            <Fragment key={entry.kind === "plugin" ? entry.item.key : entry.action}>
+              {needsSeparator ? <DropdownMenuSeparator /> : null}
+              {entry.kind === "plugin" ? (
+                <PluginSidebarItem
+                  group={entry.item.group}
+                  section="footer"
+                  presentation="menu"
+                  fallbackAnchorRef={triggerRef}
+                  onBeforeNavigate={beforePluginNavigate}
+                />
+              ) : (
+                renderAction(entry.action)
+              )}
+            </Fragment>
+          );
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   );

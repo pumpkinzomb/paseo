@@ -77,7 +77,7 @@ export function PhoneMoreSheet({
   triggerHitSlop = iconButtonChromeHitSlop("floating"),
   glyphSize,
 }: {
-  place: SidebarPlace<PluginSidebarNavItem>;
+  place: SidebarPlace<PluginSidebarNavItem<"footer">>;
   actions: PhoneMoreActions;
   showStandaloneUsage?: boolean;
   triggerStyle: (state: IconButtonChromeState) => StyleProp<ViewStyle>;
@@ -167,7 +167,11 @@ export function PhoneMoreSheet({
           {t("connectedDevices.title")}
         </DropdownMenuSubTrigger>
         {actions.onIdentity ? (
-          <DropdownMenuItem testID="sidebar-identity" leading={identityLeading} onSelect={actions.onIdentity}>
+          <DropdownMenuItem
+            testID="sidebar-identity"
+            leading={identityLeading}
+            onSelect={actions.onIdentity}
+          >
             {t("leadIdentity.title")}
           </DropdownMenuItem>
         ) : null}

@@ -88,13 +88,13 @@ importers:
   .:
     devDependencies:
       '@getpaseo/client':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:packages/client
       '@getpaseo/plugin':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:packages/plugin
       '@getpaseo/protocol':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:packages/protocol
       '@types/ws':
         specifier: 8.18.1
@@ -472,6 +472,9 @@ importers:
         specifier: 5.0.11
         version: 5.0.11(@types/react@19.2.14)(react@19.2.3)(use-sync-external-store@1.6.0(react@19.2.3))
     devDependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(zod@4.6.7)
       '@playwright/test':
         specifier: 1.58.2
         version: 1.58.2
@@ -566,13 +569,13 @@ importers:
         specifier: 1.1.0
         version: 1.1.0
       '@getpaseo/client':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../client
       '@getpaseo/protocol':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../protocol
       '@getpaseo/server':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../server
       chalk:
         specifier: 5.6.2
@@ -624,10 +627,10 @@ importers:
   packages/client:
     dependencies:
       '@getpaseo/protocol':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../protocol
       '@getpaseo/relay':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../relay
       ws:
         specifier: 8.23.2
@@ -676,6 +679,9 @@ importers:
       '@electron/asar':
         specifier: 3.4.1
         version: 3.4.1
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(zod@4.6.7)
       '@types/node':
         specifier: 24.6.0
         version: 24.6.0
@@ -800,10 +806,10 @@ importers:
         version: 1.6.0(react@19.2.3)
     devDependencies:
       '@getpaseo/client':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../client
       '@getpaseo/protocol':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../protocol
       '@tanstack/react-query':
         specifier: 5.90.21
@@ -907,25 +913,25 @@ importers:
         specifier: 0.17.1
         version: 0.17.1(zod@4.6.7)
       '@anthropic-ai/claude-agent-sdk':
-        specifier: 0.3.326
-        version: 0.3.326(@anthropic-ai/sdk@0.104.2(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)
+        specifier: 0.3.354
+        version: 0.3.354(@anthropic-ai/sdk@0.104.2(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)
       '@anthropic-ai/sdk':
         specifier: 0.104.2
         version: 0.104.2(zod@4.6.7)
       '@getpaseo/client':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../client
       '@getpaseo/highlight':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../highlight
       '@getpaseo/plugin':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../plugin
       '@getpaseo/protocol':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../protocol
       '@getpaseo/relay':
-        specifier: workspace:0.22.1
+        specifier: workspace:0.22.3
         version: link:../relay
       '@huggingface/tokenizers':
         specifier: 0.2.0
@@ -1280,52 +1286,52 @@ packages:
   '@antfu/install-pkg@1.1.0':
     resolution: {integrity: sha512-MGQsmw10ZyI+EJo45CdSER4zEb+p31LpDAFp2Z3gkSd1yqVZGi0Ebx++YTEMonJy4oChEMLsxZ64j8FH6sSqtQ==}
 
-  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.326':
-    resolution: {integrity: sha512-D3ZbowCMdKNet0YPZlsJxdJUW1t1Q8KLy1BwNd+5eilf18TlCRtWZlm8DrewFLmu/gxBK7gcsq6uysrIVbPyQg==}
+  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.354':
+    resolution: {integrity: sha512-wk7N+gGWy1ffNljaoHDk6VVg+xypvHz9mzkL7xy23hv6Ihs3cGQOpxGV4Gy0lwUqhKaMtLRrIuTC6QtNHhVkCg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.326':
-    resolution: {integrity: sha512-m8K3Im2S8STdAVBrriuDZyJcnjsu/Vc3476wIOqTAefnCCdtdZ4AHcOcWxt+4KIHE5Vx1qT2qacTRrQBaVVweA==}
+  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.354':
+    resolution: {integrity: sha512-AnSG2VDpYaln3RvUsIUnSxd1iyqhGTw5qqrjRWZE+6Dr4crwUN1kWs257Ms3q18Rm5CZPUsLsvMiV/YdOaQROw==}
     cpu: [x64]
     os: [darwin]
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.326':
-    resolution: {integrity: sha512-baSsuP2/wuWujRpHjKT4WkJB5lhttqKq9jcTfY2KRtQpylbk8E5PWcct/pmwJfNCKIUoE8CD+JpmoWzsdd5Ajw==}
+  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.354':
+    resolution: {integrity: sha512-y8TI9C+SwNGHyRB3Qu5zl7ZYVywEI2MvZ5vIMU9Z10ouHe1myv53xULm6S0Gx2nBL45uDm2HnSJnuFllOf7Bfw==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.326':
-    resolution: {integrity: sha512-nYVN8jCcH490DCXIvby7rllzQFxLzKeKClfo2u/yv7mx3ipZQv344caULL/amwZ8w8GUzYyZ8hnS6pI9goSq+A==}
+  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.354':
+    resolution: {integrity: sha512-Jf20shB1/oHkBsJxtcLTNuQuHt70Fs6qiOXZNt7AaEII2V6Yiws4s2ImpP6BeuAqSi6AGtMcVbdfAwKps3qjhQ==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.326':
-    resolution: {integrity: sha512-kK9VO3uFqNd4wgeU0Cefluam5AdPu6mvF1nn6aboGy8TA5NoxlWTmA4/AwMhK39zK1S9Q2OjeX0JtAahYlIchw==}
+  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.354':
+    resolution: {integrity: sha512-v/H/kO83tvpiTSFxfboDSGDXUmZWmVANSrurmtl6htG/sgZb+B+ARYWVLOOsYYC98Flae6/H2oSYh9pd+PRG9w==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.326':
-    resolution: {integrity: sha512-WMhDY07gk2O0E8FXTbrVYmPjSLFaYPDCPwsNueVxm6vZ7ek+lPaKuOMAxTb1K07TzSmTOexoWeX2Y9VrbVDMpw==}
+  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.354':
+    resolution: {integrity: sha512-Dv0LNd5ZGu7gWVYJfYfEvtZjcem+LZMc729cNMt3HazWuWOXDqkyTQ/j87IGvnTmf1CCe8P6T8AN1CRTREClcA==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.326':
-    resolution: {integrity: sha512-S+Ai+HhGRVFfTDmYWRfTrdWF3b4KMsfLSThZCqRJ0WCOKOXrRShMKV1hqqHBljx/wkMDPCpY0V/9S/e6w57eGQ==}
+  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.354':
+    resolution: {integrity: sha512-yFTNZfFXyfBL35i9FXCGcNt0qM9SFn3Tr8n5W9x0WLFLzkW01uKY3Gzua1xYjNaMxP2fwlPDV8QwMRcKd3eIhw==}
     cpu: [arm64]
     os: [win32]
 
-  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.326':
-    resolution: {integrity: sha512-Yn1gZXYFuHmjHz7SpHx4TqDcRDsC8TfwWcntJdYjFzMWm+caPAp6QRqr/aTvirjqVA1D+D8Rd29xhuytpE3xTQ==}
+  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.354':
+    resolution: {integrity: sha512-GXK/g8HwsoCE/Hf8I3tzsgkxWW4h8izS6FE2VH+qesuVJzNT6JicEahGpE+ukP5dROIsFJFBQFmI+MExmR378g==}
     cpu: [x64]
     os: [win32]
 
-  '@anthropic-ai/claude-agent-sdk@0.3.326':
-    resolution: {integrity: sha512-BUTSky/4YWfL/MxC+4kV0NDbJFjbJPoQMFEk/s9G6hV9LUfYPMbsWz94bFQ7ZIo2ubj2xwJ2c2NVxkNlQhVw+Q==}
+  '@anthropic-ai/claude-agent-sdk@0.3.354':
+    resolution: {integrity: sha512-9lk05vJUrtQyb0O/iGxMuKXc6gOdb0oeqO1VJ5KlahWN9gez7NziMxHI4ktzptQLwPZ2GknYTCNRd4CC4BWeKg==}
     engines: {node: '>=18.14.0'}
     peerDependencies:
       '@anthropic-ai/sdk': '>=0.93.0'
@@ -12802,44 +12808,44 @@ snapshots:
       package-manager-detector: 1.7.0
       tinyexec: 1.1.2
 
-  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.326':
+  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.354':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.326':
+  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.354':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.326':
+  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.354':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.326':
+  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.354':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.326':
+  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.354':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.326':
+  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.354':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.326':
+  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.354':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.326':
+  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.354':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk@0.3.326(@anthropic-ai/sdk@0.104.2(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)':
+  '@anthropic-ai/claude-agent-sdk@0.3.354(@anthropic-ai/sdk@0.104.2(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.104.2(zod@4.6.7)
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
-      '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.326
-      '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.326
-      '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.326
-      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.326
-      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.326
-      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.326
-      '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.326
-      '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.326
+      '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.354
+      '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.354
+      '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.354
+      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.354
+      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.354
+      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.354
+      '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.354
+      '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.354
 
   '@anthropic-ai/sdk@0.104.2(zod@4.6.7)':
     dependencies:
@@ -14437,7 +14443,7 @@ snapshots:
       ws: 8.23.2
       zod: 3.25.76
     optionalDependencies:
-      expo-router: 57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(eba8f911cae136a157afe0b83e221f69)
+      expo-router: 57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(9858867f07cf16f891e4647c98104ec5)
       react-native: 0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3)
     transitivePeerDependencies:
       - '@expo/dom-webview'
@@ -15010,7 +15016,7 @@ snapshots:
       react: 19.2.3
     optionalDependencies:
       '@expo/metro-runtime': 57.0.17(@expo/log-box@57.0.4)(expo@57.0.30)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      expo-router: 57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(eba8f911cae136a157afe0b83e221f69)
+      expo-router: 57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(9858867f07cf16f891e4647c98104ec5)
       react-dom: 19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3)
     transitivePeerDependencies:
       - supports-color
@@ -18343,7 +18349,7 @@ snapshots:
       sirv: 3.0.2
       tinyglobby: 0.2.17
       tinyrainbow: 3.1.0
-      vitest: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@22.20.5)(@vitest/browser-playwright@4.1.12)(@vitest/ui@4.1.12)(jsdom@20.0.3)(vite@7.3.3(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.1))
+      vitest: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@22.19.21)(@vitest/browser-playwright@4.1.12)(@vitest/ui@4.1.12)(jsdom@20.0.3)(vite@7.3.3(@types/node@22.19.21)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.46.0)(tsx@4.21.0)(yaml@2.8.4))
 
   '@vitest/utils@4.1.12':
     dependencies:
@@ -21184,56 +21190,6 @@ snapshots:
       - expo-font
       - react-native-worklets
       - supports-color
-
-  expo-router@57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(eba8f911cae136a157afe0b83e221f69):
-    dependencies:
-      '@expo/log-box': 57.0.4(@expo/dom-webview@57.0.1)(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      '@expo/metro-runtime': 57.0.17(@expo/log-box@57.0.4)(expo@57.0.30)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      '@expo/schema-utils': 57.0.2
-      '@expo/ui': 57.0.25(@babel/core@7.29.17)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(expo@57.0.30)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react-native-worklets@0.10.4(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      '@radix-ui/react-slot': 1.2.3(@types/react@19.2.14)(react@19.2.3)
-      '@radix-ui/react-tabs': 1.1.13(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react@19.2.3)
-      '@react-native-masked-view/masked-view': 0.3.2(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      client-only: 0.0.1
-      color: 4.2.3
-      debug: 4.4.3(supports-color@8.1.1)
-      escape-string-regexp: 4.0.0
-      expo: 57.0.30(471489b0a6dde502069acc028d86bd2d)
-      expo-constants: 57.0.22(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))
-      expo-glass-effect: 57.0.4(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      expo-linking: 57.0.13(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      expo-server: 57.0.3
-      expo-symbols: 57.0.3(expo-font@57.0.4)(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      fast-deep-equal: 3.1.3
-      invariant: 2.2.4
-      nanoid: 3.3.20
-      query-string: 7.1.3
-      react: 19.2.3
-      react-fast-compare: 3.2.2
-      react-is: 19.3.1
-      react-native: 0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3)
-      react-native-drawer-layout: 4.2.12(f59ce7a1663f01a56fa4e56dfd2d4918)
-      react-native-safe-area-context: 5.7.0(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      react-native-screens: 4.26.2(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      server-only: 0.0.1
-      sf-symbols-typescript: 2.2.0
-      shallowequal: 1.1.0
-      standard-navigation: 0.0.5
-      vaul: 1.1.2(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react@19.2.3)
-    optionalDependencies:
-      '@testing-library/react-native': 13.3.3(jest@29.7.0(@types/node@24.13.3)(ts-node@10.9.2(@types/node@24.13.3)(typescript@5.9.3)))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react-test-renderer@19.1.0(react@19.2.3))(react@19.2.3)
-      react-dom: 19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3)
-      react-native-gesture-handler: 2.32.0(patch_hash=24ad4c9b734d3b6bc621dbe2faed2e8d8da52c896cdd64ab5a5ecc02818c31df)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      react-native-reanimated: 4.5.5(patch_hash=debf7b99244a63f8ce726e2dfe2a1e7258a5afa0fc25a2020a3f9883a26779dc)(react-native-worklets@0.10.4(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      react-native-web: 0.21.2(patch_hash=84937241f6a9521635a0ec53b122b3abdd03b2f79c54627510eadc0795996f02)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react@19.2.3)
-    transitivePeerDependencies:
-      - '@babel/core'
-      - '@types/react'
-      - '@types/react-dom'
-      - expo-font
-      - react-native-worklets
-      - supports-color
-    optional: true
 
   expo-server@57.0.3: {}
 

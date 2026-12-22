@@ -149,16 +149,24 @@ const ThemedNotificationInfo = withUnistyles(Info);
 const ThemedNotificationWarning = withUnistyles(TriangleAlertIcon);
 const ThemedNotificationError = withUnistyles(XCircle);
 
-const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
+const foregroundColorMapping = (theme: Theme) => ({
+  color: theme.colors.foreground,
+});
 const foregroundMutedColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
 });
 const mutedForegroundColorMapping = (theme: Theme) => ({
   color: theme.colors.mutedForeground,
 });
-const destructiveColorMapping = (theme: Theme) => ({ color: theme.colors.destructive });
-const infoColorMapping = (theme: Theme) => ({ color: theme.colors.palette.blue[300] });
-const warningColorMapping = (theme: Theme) => ({ color: theme.colors.palette.amber[500] });
+const destructiveColorMapping = (theme: Theme) => ({
+  color: theme.colors.destructive,
+});
+const infoColorMapping = (theme: Theme) => ({
+  color: theme.colors.palette.blue[300],
+});
+const warningColorMapping = (theme: Theme) => ({
+  color: theme.colors.palette.amber[500],
+});
 const SCROLL_EDGE_EPSILON = 0.5;
 
 // Font size for stream metadata (timestamps, durations, live elapsed timer).
@@ -434,6 +442,10 @@ function UserBranchActions({
 
 const MESSAGE_TEXT_DATASET = { messageText: "true" };
 
+function canBranchMessage(hasText: boolean, pending: boolean, branch: unknown) {
+  return hasText && !pending && Boolean(branch);
+}
+
 export const UserMessage = memo(function UserMessage({
   itemId,
   sender,
@@ -480,12 +492,20 @@ export const UserMessage = memo(function UserMessage({
   const handleColumnLayout = useCallback((event: LayoutChangeEvent) => {
     setAttachmentLineWidth(event.nativeEvent.layout.width);
   }, []);
-  const showTrailingRow = !isPending && hasText && (revealsWithoutHover || isHovered);
+  const hasContent = hasText || hasAttachments;
+  const showTrailingRow = !isPending && hasContent && (revealsWithoutHover || isHovered);
   const formattedTimestamp = useMemo(
     () => formatMessageTimestamp(new Date(timestamp)),
     [timestamp],
   );
-  const rewindMutation = useRewindAgentMutation({ serverId, agentId, client, messageId });
+  const rewindMutation = useRewindAgentMutation({
+    serverId,
+    agentId,
+    client,
+    messageId,
+    images,
+    attachments,
+  });
 
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);
@@ -552,38 +572,38 @@ export const UserMessage = memo(function UserMessage({
             </Text>
           ) : null}
         </View>
-        {hasText ? (
-          <View
-            style={trailingRowStyle}
-            pointerEvents={showTrailingRow ? "auto" : "none"}
-            testID="user-message-trailing-row"
-          >
-            <Text style={userMessageStylesheet.timestampText} testID="user-message-timestamp">
-              {formattedTimestamp}
-            </Text>
-            <UserBranchActions
-              available={Boolean(onBranch) && !isPending}
-              textOnly={!hasAttachments}
-              branching={isBranching}
-              openBranch={openBranch}
-              message={message}
+        <View
+          style={trailingRowStyle}
+          pointerEvents={showTrailingRow ? "auto" : "none"}
+          testID="user-message-trailing-row"
+        >
+          <Text style={userMessageStylesheet.timestampText} testID="user-message-timestamp">
+            {formattedTimestamp}
+          </Text>
+          <UserBranchActions
+            available={canBranchMessage(hasText, Boolean(isPending), onBranch)}
+            textOnly={!hasAttachments}
+            branching={isBranching}
+            openBranch={openBranch}
+            message={message}
+          />
+          {capabilities && !isPending ? (
+            <RewindMenu
+              state={isRewindableMessage(messageId, hasContent) ? rewindState : "unconfirmed"}
+              capabilities={capabilities}
+              isPending={rewindMutation.isPending}
+              rewoundText={message}
+              onRewind={handleRewind}
             />
-            {capabilities && !isPending ? (
-              <RewindMenu
-                state={isRewindableMessage(messageId, message) ? rewindState : "unconfirmed"}
-                capabilities={capabilities}
-                isPending={rewindMutation.isPending}
-                rewoundText={message}
-                onRewind={handleRewind}
-              />
-            ) : null}
+          ) : null}
+          {hasText ? (
             <TurnCopyButton
               getContent={getMessageContent}
               containerStyle={userMessageStylesheet.copyButton}
               accessibilityLabel={t("message.actions.copyMessage")}
             />
-          </View>
-        ) : null}
+          ) : null}
+        </View>
       </View>
       {hasAttachments ? (
         <View
@@ -1123,7 +1143,10 @@ export const AssistantMessage = memo(function AssistantMessage({
   );
 
   const measureMessage = useStableEvent((event: import("react-native").LayoutChangeEvent) => {
-    setAssistantMessageHeight({ markdown: revealedMessage, ...event.nativeEvent.layout });
+    setAssistantMessageHeight({
+      markdown: revealedMessage,
+      ...event.nativeEvent.layout,
+    });
   });
   return (
     <View
@@ -1755,7 +1778,10 @@ function renderExpandableBadgeIcon({
 }: {
   isError: boolean;
   isActive: boolean;
-  ThemedIcon: ComponentType<{ size?: number; uniProps?: typeof foregroundColorMapping }> | null;
+  ThemedIcon: ComponentType<{
+    size?: number;
+    uniProps?: typeof foregroundColorMapping;
+  }> | null;
 }): ReactNode {
   if (isError) {
     return (

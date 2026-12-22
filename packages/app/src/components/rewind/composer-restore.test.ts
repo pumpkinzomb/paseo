@@ -8,6 +8,10 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
 import { restoreRewoundPrompt } from "./composer-restore";
+import type { AttachmentMetadata } from "@/attachments/types";
+import type { UploadedFileAttachment } from "@getpaseo/protocol/messages";
+import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit";
+import { composeRewoundAttachments } from "./composer-restore";
 import { shouldRestoreComposerForRewindMode } from "./rewind-mode";
 
 describe("restoreRewoundPrompt", () => {
@@ -15,7 +19,10 @@ describe("restoreRewoundPrompt", () => {
   const text = "  질문 원문\n둘째 줄  ";
   const restore = () => restoreRewoundPrompt("host", "source", text);
   beforeEach(() => {
-    useDraftStore.setState({ drafts: {}, textReplacementRequestByDraftKey: {} });
+    useDraftStore.setState({
+      drafts: {},
+      textReplacementRequestByDraftKey: {},
+    });
   });
 
   test("publishes the original prompt to a remounted editor in the source conversation", () => {
@@ -57,7 +64,9 @@ describe("shouldRestoreComposerForRewindMode", () => {
   });
 });
 
-vi.mock("@/contexts/toast-context", () => ({ useToast: () => ({ error: vi.fn() }) }));
+vi.mock("@/contexts/toast-context", () => ({
+  useToast: () => ({ error: vi.fn() }),
+}));
 vi.mock("@/runtime/host-features", () => ({ hostSupportsFeature: () => true }));
 vi.mock("@/runtime/host-runtime", () => ({ getHostRuntimeStore: vi.fn() }));
 vi.mock("@/stores/session-store", () => ({
@@ -68,8 +77,14 @@ test.each(["conversation", "both", "files"] as const)(
   "handles %s after the message unmounts",
   async (mode) => {
     const query = new QueryClient();
-    const draftKey = buildDraftStoreKey({ serverId: "host", agentId: "unmounted" });
-    useDraftStore.setState({ drafts: {}, textReplacementRequestByDraftKey: {} });
+    const draftKey = buildDraftStoreKey({
+      serverId: "host",
+      agentId: "unmounted",
+    });
+    useDraftStore.setState({
+      drafts: {},
+      textReplacementRequestByDraftKey: {},
+    });
     let finish!: () => void;
     const response = new Promise<void>((resolve) => {
       finish = resolve;
@@ -89,7 +104,10 @@ test.each(["conversation", "both", "files"] as const)(
     );
     let request!: Promise<void>;
     act(() => {
-      request = result.current.rewindAgent({ mode, rewoundText: "original prompt" });
+      request = result.current.rewindAgent({
+        mode,
+        rewoundText: "original prompt",
+      });
     });
     await waitFor(() => expect(rewindAgent).toHaveBeenCalledWith("unmounted", "question", mode));
     unmount();
@@ -102,3 +120,77 @@ test.each(["conversation", "both", "files"] as const)(
     query.clear();
   },
 );
+
+const image: AttachmentMetadata = {
+  id: "image-1",
+  mimeType: "image/png",
+  storageType: "web-indexeddb",
+  storageKey: "image-1",
+  fileName: "screenshot.png",
+  createdAt: 1,
+};
+const file: UploadedFileAttachment = {
+  type: "uploaded_file",
+  id: "file-1",
+  fileName: "notes.txt",
+  mimeType: "text/plain",
+  size: 5,
+  path: "/uploads/notes.txt",
+};
+
+describe("composeRewoundAttachments", () => {
+  test("restores images and uploaded files ready for resubmission", () => {
+    const restored = composeRewoundAttachments({
+      text: "Review these",
+      images: [image],
+      attachments: [file],
+    });
+    expect(restored).toEqual([
+      { kind: "image", metadata: image },
+      { kind: "file", attachment: file },
+    ]);
+    expect(splitComposerAttachmentsForSubmit(restored)).toEqual({
+      images: [image],
+      attachments: [file],
+    });
+  });
+
+  test("keeps a workspace file reference when resubmitting", () => {
+    const reference = {
+      type: "text",
+      mimeType: "text/plain",
+      title: "index.ts",
+      text: "Workspace file: src/index.ts",
+    } as const;
+    const restored = composeRewoundAttachments({
+      text: "",
+      attachments: [reference],
+    });
+    expect(splitComposerAttachmentsForSubmit(restored).attachments).toEqual([reference]);
+  });
+
+  test("restores an image-only message", () => {
+    expect(
+      composeRewoundAttachments({
+        text: "",
+        images: [image],
+      }),
+    ).toEqual([{ kind: "image", metadata: image }]);
+  });
+
+  test("keeps text-only messages free of attachments", () => {
+    expect(
+      composeRewoundAttachments({
+        text: "hello",
+      }),
+    ).toEqual([]);
+  });
+});
+
+test("rewind restores files to the original draft and preserves them during a second rewind", () => {
+  const draftKey = buildDraftStoreKey({ serverId: "host", agentId: "files" });
+  const attachments = composeRewoundAttachments({ text: "", attachments: [file], images: [image] });
+  expect(restoreRewoundPrompt("host", "files", "", attachments)).toBe(true);
+  expect(restoreRewoundPrompt("host", "files", "other")).toBe(false);
+  expect(useDraftStore.getState().getDraftInput(draftKey)).toEqual({ text: "", attachments });
+});

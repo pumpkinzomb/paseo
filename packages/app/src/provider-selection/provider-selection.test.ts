@@ -89,14 +89,17 @@ describe("combined model selector data", () => {
   });
 
   it("keeps exact provider identity and old search aliases for renamed Trader rows", () => {
-    const [p] = buildSelectableProviderSelectorProviders([
-      snapshotEntry({
-        provider: "trader-company-codex",
-        label: "운용사 Codex Sol",
-        source: "custom",
-        models: [codexModel],
-      }),
-    ], { selectedProvider: null });
+    const [p] = buildSelectableProviderSelectorProviders(
+      [
+        snapshotEntry({
+          provider: "trader-company-codex",
+          label: "운용사 Codex Sol",
+          source: "custom",
+          models: [codexModel],
+        }),
+      ],
+      { selectedProvider: null },
+    );
     expect(p.source).toBe("custom");
     if (p.modelSelection.kind !== "models") throw Error("expected models");
     const [row] = p.modelSelection.rows;
@@ -523,7 +526,7 @@ describe("combined model selector data", () => {
           workspaceDirectory: "/repo",
           isConnected: true,
         }),
-      ).toEqual({ ok: false, reason: "初始 prompt 必填" });
+      ).toEqual({ ok: false, reason: "初始提示词必填" });
     } finally {
       await i18n.changeLanguage("en");
     }

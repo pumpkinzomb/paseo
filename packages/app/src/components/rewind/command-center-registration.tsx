@@ -62,10 +62,19 @@ export function RewindCommandCenterRegistration({
     agentId,
     client,
     messageId: message?.messageId,
+    images: message?.images,
+    attachments: message?.attachments,
   });
   const items = useRewindMenuItems(capabilities);
   const actions = useMemo<CommandCenterContribution[]>(() => {
-    if (!message || !isRewindableMessage(message.messageId, message.text)) return [];
+    if (
+      !message ||
+      !isRewindableMessage(
+        message.messageId,
+        Boolean(message.text.trim() || message.images?.length || message.attachments?.length),
+      )
+    )
+      return [];
     return items.map((item, rank) => ({
       id: `rewind:${item.mode}`,
       group: "rewind",

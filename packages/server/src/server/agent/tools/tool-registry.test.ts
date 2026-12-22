@@ -16,7 +16,6 @@ import { describe, expect, test, vi } from "vitest";
 import * as runner from "../providers/workspace-command-review.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { BUILTIN_TOOL_METADATA } from "./tool-metadata.js";
 import { createAgentMcpServer } from "../mcp-server.js";
 import type { AgentManager } from "../agent-manager.js";
 import type { AgentStorage } from "../agent-storage.js";
@@ -24,7 +23,10 @@ import type { ProviderSnapshotManager } from "../provider-snapshot-manager.js";
 import type { BrowserToolsBroker } from "../../browser-tools/broker.js";
 import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import { createTestProjectConfigStore } from "../../../test-utils/project-config-store.js";
+import { INLINE_PAGE_TOOL } from "../mcp-inline-read-pages.js";
+import { BUILTIN_TOOL_METADATA, isToolAllowedInScope } from "./tool-metadata.js";
 import { createPaseoToolCatalog, type PaseoToolHostDependencies } from "./paseo-tools.js";
+import { serializePaseoToolOutputSchema } from "./paseo-tool-serialization.js";
 
 function createMinimalDeps(
   overrides: Partial<PaseoToolHostDependencies> = {},
@@ -293,6 +295,100 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
     for (const tool of readOnlyTopLevel.tools.values()) {
       expect(["daemon.read", "workspace.read"]).toContain(tool.permission);
     }
+  });
+
+  test("every typed built-in tool (including list_hosts) declares a serializable outputSchema while schema-less tools omit it", () => {
+    const catalog = createPaseoToolCatalog(
+      createMinimalDeps({
+        callerAgentId: "agent-1",
+        enableVoiceTools: true,
+        browserToolsEnabled: true,
+        agentCallerBound: true,
+        paseoHome: "/tmp/neko-catalog",
+        serverId: "book",
+        workspaceProvisioning: {} as PaseoToolHostDependencies["workspaceProvisioning"],
+        projectRetrospectives: vi.fn(),
+        projectLeadReports: vi.fn(),
+        resolveMemorySynthesis: vi.fn(),
+        ensureTaskDependencies: vi.fn(),
+        declareTaskCompletion: vi.fn(),
+        toolsConfig: {
+          enabled: true,
+          groups: { orchestration: true, schedules: true, changeRequests: true, browser: true },
+        },
+      }),
+    );
+
+    const typedBuiltins = [...catalog.tools.values()].filter(
+      (tool) => tool.group !== "plugin" && tool.group !== "browser",
+    );
+    const expectedTypedBuiltinNames = Object.entries(BUILTIN_TOOL_METADATA)
+      // The MCP adapter adds pagination after building the native tool catalog.
+      .filter(
+        ([name, meta]) =>
+          name !== INLINE_PAGE_TOOL &&
+          meta.group !== "browser" &&
+          isToolAllowedInScope(meta.scope, "agent"),
+      )
+      .map(([name]) => name)
+      .sort();
+    expect(typedBuiltins.map((tool) => tool.name).sort()).toEqual(expectedTypedBuiltinNames);
+
+    const missingOutputSchema = typedBuiltins
+      .filter((tool) => tool.outputSchema === undefined)
+      .map((tool) => tool.name);
+    // These Neko tools have action-dependent result shapes. Keep the exception
+    // list explicit so a missing schema on a Paseo tool still fails this test.
+    expect(missingOutputSchema.sort()).toEqual([
+      "acknowledge_management_outcome",
+      "checkpoint_own_context",
+      "complete_task",
+      "consolidate_own_memory",
+      "delete_owned_worker_session",
+      "desktop_window",
+      "external_agent",
+      "get_home_lead_report_status",
+      "get_own_context_status",
+      "inspect_local_project",
+      "list_linked_lead_reports",
+      "list_management_outcomes",
+      "list_owned_archived_worker_sessions",
+      "list_passive_lead_notes",
+      "list_project_lead_requests",
+      "manage_local_workflow",
+      "post_passive_lead_note",
+      "react_to_current_user_message",
+      "read_project_memory",
+      "read_project_retrospective",
+      "report_paseo_product_gap",
+      "report_project_outcome",
+      "report_to_home_lead",
+      "request_project_lead_link",
+      "respond_to_project_lead_request",
+      "review_project_retrospective",
+      "run_reviewed_workspace_command",
+      "session_compaction",
+      "update_delegated_remote_agent",
+    ]);
+
+    for (const tool of typedBuiltins) {
+      const serialized = serializePaseoToolOutputSchema(tool);
+      if (missingOutputSchema.includes(tool.name)) {
+        expect(serialized).toBeUndefined();
+        continue;
+      }
+      expect(serialized, `${tool.name} outputSchema`).toMatchObject({ type: "object" });
+    }
+
+    const pluginTool = catalog.getTool("demo_plugin_tool");
+    expect(pluginTool).toBeDefined();
+    expect(pluginTool?.outputSchema).toBeUndefined();
+    expect(serializePaseoToolOutputSchema(pluginTool!)).toBeUndefined();
+
+    const browserTool = catalog.getTool("browser_list_tabs");
+    expect(browserTool).toBeDefined();
+    expect(browserTool?.outputSchema).toBeUndefined();
+    expect(serializePaseoToolOutputSchema(browserTool!)).toBeUndefined();
   });
 });
 

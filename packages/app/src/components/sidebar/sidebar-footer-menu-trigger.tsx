@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ReactElement, RefObject } from "react";
 import { Text, View } from "react-native";
 import type { LucideIcon } from "lucide-react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -18,17 +18,19 @@ export function SidebarFooterMenuTrigger({
   menuOpen,
   testID,
   noticeLabel,
+  buttonRef,
 }: {
   icon: LucideIcon;
   label: string;
   menuOpen: boolean;
   testID: string;
   noticeLabel?: string;
+  buttonRef?: RefObject<View | null>;
 }): ReactElement {
   return (
     <Tooltip delayDuration={300} enabledOnDesktop={!menuOpen}>
       <TooltipTrigger asChild>
-        <View>
+        <View ref={buttonRef} collapsable={false}>
           <DropdownMenuTrigger
             style={styles.trigger}
             testID={testID}

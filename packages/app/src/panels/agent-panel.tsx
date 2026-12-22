@@ -58,6 +58,7 @@ import { getActiveMessageSubmissions } from "@/composer/submission/model";
 import {
   RewindCommandCenterRegistration,
   RewindComposerRestoreProvider,
+  useIsRewinding,
 } from "@/components/rewind";
 import { useAgentDescriptor } from "@/agent-presentation";
 import {
@@ -253,7 +254,10 @@ const SWITCH_ERROR_CONTENT: FirstContent = { kind: "usable", view: "error" };
 const SWITCH_DRAFT_CONTENT: FirstContent = { kind: "usable", view: "draft" };
 const SWITCH_CHAT_CONTENT: FirstContent = { kind: "usable", view: "chat" };
 const SWITCH_SYNC_WAIT: FirstContent = { kind: "waiting", reason: "sync" };
-const SWITCH_PLACEMENT_WAIT: FirstContent = { kind: "waiting", reason: "placement" };
+const SWITCH_PLACEMENT_WAIT: FirstContent = {
+  kind: "waiting",
+  reason: "placement",
+};
 const SWITCH_CACHE_WAIT: FirstContent = { kind: "waiting", reason: "cache" };
 const SWITCH_AGENT_WAIT: FirstContent = { kind: "waiting", reason: "agent" };
 
@@ -316,7 +320,10 @@ function renderConversationNonReadyView(args: {
     return null;
   }
   invariant(args.agentId, "agent id is defined when the conversation is not a draft");
-  const nonReadyView = renderChatAgentNonReadyView({ ...args, agentId: args.agentId });
+  const nonReadyView = renderChatAgentNonReadyView({
+    ...args,
+    agentId: args.agentId,
+  });
   if (nonReadyView) {
     return nonReadyView;
   }
@@ -669,7 +676,9 @@ function AgentPanelBody({
   const agentState = useSessionStore(
     useShallow((state) => selectChatAgentState(state, serverId, agentId)),
   );
-  const [lookupState, setLookupState] = useState<AgentLookupState>({ tag: "idle" });
+  const [lookupState, setLookupState] = useState<AgentLookupState>({
+    tag: "idle",
+  });
   const lookupAttemptTokenRef = useRef(0);
   const retryAgentLookup = useCallback(() => setLookupState({ tag: "idle" }), []);
 
@@ -933,7 +942,11 @@ function ChatAgentContent({
     sync: viewedTimelineSync,
   });
   const hasActiveCreateHandoff = useCreateFlowStore((state) =>
-    findActiveCreateHandoff({ pendingByDraftId: state.pendingByDraftId, serverId, agentId }),
+    findActiveCreateHandoff({
+      pendingByDraftId: state.pendingByDraftId,
+      serverId,
+      agentId,
+    }),
   );
   const hasSession = useSessionStore((state) => Boolean(state.sessions[serverId]));
   const [missingAgentState, setMissingAgentState] = useState<AgentScreenMissingState>({
@@ -1305,6 +1318,10 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       composerEditingSession.focus();
     }
   });
+  const hasRewindAttachments = useCallback(
+    () => composerEditingSession.hasAttachments(),
+    [composerEditingSession],
+  );
   const handleRewindComplete = useCallback(
     (restoredComposerText: boolean) => {
       streamViewRef.current?.scrollToBottom("rewind");
@@ -1331,6 +1348,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     textSource,
     editText,
     replaceText,
+    restoreIfEmpty,
     textReplacement,
     attachments,
     setAttachments,
@@ -1345,6 +1363,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       textSource,
       editText,
       replaceText,
+      restoreIfEmpty,
       textReplacement,
       attachments,
       setAttachments,
@@ -1358,6 +1377,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       textSource,
       editText,
       replaceText,
+      restoreIfEmpty,
       textReplacement,
       attachments,
       setAttachments,
@@ -1412,7 +1432,11 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   const {
     isHidden: isInitialHistoryHidden,
     onVisibilityChange: handleInitialHistoryVisibilityChange,
-  } = useInitialHistoryOverlay(agentId, { isInitialHistoryLoading, draft, showHistorySyncError });
+  } = useInitialHistoryOverlay(agentId, {
+    isInitialHistoryLoading,
+    draft,
+    showHistorySyncError,
+  });
   const switchDestination = useSwitchDestination();
   const readySwitchContent = resolveReadyChatSwitchContent({
     showHistorySyncOverlay,
@@ -1508,7 +1532,10 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   );
 
   const content = (
-    <RewindComposerRestoreProvider onRewindComplete={handleRewindComplete}>
+    <RewindComposerRestoreProvider
+      onRewindComplete={handleRewindComplete}
+      hasAttachments={hasRewindAttachments}
+    >
       {hasAgentComposer ? (
         <RewindCommandCenterRegistration
           serverId={serverId}
@@ -1754,7 +1781,10 @@ const AgentStreamSection = memo(function AgentStreamSection({
       ]);
       if (shallow(previousDirectories, inputs)) return keys;
       previousDirectories = inputs;
-      keys = collectInternalReportSenderKeys(directories, { serverId, agentId });
+      keys = collectInternalReportSenderKeys(directories, {
+        serverId,
+        agentId,
+      });
       return keys;
     };
   }, [agentId, serverId]);
@@ -1776,7 +1806,12 @@ const AgentStreamSection = memo(function AgentStreamSection({
     useShallow((state) =>
       agentId
         ? selectAgentTimelineTurnPresentation(state.sessions[serverId], agentId)
-        : { isActive: false, isCancelling: false, startedAt: null, turnId: null },
+        : {
+            isActive: false,
+            isCancelling: false,
+            startedAt: null,
+            turnId: null,
+          },
     ),
   );
   const streamItems = streamItemsRaw ?? EMPTY_STREAM_ITEMS;
@@ -1875,7 +1910,10 @@ function DraftComposerSection({
   const handleCreated = useCallback(
     (agentSnapshot: Parameters<typeof normalizeAgentSnapshot>[0]) => {
       const normalized = normalizeAgentSnapshot(agentSnapshot, serverId);
-      const agent = applyLegacyDaemonWorkspaceOwnership({ serverId, agent: normalized });
+      const agent = applyLegacyDaemonWorkspaceOwnership({
+        serverId,
+        agent: normalized,
+      });
       getHostRuntimeStore().acceptAgentSnapshot(serverId, agent);
       retargetCurrentTab({ kind: "agent", agentId: agentSnapshot.id });
     },
@@ -2019,10 +2057,13 @@ function AgentComposer({
   inputMode,
   placeholder,
 }: AgentComposerProps & AgentComposerSurfaceProps) {
+  const isRewinding = useIsRewinding(serverId, agentId);
   const isCompactFormFactor = useIsCompactFormFactor();
   const { onLayout: onInputAreaLayout, isBelow: isCompactComposerLayout } = useContainerWidthBelow(
     COMPACT_CONTENT_WIDTH,
-    { initialIsBelow: isCompactFormFactor },
+    {
+      initialIsBelow: isCompactFormFactor,
+    },
   );
   return (
     <View style={animatedStaticStyles.inputAreaWrapper} onLayout={onInputAreaLayout}>
@@ -2046,6 +2087,7 @@ function AgentComposer({
         autoFocus={autoFocus}
         autoFocusKey={String(agentInputDraft.attachmentFocusRequestId)}
         isSubmitLoading={isSubmitLoading}
+        isSubmitBlocked={isRewinding}
         onAttentionInputFocus={onAttentionInputFocus}
         onAttentionPromptSend={onAttentionPromptSend}
         onComposerHeightChange={onComposerHeightChange}
@@ -2167,7 +2209,11 @@ function EmbeddedAgentComposer({
         navigateToWorkspace({
           serverId,
           workspaceId: agent.workspaceId,
-          target: { kind: "draft", draftId: generateDraftId(), setup: buildDraftAgentSetup(agent) },
+          target: {
+            kind: "draft",
+            draftId: generateDraftId(),
+            setup: buildDraftAgentSetup(agent),
+          },
         });
       }
       await archiveAgent({ serverId, agentId });

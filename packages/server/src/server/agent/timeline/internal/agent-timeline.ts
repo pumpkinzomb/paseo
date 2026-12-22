@@ -1,3 +1,4 @@
+import { TimelineDeliveryHistory, type TimelineDelivery } from "../../timeline-delivery.js";
 import { randomUUID } from "node:crypto";
 import type {
   AgentMetric,
@@ -73,7 +74,11 @@ export type TimelineRewindCompletion =
 export type TimelineProviderSwitchCommit =
   | ({ kind: "committed"; activeSegmentStartSeq: number } & TimelineCommit)
   /** Committed, but `publish` threw; see `TimelineIngestResult`. */
-  | ({ kind: "unpublished"; activeSegmentStartSeq: number; error: unknown } & TimelineCommit)
+  | ({
+      kind: "unpublished";
+      activeSegmentStartSeq: number;
+      error: unknown;
+    } & TimelineCommit)
   /** No switch with this id is open: it completed or was abandoned. Nothing changed. */
   | { kind: "absent" };
 
@@ -177,6 +182,7 @@ export interface TimelineIngestOptions {
     head: Pick<TimelineHead, "epoch" | "retirementCount" | "activeSegmentStartSeq">;
     admit: () => boolean;
   };
+  delivery?: TimelineDelivery;
   /**
    * Runs right after the commit, before any later operation on the agent's timeline starts, so
    * publications leave in commit order. Not called when the commit fails or is a duplicate.
@@ -206,6 +212,7 @@ export interface TimelineRetention {
  * that fails rejects, consumes no sequence number, and publishes nothing.
  */
 export class AgentTimeline {
+  private readonly deliveries = new Map<string, TimelineDeliveryHistory>();
   private readonly tails = new Map<string, Promise<void>>();
   private readonly sizes = new Map<string, number>();
   private closed = false;
@@ -230,7 +237,9 @@ export class AgentTimeline {
   ): Promise<TimelineHead> {
     return this.run(scope, async () => {
       this.retain(scope, options);
-      return this.track(scope, await this.backendFor(scope).create(scope, seed));
+      const head = await this.backendFor(scope).create(scope, seed);
+      this.deliveries.delete(sizeKey(scope));
+      return this.track(scope, head);
     });
   }
 
@@ -293,7 +302,19 @@ export class AgentTimeline {
   }
 
   /** The agent's provider children, retired ones included. */
-  listChildren(agentId: string): Promise<TimelineChild[]> {
+  listChildren(agentId: string, ids?: ReadonlySet<string>): Promise<TimelineChild[]> {
+    if (ids) {
+      const requested = [...ids];
+      return this.run({ agentId }, async () => {
+        const backend = this.backendFor({ agentId });
+        const children: TimelineChild[] = [];
+        for (const subagentId of requested) {
+          const child = await backend.child({ agentId, subagentId });
+          if (child) children.push(child);
+        }
+        return children;
+      });
+    }
     return this.run({ agentId }, () => this.backendFor({ agentId }).children(agentId));
   }
 
@@ -343,6 +364,7 @@ export class AgentTimeline {
       const child = await this.backendFor(scope).child(scope);
       if (child?.retired) return false;
       await this.backendFor(scope).delete(scope);
+      this.deliveries.delete(sizeKey(scope));
       this.sizes.delete(sizeKey(scope));
       return true;
     });
@@ -352,6 +374,7 @@ export class AgentTimeline {
   delete(scope: TimelineScope): Promise<void> {
     return this.run(scope, async () => {
       await this.backendFor(scope).delete(scope);
+      this.deliveries.delete(sizeKey(scope));
       if (scope.subagentId !== undefined) {
         this.sizes.delete(sizeKey(scope));
         return;
@@ -396,7 +419,17 @@ export class AgentTimeline {
           return { kind: "dropped" };
         }
       }
+      const delivery = options?.delivery;
+      let record: ReturnType<TimelineDelivery> | undefined;
+      if (delivery) {
+        const key = sizeKey(scope);
+        const history = this.deliveries.get(key) ?? new TimelineDeliveryHistory();
+        this.deliveries.set(key, history);
+        record = delivery(history);
+        if (!record) return { kind: "dropped" };
+      }
       const [commit] = await this.commit(scope, [entry]);
+      record?.(commit.row.seq);
       const failure = publishCommitted(options?.publish, commit);
       return failure
         ? { kind: "unpublished", ...commit, error: failure.error }
@@ -438,7 +471,12 @@ export class AgentTimeline {
 
   setLeadMessageReaction(
     scope: TimelineScope,
-    input: { seq: number; reaction: TimelineLeadReaction; epoch: string; admits: () => boolean },
+    input: {
+      seq: number;
+      reaction: TimelineLeadReaction;
+      epoch: string;
+      admits: () => boolean;
+    },
   ): Promise<TimelineHead | null> {
     return this.run(scope, async () => {
       const backend = this.backendFor(scope);
@@ -710,6 +748,7 @@ export class AgentTimeline {
         selectChildren: childrenSpawnedBy,
       });
       this.track(scope, result.head);
+      this.deliveries.get(sizeKey(scope))?.rewind(retireFromSeq);
       const commit: TimelineRetirementCommit = {
         retirement: result.retirement,
         retiredRows: result.retiredRows,
@@ -741,6 +780,7 @@ export class AgentTimeline {
   async close(): Promise<void> {
     this.closed = true;
     await Promise.all(this.tails.values());
+    this.deliveries.clear();
   }
 
   /** Projected row count as of the last committed write, for diagnostics. */
@@ -820,7 +860,10 @@ function providerHistoryEntry(entry: TimelineEntry): TimelineEntry {
   const providerMessageId =
     entry.providerMessageId ??
     (item.type === "user_message" && item.clientMessageId ? item.messageId : undefined);
-  return boundEntry({ ...entry, ...(providerMessageId ? { providerMessageId } : {}) });
+  return boundEntry({
+    ...entry,
+    ...(providerMessageId ? { providerMessageId } : {}),
+  });
 }
 
 interface PublishFailure {
@@ -883,16 +926,25 @@ function judgeRewindEvidence(
   }
   const isPrefix = providerPromptIds.every((id, index) => keys[index] === id);
   if (!isPrefix) {
-    return { kind: "unknown", reason: "The provider history differs from Paseo's" };
+    return {
+      kind: "unknown",
+      reason: "The provider history differs from Paseo's",
+    };
   }
   if (providerPromptIds.length === keys.length) return { kind: "unchanged" };
   const target = known.findIndex((prompt) => prompt.messageId === intent.messageId);
   if (target < 0 || providerPromptIds.length > target) {
-    return { kind: "unknown", reason: "The provider history ends after the rewind target" };
+    return {
+      kind: "unknown",
+      reason: "The provider history ends after the rewind target",
+    };
   }
   return {
     kind: "applied",
-    cut: { kind: "after", retainedMessageId: providerPromptIds[providerPromptIds.length - 1] },
+    cut: {
+      kind: "after",
+      retainedMessageId: providerPromptIds[providerPromptIds.length - 1],
+    },
   };
 }
 
@@ -911,10 +963,16 @@ function childrenSpawnedBy(
   retiredRows: readonly ProjectedTimelineRow[],
   children: readonly TimelineChild[],
 ): string[] {
-  const retiredToolCalls: Array<{ callId: string; provider: string | undefined }> = [];
+  const retiredToolCalls: Array<{
+    callId: string;
+    provider: string | undefined;
+  }> = [];
   for (const row of retiredRows) {
     if (row.item.type === "tool_call") {
-      retiredToolCalls.push({ callId: row.item.callId, provider: row.provider });
+      retiredToolCalls.push({
+        callId: row.item.callId,
+        provider: row.provider,
+      });
     }
   }
   const listed = children.flatMap((child) =>

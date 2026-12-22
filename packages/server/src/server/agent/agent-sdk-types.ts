@@ -3,6 +3,8 @@ import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import type { AvatarGestureAudit, AvatarActionAudit } from "@getpaseo/protocol/avatar-gesture";
 import type { NativeVoiceConnection, NativeVoiceEvent } from "./native-voice.js";
 import type { AvatarReactionRequest, AvatarReactionResult } from "./avatar-reaction.js";
+import type { TimelineDelivery } from "./timeline-delivery.js";
+export type { TimelineDelivery } from "./timeline-delivery.js";
 import {
   AGENT_MODE_PERMISSION_TIERS,
   type AgentMetric,
@@ -504,16 +506,29 @@ export type AgentStreamEvent =
       /** True when a claimed replacement or ready queued follow-up is starting next. */
       nextTurnPending?: boolean;
     }
-  | { type: "usage_updated"; provider: AgentProvider; usage: AgentUsage; turnId?: string }
+  | {
+      type: "usage_updated";
+      provider: AgentProvider;
+      usage: AgentUsage;
+      turnId?: string;
+    }
   /** Full replacement of the metrics shown for the session. An empty list clears them. */
-  | { type: "session_metrics_updated"; provider: AgentProvider; metrics: AgentMetric[] }
+  | {
+      type: "session_metrics_updated";
+      provider: AgentProvider;
+      metrics: AgentMetric[];
+    }
   | {
       type: "mode_changed";
       provider: AgentProvider;
       currentModeId: string | null;
       availableModes: AgentMode[];
     }
-  | { type: "model_changed"; provider: AgentProvider; runtimeInfo: AgentRuntimeInfo }
+  | {
+      type: "model_changed";
+      provider: AgentProvider;
+      runtimeInfo: AgentRuntimeInfo;
+    }
   | {
       type: "thinking_option_changed";
       provider: AgentProvider;
@@ -526,7 +541,11 @@ export type AgentStreamEvent =
    * agent's own value. Only for changes that happen on the provider's own initiative: the result
    * of opening goes in `openOptionsPatch` and the result of `applyOptions` is its return value.
    */
-  | { type: "options_changed"; provider: AgentProvider; patch: Record<string, unknown> }
+  | {
+      type: "options_changed";
+      provider: AgentProvider;
+      patch: Record<string, unknown>;
+    }
   | {
       type: "turn_failed";
       provider: AgentProvider;
@@ -996,7 +1015,11 @@ export interface AgentSession {
   /** Returns an ID unique across the agent lifetime, including resumed sessions and daemon restarts. */
   startTurn(prompt: AgentPromptInput, options?: AgentRunOptions): Promise<{ turnId: string }>;
   steerActiveTurn?(prompt: AgentPromptInput, options: SteerActiveTurnOptions): Promise<SteerResult>;
-  subscribe(callback: (event: AgentStreamEvent) => void): () => void;
+  subscribe(
+    callback: (event: AgentStreamEvent, delivery?: TimelineDelivery) => void,
+    /** Only the timeline owner can decide and acknowledge delivery. */
+    options?: { timelineOwner: true },
+  ): () => void;
   streamHistory(): AsyncGenerator<AgentStreamEvent>;
   getRuntimeInfo(): Promise<AgentRuntimeInfo>;
   getAvailableModes(): Promise<AgentMode[]>;

@@ -1,6 +1,6 @@
 {
   "name": "paseo",
-  "version": "0.22.1",
+  "version": "0.22.3",
   "private": true,
   "description": "Paseo: voice-controlled development environment for local AI coding agents",
   "keywords": [
@@ -120,9 +120,9 @@
     "test:pdf-viewer": "pnpm run build:pdf-runtime && node packages/app/scripts/test-pdf-viewer.mjs"
   },
   "devDependencies": {
-    "@getpaseo/client": "workspace:0.22.1",
-    "@getpaseo/plugin": "workspace:0.22.1",
-    "@getpaseo/protocol": "workspace:0.22.1",
+    "@getpaseo/client": "workspace:0.22.3",
+    "@getpaseo/plugin": "workspace:0.22.3",
+    "@getpaseo/protocol": "workspace:0.22.3",
     "@types/ws": "8.18.1",
     "@typescript/native-preview": "7.0.0-dev.20260423.1",
     "@vercel/nft": "1.5.0",

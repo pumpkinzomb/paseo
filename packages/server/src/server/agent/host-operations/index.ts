@@ -50,7 +50,9 @@ import { TOP_LEVEL_QUEUED_PROMPT_GUIDANCE } from "../agent-messages/guidance.js"
 export class HostOperationRejectedError extends Error {
   readonly code: unknown;
   constructor(error: unknown) {
-    super(error instanceof Error ? error.message : String(error), { cause: error });
+    super(error instanceof Error ? error.message : String(error), {
+      cause: error,
+    });
     this.name = "HostOperationRejectedError";
     this.code = error instanceof Error && "code" in error ? error.code : undefined;
   }
@@ -151,7 +153,9 @@ export async function updateRemoteAgentModel(
   // It neither sends a prompt nor starts a replacement agent.
   await assertManager?.();
   if (before.model !== model.id)
-    await client.setAgentModel(before.id, model.id, { expectedProvider: before.provider });
+    await client.setAgentModel(before.id, model.id, {
+      expectedProvider: before.provider,
+    });
   const after = (await client.fetchAgent(before.id))?.agent;
   if (
     !after ||
@@ -200,7 +204,9 @@ export async function switchManagedRemoteProvider(
   text: string,
   assertManager: () => Promise<void>,
 ) {
-  const catalog = await client.listProviderModels(provider, { cwd: before.cwd });
+  const catalog = await client.listProviderModels(provider, {
+    cwd: before.cwd,
+  });
   if (catalog.error) throw Error(catalog.error);
   const selected = catalog.models?.find(
     (entry) =>
@@ -227,7 +233,7 @@ export async function switchManagedRemoteProvider(
 }
 
 export function createToolHosts(
-  hosts: ConnectedHosts,
+  hosts: Pick<ConnectedHosts, "list" | "openRoute">,
   granted: readonly DaemonPermission[] = OWNER_PERMISSIONS,
 ): ToolHosts {
   async function use<T>(
@@ -471,7 +477,11 @@ export function boundedDiscoveryPage(
       const compact =
         "agentId" in row
           ? { ...row, title: row.title.slice(0, 96), labels: undefined }
-          : { ...row, name: row.name.slice(0, 96), project: row.project?.slice(0, 96) ?? null };
+          : {
+              ...row,
+              name: row.name.slice(0, 96),
+              project: row.project?.slice(0, 96) ?? null,
+            };
       if (!fits([compact]))
         throw new PaseoToolInputError(
           "A discovery record is too large to list inline. Narrow the filters or inspect by exact ID.",
@@ -490,7 +500,11 @@ async function fetchRemoteDiscoveryWindow<T>(
   limit: number,
   fetch: (page: { limit: number; cursor?: string }) => Promise<{
     entries: T[];
-    pageInfo: { hasMore: boolean; nextCursor: string | null; totalCount?: number };
+    pageInfo: {
+      hasMore: boolean;
+      nextCursor: string | null;
+      totalCount?: number;
+    };
   }>,
 ) {
   let remaining = offset;
@@ -546,7 +560,9 @@ function parseListWorkspacesArgs(args: Record<string, unknown>): ParsedListWorks
 }
 
 async function fetchRemoteAgentsDirect(client: DaemonClient, parsed: ParsedListAgentsArgs) {
-  const filter: Record<string, unknown> = { includeArchived: parsed.includeArchived };
+  const filter: Record<string, unknown> = {
+    includeArchived: parsed.includeArchived,
+  };
   if (parsed.query) filter.query = parsed.query;
   if (parsed.workspaceId) filter.workspaceId = parsed.workspaceId;
   if (parsed.cwd) filter.cwd = parsed.cwd;
@@ -585,7 +601,9 @@ async function fetchAllCompatAgents(
   parsed: ParsedListAgentsArgs,
 ): Promise<FetchAgentsEntry[]> {
   assertCompatRemoteCwdFilter(parsed.cwd);
-  const filter: Record<string, unknown> = { includeArchived: parsed.includeArchived };
+  const filter: Record<string, unknown> = {
+    includeArchived: parsed.includeArchived,
+  };
   if (parsed.statuses?.length) filter.statuses = parsed.statuses;
   if (parsed.hasLabels && parsed.labels) filter.labels = parsed.labels;
   if (parsed.includeBackground) filter.includeBackground = true;
@@ -680,14 +698,20 @@ export function createHostResolver(input: {
     ) {
       const authority = await client.getDaemonConfig().catch(() => undefined);
       if (allowsProjectWorker(authority?.config.projectWorkerDelegation, projectId)) {
-        return { workerMode: PROJECT_WORKER_MODE, delegationProjectId: projectId };
+        return {
+          workerMode: PROJECT_WORKER_MODE,
+          delegationProjectId: projectId,
+        };
       }
     }
     const workerMode = (await input.callerPolicy.resolveWorkerMode?.(request)) ?? request.modeId;
     if (workerMode === PROJECT_WORKER_MODE && input.callerAgentId) {
       throw new PaseoToolInputError("Enable project worker write access on the destination first.");
     }
-    await input.callerPolicy.assertWithinCeiling({ ...request, modeId: workerMode });
+    await input.callerPolicy.assertWithinCeiling({
+      ...request,
+      modeId: workerMode,
+    });
     return { workerMode };
   }
 
@@ -842,7 +866,10 @@ export function createHostResolver(input: {
             const labels = {
               ...parsed.labels,
               ...(input.callerAgentId && !parsed.detached
-                ? parentAddressLabels({ agentId: input.callerAgentId, serverId: input.serverId })
+                ? parentAddressLabels({
+                    agentId: input.callerAgentId,
+                    serverId: input.serverId,
+                  })
                 : {}),
             };
             const snapshot = await client.createAgent({
@@ -1167,6 +1194,26 @@ function workspaceSummary(workspace: FetchWorkspacesEntry) {
 function remoteObservation(client: DaemonClient): HostObservation {
   return {
     async observe(agentId, handler, signal, onError) {
+      let ready = false;
+      let disconnectError: DaemonConnectionError | null = null;
+      let rejectBootstrap!: (error: DaemonConnectionError) => void;
+      const disconnected = new Promise<never>((_resolve, reject) => {
+        rejectBootstrap = reject;
+      });
+      void disconnected.catch(() => undefined);
+      // Routed clients disable reconnect, so OwnedSubscriptions.disconnected() clears
+      // remote IDs without calling observer.error() or rejecting pending ready promises.
+      const unsubscribeConnectionStatus = client.subscribeConnectionStatus((state) => {
+        if (signal.aborted || disconnectError) return;
+        if (state.status !== "disconnected" && state.status !== "disposed") return;
+        const reason =
+          state.status === "disconnected"
+            ? (state.reason ?? "Remote host observation connection closed")
+            : "Remote host observation client disposed";
+        disconnectError = new DaemonConnectionError(reason, "DAEMON_CONNECTION_LOST");
+        rejectBootstrap(disconnectError);
+        if (ready) onError(disconnectError);
+      });
       const observation = client.observeTimeline([agentId], { signal });
       const refresh = async (event?: AgentStreamEvent) => {
         let snapshot = (await client.fetchAgent(agentId))?.agent ?? null;
@@ -1223,18 +1270,21 @@ function remoteObservation(client: DaemonClient): HostObservation {
         },
         error: onError,
       });
-      try {
-        await observation.ready;
-        await refresh();
-      } catch (error) {
-        unsubscribe();
-        await observation.release();
-        throw error;
-      }
-      return async () => {
+      const release = async () => {
+        unsubscribeConnectionStatus();
         unsubscribe();
         await observation.release();
       };
+      try {
+        await Promise.race([observation.ready, disconnected]);
+        if (!disconnectError) await Promise.race([refresh(), disconnected]);
+        if (disconnectError) throw disconnectError;
+        ready = true;
+        return release;
+      } catch (error) {
+        await release();
+        throw error;
+      }
     },
     wait: (agentId, signal) => {
       const close = () => void client.close();

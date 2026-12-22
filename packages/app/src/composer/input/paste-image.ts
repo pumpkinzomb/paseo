@@ -33,6 +33,33 @@ interface PasteEffectArgs {
   onPasteError: (message: string) => void;
 }
 
+function shouldHandleImageOnly(event: ClipboardEvent, hasImage: boolean) {
+  return hasImage && !event.clipboardData?.getData("text/plain");
+}
+
+function pasteOtherFiles(event: ClipboardEvent, current: PasteEffectArgs) {
+  const genericFiles =
+    current.isConnected && !current.isSubmitLoading && current.onPasteFiles && !getIsElectron()
+      ? collectTransferredFiles(event.clipboardData).filter((file) => !isRasterImageFile(file))
+      : [];
+  if (genericFiles.length > 0) {
+    event.preventDefault();
+    current.onPasteFiles?.(genericFiles);
+    return true;
+  }
+  return false;
+}
+
+function advertisesImage(event: ClipboardEvent) {
+  return (
+    Array.from(event.clipboardData?.types ?? []).some((type) => type.startsWith("image/")) ||
+    Array.from(event.clipboardData?.items ?? []).some(
+      (item) => item.kind === "file" && item.type.startsWith("image/"),
+    ) ||
+    Array.from(event.clipboardData?.files ?? []).some((file) => file.type.startsWith("image/"))
+  );
+}
+
 export function usePasteEffect(args: PasteEffectArgs): void {
   const { textarea, editingSession, serverId, agentId } = args;
   const latest = useRef(args);
@@ -62,22 +89,9 @@ export function usePasteEffect(args: PasteEffectArgs): void {
         return;
 
       const imageFiles = collectImageFilesFromClipboardData(event.clipboardData);
-      const genericFiles = current.isConnected && !current.isSubmitLoading &&
-        current.onPasteFiles && !getIsElectron()
-        ? collectTransferredFiles(event.clipboardData).filter((file) => !isRasterImageFile(file))
-        : [];
-      if (genericFiles.length > 0) {
-        event.preventDefault();
-        current.onPasteFiles?.(genericFiles);
-        if (!imageFiles.length) return;
-      }
+      if (pasteOtherFiles(event, current) && !imageFiles.length) return;
       if (!current.onAddImages) return;
-      const advertisedImage =
-        Array.from(event.clipboardData?.types ?? []).some((type) => type.startsWith("image/")) ||
-        Array.from(event.clipboardData?.items ?? []).some(
-          (item) => item.kind === "file" && item.type.startsWith("image/"),
-        ) ||
-        Array.from(event.clipboardData?.files ?? []).some((file) => file.type.startsWith("image/"));
+      const advertisedImage = advertisesImage(event);
       let readDesktopImage: (() => Promise<string | null>) | undefined;
       if (imageFiles.length === 0) {
         if (pasteLinkedClipboardText(textarea, event.clipboardData)) {
@@ -93,14 +107,16 @@ export function usePasteEffect(args: PasteEffectArgs): void {
         }
         readDesktopImage = desktop.clipboard.readImageForPaste;
       }
-      if (imageFiles.length > 0 || advertisedImage) event.preventDefault();
+      if (shouldHandleImageOnly(event, imageFiles.length > 0 || advertisedImage))
+        event.preventDefault();
       const operation = current.beginImagePaste?.();
       const stillCurrent = () => draft.current === target && operation?.signal.aborted !== true;
 
       // A rerender or textarea replacement is not a different draft. A host,
       // conversation or editing-session change must never inherit this paste.
-      void readImagePasteWithDesktopFallback(imageFiles, readDesktopImage)
-        .then(async (files) => {
+      async function attachImages() {
+        try {
+          const files = await readImagePasteWithDesktopFallback(imageFiles, readDesktopImage);
           if (!stillCurrent()) return;
           if (files.length === 0) {
             if (advertisedImage) latest.current.onPasteError("Could not read pasted image.");
@@ -112,11 +128,13 @@ export function usePasteEffect(args: PasteEffectArgs): void {
           if (attachments.length !== files.length) {
             latest.current.onPasteError("Could not save pasted image.");
           }
-        })
-        .catch(() => {
+        } catch {
           if (stillCurrent()) latest.current.onPasteError("Could not read pasted image.");
-        })
-        .finally(() => operation?.finish());
+        } finally {
+          operation?.finish();
+        }
+      }
+      void attachImages();
     };
 
     textarea.addEventListener("paste", handlePaste);

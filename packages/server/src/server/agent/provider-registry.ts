@@ -427,7 +427,9 @@ function mergeModelAdditions(
 }
 
 // Every session member must cross this boundary, including optional capabilities.
-type ForwardedAgentSession = { [K in keyof Required<AgentSession>]: AgentSession[K] };
+type ForwardedAgentSession = {
+  [K in keyof Required<AgentSession>]: AgentSession[K];
+};
 
 function bindRuntimeControls(inner: AgentSession) {
   return {
@@ -489,7 +491,11 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     proposeProjectRetrospective: inner.proposeProjectRetrospective?.bind(inner),
     listNativeVoices: inner.listNativeVoices?.bind(inner),
     startNativeVoice: inner.startNativeVoice?.bind(inner),
-    subscribe: (callback) => inner.subscribe((event) => callback(mapStreamEvent(provider, event))),
+    subscribe: (callback, options) =>
+      inner.subscribe(
+        (event, delivery) => callback(mapStreamEvent(provider, event), delivery),
+        options,
+      ),
     async *streamHistory() {
       for await (const event of inner.streamHistory()) {
         yield mapStreamEvent(provider, event);
@@ -557,7 +563,10 @@ function wrapClientProvider(
   // Converted where it is used, so a malformed configured default fails the call that reads it
   // rather than the registry that holds every provider.
   const configuredDefaults = () =>
-    convertLegacyOptions({ provider: inner.provider, options: configuredOptions });
+    convertLegacyOptions({
+      provider: inner.provider,
+      options: configuredOptions,
+    });
   const withDefaults = (own: ProviderOptions | undefined) =>
     mergeProviderOptions(configuredDefaults(), own);
 
@@ -677,7 +686,10 @@ function wrapClientProvider(
       : undefined,
     listImportableSessions: listImportableSessions
       ? async (options) =>
-          await listImportableSessions({ ...options, providerOptions: configuredDefaults() })
+          await listImportableSessions({
+            ...options,
+            providerOptions: configuredDefaults(),
+          })
       : undefined,
     importSession: importSession
       ? async (input, context) => {
@@ -757,7 +769,9 @@ function createRegistryEntry(
         icon: mode.icon ?? definitionMode.icon,
         colorTier: mode.colorTier ?? definitionMode.colorTier,
         ...(mode.permissionTier !== undefined || definitionMode.permissionTier !== undefined
-          ? { permissionTier: mode.permissionTier ?? definitionMode.permissionTier }
+          ? {
+              permissionTier: mode.permissionTier ?? definitionMode.permissionTier,
+            }
           : {}),
         ...(mode.isUnattended !== undefined || definitionMode.isUnattended !== undefined
           ? { isUnattended: mode.isUnattended ?? definitionMode.isUnattended }

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -186,7 +187,9 @@ describe("desktop packaging", () => {
       includeGenericHelper: true,
     });
     try {
-      const result = spawnSync(bundle.shimPath, ["--version"], { encoding: "utf8" });
+      const result = spawnSync(bundle.shimPath, ["--version"], {
+        encoding: "utf8",
+      });
 
       expect(result.status).toBe(0);
       expect(result.stdout).toContain(`plugin-helper env=1/production cli=${bundle.shimPath}`);
@@ -209,7 +212,9 @@ describe("desktop packaging", () => {
       includeGenericHelper: true,
     });
     try {
-      const result = spawnSync(bundle.shimPath, ["--version"], { encoding: "utf8" });
+      const result = spawnSync(bundle.shimPath, ["--version"], {
+        encoding: "utf8",
+      });
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain("Bundled Paseo Helper (Plugin) executable not found");
@@ -506,7 +511,11 @@ describe("desktop packaging", () => {
 
       const invocations: Array<{ command: string; args: string[] }> = [];
       const createFakeSpawn = (overrides?: {
-        genericHelperResult?: { status: number; stdout: string; stderr: string };
+        genericHelperResult?: {
+          status: number;
+          stdout: string;
+          stderr: string;
+        };
         sipEnabled?: boolean;
         missingRuntimeFlagFor?: string;
         entitlementsOverride?: Map<string, string>;
@@ -527,7 +536,11 @@ describe("desktop packaging", () => {
                 overrides?.missingRuntimeFlagFor === args[2]
                   ? "flags=0x0(none)"
                   : "flags=0x10000(runtime)";
-              return { status: 0, stdout: "", stderr: `CodeDirectory v=20500 size=100 ${flags}\n` };
+              return {
+                status: 0,
+                stdout: "",
+                stderr: `CodeDirectory v=20500 size=100 ${flags}\n`,
+              };
             }
             if (args[0] === "-d" && args[1] === "--entitlements") {
               return { status: 0, stdout: map.get(args[3]!) ?? "", stderr: "" };
@@ -540,16 +553,28 @@ describe("desktop packaging", () => {
             return { status: 0, stdout: sipStatusLine, stderr: "" };
           }
           if (command === pluginHelperExe) {
-            return { status: 0, stdout: "fork,open,process,resize\n", stderr: "" };
+            return {
+              status: 0,
+              stdout: "fork,open,process,resize\n",
+              stderr: "",
+            };
           }
           if (command === genericHelperExe) {
             return genericHelperResult;
           }
-          return { status: 1, stdout: "", stderr: `Unexpected command: ${command}` };
+          return {
+            status: 1,
+            stdout: "",
+            stderr: `Unexpected command: ${command}`,
+          };
         };
       };
 
-      const addonLoadedResult = { status: 0, stdout: "fork,open,process,resize\n", stderr: "" };
+      const addonLoadedResult = {
+        status: 0,
+        stdout: "fork,open,process,resize\n",
+        stderr: "",
+      };
 
       smoke.assertDarwinSigningAndLibraryValidation(appPath, {
         platform: "darwin",
@@ -598,7 +623,11 @@ describe("desktop packaging", () => {
           arch: "arm64",
           log: () => {},
           spawnSync: createFakeSpawn({
-            genericHelperResult: { status: 134, stdout: "", stderr: "Abort trap: 6" },
+            genericHelperResult: {
+              status: 134,
+              stdout: "",
+              stderr: "Abort trap: 6",
+            },
             sipEnabled: false,
           }),
         }),
@@ -664,6 +693,67 @@ it("checks the Linux runtime icon against the builder's desktop icon", () => {
     assertLinuxDesktopIcon(root);
     writeFileSync(icon, "wrong icon");
     expect(() => assertLinuxDesktopIcon(root)).toThrow("resources/icon.png differs");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("prunes bundled Claude Agent SDK binaries whether hoisted or nested under @getpaseo/server", async () => {
+  const { pruneNativeModules } = requireFromTest("../../scripts/after-pack.js");
+
+  const root = mkdtempSync(join(tmpdir(), "paseo-after-pack-claude-sdk-"));
+  try {
+    const appOutDir = join(root, "dist");
+    const unpackedNodeModules = join(
+      appOutDir,
+      "Neko Agent.app",
+      "Contents",
+      "Resources",
+      "app.asar.unpacked",
+      "node_modules",
+    );
+    const roots = [
+      unpackedNodeModules,
+      join(unpackedNodeModules, "@getpaseo", "server", "node_modules"),
+    ];
+
+    const fixtures = roots.map((moduleRoot) => {
+      const bundledDir = join(moduleRoot, "@anthropic-ai", "claude-agent-sdk-darwin-arm64");
+      const bundledBinary = join(bundledDir, "claude");
+      const foreignRipgrepDir = join(
+        moduleRoot,
+        "@anthropic-ai",
+        "claude-agent-sdk",
+        "vendor",
+        "ripgrep",
+        "x64-linux",
+      );
+      const foreignRipgrep = join(foreignRipgrepDir, "rg");
+      const keptRipgrep = join(
+        moduleRoot,
+        "@anthropic-ai",
+        "claude-agent-sdk",
+        "vendor",
+        "ripgrep",
+        "arm64-darwin",
+        "rg",
+      );
+      mkdirSync(dirname(bundledBinary), { recursive: true });
+      mkdirSync(dirname(foreignRipgrep), { recursive: true });
+      mkdirSync(dirname(keptRipgrep), { recursive: true });
+      writeFileSync(bundledBinary, "fake-claude-binary");
+      writeFileSync(foreignRipgrep, "foreign-rg");
+      writeFileSync(keptRipgrep, "kept-rg");
+      return { bundledDir, foreignRipgrepDir, keptRipgrep };
+    });
+
+    pruneNativeModules(appOutDir, "darwin", "arm64", "Neko Agent");
+
+    for (const { bundledDir, foreignRipgrepDir, keptRipgrep } of fixtures) {
+      expect(existsSync(bundledDir)).toBe(false);
+      expect(existsSync(foreignRipgrepDir)).toBe(false);
+      expect(existsSync(keptRipgrep)).toBe(true);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

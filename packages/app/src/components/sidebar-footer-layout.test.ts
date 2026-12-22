@@ -22,7 +22,17 @@ function layout(rowWidth: number, controlSize: number) {
 describe("sidebar footer layout", () => {
   it("keeps every action inline at default pointer width and overflows lower-priority actions on touch", () => {
     expect(layout(DEFAULT_SIDEBAR_WIDTH, POINTER)).toEqual({
-      inline: ["add-project", "usage", "hosts", "devices", "identity", "schedules", "archived", "help", "settings"],
+      inline: [
+        "add-project",
+        "usage",
+        "hosts",
+        "devices",
+        "identity",
+        "schedules",
+        "archived",
+        "help",
+        "settings",
+      ],
       overflow: [],
     });
     expect(layout(DEFAULT_SIDEBAR_WIDTH, TOUCH)).toEqual({
@@ -75,14 +85,108 @@ describe("sidebar footer layout", () => {
     // Two slots: Settings and the caret.
     expect(layout(2 * TOUCH + 2 * ROW_PADDING, TOUCH)).toEqual({
       inline: ["settings"],
-      overflow: ["add-project", "usage", "hosts", "devices", "identity", "schedules", "archived", "help"],
+      overflow: [
+        "add-project",
+        "usage",
+        "hosts",
+        "devices",
+        "identity",
+        "schedules",
+        "archived",
+        "help",
+      ],
+    });
+  });
+
+  it("keeps core chrome inline before plugin actions and overflows plugin actions right-to-left", () => {
+    const actions = sidebarFooterActions({ usageItemShown: true });
+    const plugins = ["plugin:sample:inbox", "plugin:sample:environment"] as const;
+
+    // 9 slots = 8 inline + caret: all 8 core icons stay inline while both plugin actions overflow.
+    expect(
+      resolveSidebarFooterLayout({
+        rowWidth: 9 * TOUCH + 2 * ROW_PADDING,
+        controlSize: TOUCH,
+        rowPadding: ROW_PADDING,
+        actions,
+        pluginActions: plugins,
+      }),
+    ).toEqual({
+      inline: [
+        "add-project",
+        "hosts",
+        "devices",
+        "identity",
+        "schedules",
+        "archived",
+        "help",
+        "settings",
+      ],
+      overflow: ["plugin:sample:inbox", "plugin:sample:environment"],
+    });
+
+    // 10 slots with 3 plugins (11 total = 9 inline + caret): all 8 core icons + first plugin stay
+    // inline before Help/Settings while the remaining plugin icons overflow right-to-left.
+    expect(
+      resolveSidebarFooterLayout({
+        rowWidth: 10 * TOUCH + 2 * ROW_PADDING,
+        controlSize: TOUCH,
+        rowPadding: ROW_PADDING,
+        actions,
+        pluginActions: [...plugins, "plugin:sample:logs"],
+      }),
+    ).toEqual({
+      inline: [
+        "add-project",
+        "hosts",
+        "devices",
+        "identity",
+        "schedules",
+        "archived",
+        "plugin:sample:inbox",
+        "help",
+        "settings",
+      ],
+      overflow: ["plugin:sample:environment", "plugin:sample:logs"],
+    });
+
+    // 4 slots = 3 inline + caret: Settings, Add project, Hosts survive; Schedules, Archived, Help, and plugins overflow.
+    expect(
+      resolveSidebarFooterLayout({
+        rowWidth: 4 * TOUCH + 2 * ROW_PADDING,
+        controlSize: TOUCH,
+        rowPadding: ROW_PADDING,
+        actions,
+        pluginActions: plugins,
+      }),
+    ).toEqual({
+      inline: ["add-project", "hosts", "settings"],
+      overflow: [
+        "devices",
+        "identity",
+        "schedules",
+        "archived",
+        "plugin:sample:inbox",
+        "plugin:sample:environment",
+        "help",
+      ],
     });
   });
 
   it("puts everything behind the caret when only the caret fits", () => {
     expect(layout(TOUCH + 2 * ROW_PADDING - 10, TOUCH)).toEqual({
       inline: [],
-      overflow: ["add-project", "usage", "hosts", "devices", "identity", "schedules", "archived", "help", "settings"],
+      overflow: [
+        "add-project",
+        "usage",
+        "hosts",
+        "devices",
+        "identity",
+        "schedules",
+        "archived",
+        "help",
+        "settings",
+      ],
     });
   });
 

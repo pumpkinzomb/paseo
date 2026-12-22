@@ -215,7 +215,7 @@ const CLAUDE_SETTING_SOURCES: NonNullable<ClaudeOptions["settingSources"]> = [
 ];
 
 const CLAUDE_SDK_MCP_INITIALIZE_VERSION_ERROR_RE =
-  /This Claude Code(?:\s+\(version\s+(.+?)\))?\s+is too old to read MCP servers from the initialize request/i;
+  /This Claude Code(?:\s+\(version\s+(.+?)\))?\s+is too old to read MCP servers (?:from the initialize request|over stdin)/i;
 
 function matchClaudeSdkMcpInitializeVersionError(
   error: unknown,
@@ -1561,7 +1561,11 @@ class TimelineAssembler {
     }
     const state = this.ensureMessageState(messageId, runId);
     for (const fragment of fragments) {
-      const key = this.resolveStreamBlockKey({ state, blockIndex, kind: fragment.kind });
+      const key = this.resolveStreamBlockKey({
+        state,
+        blockIndex,
+        kind: fragment.kind,
+      });
       state.openStreamBlockKey = key;
       const block = state.blocks.get(key) ?? this.addBlock({ state, key, kind: fragment.kind });
       block.text += fragment.text;
@@ -1628,7 +1632,12 @@ class TimelineAssembler {
     kind: TimelineFragment["kind"];
   }): TimelineBlockState {
     const { state, key, kind } = input;
-    const block: TimelineBlockState = { kind, text: "", emittedLength: 0, snapshotApplied: false };
+    const block: TimelineBlockState = {
+      kind,
+      text: "",
+      emittedLength: 0,
+      snapshotApplied: false,
+    };
     state.blocks.set(key, block);
     return block;
   }
@@ -1673,7 +1682,11 @@ class TimelineAssembler {
         continue;
       }
       block.emittedLength = block.text.length;
-      items.push({ type: "assistant_message", text: nextText, messageId: state.id });
+      items.push({
+        type: "assistant_message",
+        text: nextText,
+        messageId: state.id,
+      });
     }
     return items;
   }
@@ -1748,7 +1761,11 @@ class TimelineAssembler {
         typeof rawBlock.text === "string" &&
         rawBlock.text.length > 0
       ) {
-        fragments.push({ kind: "assistant", text: rawBlock.text, narration: false });
+        fragments.push({
+          kind: "assistant",
+          text: rawBlock.text,
+          narration: false,
+        });
       }
       if (
         (rawBlock.type === "thinking" || rawBlock.type === "thinking_delta") &&
@@ -1893,7 +1910,10 @@ export class ClaudeAgentClient implements AgentClient {
     },
     checkForUpdates: async ({ installedVersion, signal }) => {
       if (!installedVersion)
-        return { status: "unknown", message: "The configured command does not report its version" };
+        return {
+          status: "unknown",
+          message: "The configured command does not report its version",
+        };
       const installed = await resolveInstalledClaude(this.runtimeSettings);
       if (!installed) return { status: "unknown", message: "Claude Code is not installed" };
       const latest = await this.lookupLatestRelease({
@@ -2338,7 +2358,10 @@ export class ClaudeAgentClient implements AgentClient {
         this.importDescriptorCache.set(candidate.cacheKey, structuredClone(descriptor));
       }
     }
-    return { type: "parsed", descriptor: descriptor ? structuredClone(descriptor) : null };
+    return {
+      type: "parsed",
+      descriptor: descriptor ? structuredClone(descriptor) : null,
+    };
   }
 
   async importSession(input: ImportProviderSessionInput, context: ImportProviderSessionContext) {
@@ -2494,7 +2517,10 @@ async function resolveInstalledClaude(
   });
   const availability = await checkProviderLaunchAvailable(launch);
   if (!availability.available) return null;
-  return { executable: availability.resolvedPath ?? launch.command, args: [...launch.args] };
+  return {
+    executable: availability.resolvedPath ?? launch.command,
+    args: [...launch.args],
+  };
 }
 
 async function readClaudeCodeVersion(
@@ -3108,7 +3134,10 @@ class ClaudeAgentSession implements AgentSession {
     // Fast cannot run on this model, so the session opens with it off. Off rather than removed
     // keeps a `config.json` default of `fast_mode: true` from filling it back in.
     if (config.providerOptions.fast_mode === true && !claudeModelSupportsFastMode(config.model)) {
-      this.config.providerOptions = { ...config.providerOptions, fast_mode: false };
+      this.config.providerOptions = {
+        ...config.providerOptions,
+        fast_mode: false,
+      };
       this.openOptionsPatch = { fast_mode: false };
     }
     // COMPAT(claudeUltracodeThinkingOption): added in v0.17.0, remove after 2027-05-18.
@@ -3118,7 +3147,10 @@ class ClaudeAgentSession implements AgentSession {
       config.thinkingOptionId === CLAUDE_ULTRACODE_THINKING_OPTION_ID &&
       config.providerOptions.ultracode === undefined
     ) {
-      this.config.providerOptions = { ...config.providerOptions, ultracode: true };
+      this.config.providerOptions = {
+        ...config.providerOptions,
+        ultracode: true,
+      };
       this.openOptionsPatch.ultracode = true;
     }
   }
@@ -3332,7 +3364,10 @@ class ClaudeAgentSession implements AgentSession {
     // Admit the message first. Never turn a failed background request into a
     // failed steer: the manager could interrupt and replay the accepted input.
     if (yieldForOwner) this.yieldForegroundTasks(query);
-    return { status: "accepted", ...(message.uuid ? { providerMessageId: message.uuid } : {}) };
+    return {
+      status: "accepted",
+      ...(message.uuid ? { providerMessageId: message.uuid } : {}),
+    };
   }
 
   private readonly yieldingTools = new WeakSet<ToolUseCacheEntry>();
@@ -3534,7 +3569,10 @@ class ClaudeAgentSession implements AgentSession {
       if (!supported) {
         // Fast cannot run on this model. Reporting it off rather than removed keeps a
         // `config.json` default of `fast_mode: true` from filling it back in.
-        this.config.providerOptions = { ...this.config.providerOptions, fast_mode: false };
+        this.config.providerOptions = {
+          ...this.config.providerOptions,
+          fast_mode: false,
+        };
         this.pushEvent({
           type: "options_changed",
           provider: "claude",
@@ -3590,8 +3628,15 @@ class ClaudeAgentSession implements AgentSession {
         normalizedThinkingOptionId === CLAUDE_ULTRACODE_THINKING_OPTION_ID &&
         this.config.providerOptions.ultracode !== true
       ) {
-        this.config.providerOptions = { ...this.config.providerOptions, ultracode: true };
-        this.pushEvent({ type: "options_changed", provider: "claude", patch: { ultracode: true } });
+        this.config.providerOptions = {
+          ...this.config.providerOptions,
+          ultracode: true,
+        };
+        this.pushEvent({
+          type: "options_changed",
+          provider: "claude",
+          patch: { ultracode: true },
+        });
       }
     } else {
       throw new Error(`Unknown thinking option: ${normalizedThinkingOptionId}`);
@@ -3602,8 +3647,15 @@ class ClaudeAgentSession implements AgentSession {
       normalizedThinkingOptionId !== CLAUDE_ULTRACODE_THINKING_OPTION_ID &&
       this.config.providerOptions.ultracode === true
     ) {
-      this.config.providerOptions = { ...this.config.providerOptions, ultracode: false };
-      this.pushEvent({ type: "options_changed", provider: "claude", patch: { ultracode: false } });
+      this.config.providerOptions = {
+        ...this.config.providerOptions,
+        ultracode: false,
+      };
+      this.pushEvent({
+        type: "options_changed",
+        provider: "claude",
+        patch: { ultracode: false },
+      });
       this.queryRestartNeeded = true;
     }
     if (!(await this.applyEffortToRunningQuery(previousThinkingOptionId))) {
@@ -3657,7 +3709,10 @@ class ClaudeAgentSession implements AgentSession {
       validateProviderOptions(
         "claude",
         ClaudeProviderOptionsSchema,
-        applyProviderOptionsPatch({ options: this.config.providerOptions, patch: options }),
+        applyProviderOptionsPatch({
+          options: this.config.providerOptions,
+          patch: options,
+        }),
       ) ?? {};
     if (providerOptions.fast_mode === true && !claudeModelSupportsFastMode(this.config.model)) {
       throw new Error(
@@ -4393,7 +4448,11 @@ class ClaudeAgentSession implements AgentSession {
         : null;
       if (steerParent) {
         // The fork point is just before the steered message, so exactly it and what followed go.
-        return { kind: "fork", messageId: steerParent, cut: { kind: "at_target" } };
+        return {
+          kind: "fork",
+          messageId: steerParent,
+          cut: { kind: "at_target" },
+        };
       }
       throw new Error(`Claude rewind target ${messageId} is not in the tracked conversation`);
     }
@@ -4689,7 +4748,9 @@ class ClaudeAgentSession implements AgentSession {
         skipExternalMcp,
       );
       if (retryVersion !== null) {
-        return this.launchQuery(launchMode, { version: retryVersion.reportedVersion });
+        return this.launchQuery(launchMode, {
+          version: retryVersion.reportedVersion,
+        });
       }
       throw normalizeClaudeSdkError(error);
     }
@@ -4971,7 +5032,10 @@ class ClaudeAgentSession implements AgentSession {
       // subagents keep running. Without this declaration an interrupt kills every one of them.
       // Claude stops a helper itself with its TaskStop tool.
       perTaskStopAffordance: true,
-      hooks: { ...this.buildSubagentEffortHooks(), Stop: [{ hooks: [this.observeStopHook] }] },
+      hooks: {
+        ...this.buildSubagentEffortHooks(),
+        Stop: [{ hooks: [this.observeStopHook] }],
+      },
       ...(this.persistSession === undefined ? {} : { persistSession: this.persistSession }),
       env: sdkEnv,
     };
@@ -5126,7 +5190,10 @@ class ClaudeAgentSession implements AgentSession {
     // `--settings` would be dropped whenever Paseo sets flag settings. Fold it in.
     const { settings: extraArgsSettings, ...remainingArgs } = extraArgs;
     if (typeof extraArgsSettings !== "string") {
-      return { extraArgs, settings: mergeClaudeSettings(providerOptions.settings, updates) };
+      return {
+        extraArgs,
+        settings: mergeClaudeSettings(providerOptions.settings, updates),
+      };
     }
     const cliSettings = await readClaudeCliSettings(extraArgsSettings, this.config.cwd);
     return {
@@ -5202,7 +5269,10 @@ class ClaudeAgentSession implements AgentSession {
             });
           }
         } else {
-          content.push({ type: "text", text: renderPromptAttachmentAsText(chunk) });
+          content.push({
+            type: "text",
+            text: renderPromptAttachmentAsText(chunk),
+          });
         }
       }
     } else {
@@ -5289,7 +5359,11 @@ class ClaudeAgentSession implements AgentSession {
   private formatTurnFailedContent(
     normalized: string,
     diagnostic: string | undefined,
-  ): { error: string; diagnostic: string | undefined; matchedMissingSession: boolean } {
+  ): {
+    error: string;
+    diagnostic: string | undefined;
+    matchedMissingSession: boolean;
+  } {
     const errorLine = this.readMissingResumedConversationLine(normalized);
     if (errorLine !== null) {
       const cleanedDiagnostic = diagnostic
@@ -5303,7 +5377,11 @@ class ClaudeAgentSession implements AgentSession {
     }
 
     if (!diagnostic) {
-      return { error: normalized, diagnostic: undefined, matchedMissingSession: false };
+      return {
+        error: normalized,
+        diagnostic: undefined,
+        matchedMissingSession: false,
+      };
     }
 
     const stderrLine = this.readMissingResumedConversationLine(diagnostic);
@@ -5595,7 +5673,11 @@ class ClaudeAgentSession implements AgentSession {
     this.runtimeSafety.retire();
     this.dispatchEvents([
       ...foldSubagentObservations(this.taskProtocolSource.failRunningTasks()).map(
-        (event): AgentStreamEvent => ({ type: "provider_subagent", provider: "claude", event }),
+        (event): AgentStreamEvent => ({
+          type: "provider_subagent",
+          provider: "claude",
+          event,
+        }),
       ),
       // The SDK resets its background task set when the CLI process (re)starts.
       { type: "background_work", provider: "claude", items: null },
@@ -5634,7 +5716,11 @@ class ClaudeAgentSession implements AgentSession {
         if (!this.ownsQuery(activeQuery)) return true;
         if (backgroundWork && this.runtimeSafety.isCurrentInventory(backgroundWork))
           this.dispatchEvents([
-            { type: "background_work", provider: "claude", items: backgroundWork },
+            {
+              type: "background_work",
+              provider: "claude",
+              items: backgroundWork,
+            },
           ]);
         return false;
       } finally {
@@ -5782,7 +5868,12 @@ class ClaudeAgentSession implements AgentSession {
     const windows = readClaudeRateLimitUsage(message.rate_limit_info);
     if (!windows?.length) return;
     this.dispatchEvents([
-      { type: "usage_observed", provider: "claude", sourceId: CLAUDE_USAGE_SOURCE_ID, windows },
+      {
+        type: "usage_observed",
+        provider: "claude",
+        sourceId: CLAUDE_USAGE_SOURCE_ID,
+        windows,
+      },
     ]);
   }
 
@@ -6229,7 +6320,13 @@ class ClaudeAgentSession implements AgentSession {
         message,
         canonicalSubagentId ?? parentToolUseId,
       ),
-    ).map((event): AgentStreamEvent => ({ type: "provider_subagent", provider: "claude", event }));
+    ).map(
+      (event): AgentStreamEvent => ({
+        type: "provider_subagent",
+        provider: "claude",
+        event,
+      }),
+    );
     const routedId = canonicalSubagentId ?? parentToolUseId;
     const settled = this.settledSubagentToolCalls.get(routedId);
     const sidechainEvents = this.sidechainTracker.handleMessage(message, routedId).map((event) => {
@@ -6362,6 +6459,7 @@ class ClaudeAgentSession implements AgentSession {
     if (message.subtype === "compact_boundary") {
       const operationId = this.compactionOperationId;
       this.compactionOperationId = undefined;
+      this.compacting = false;
       const compactMetadata = readCompactionMetadata(message);
       events.push({
         type: "timeline",
@@ -6383,7 +6481,12 @@ class ClaudeAgentSession implements AgentSession {
     }
     if (message.subtype === "background_tasks_changed") {
       this.logger.debug(
-        { tasks: message.tasks.map(({ task_id, task_type }) => ({ task_id, task_type })) },
+        {
+          tasks: message.tasks.map(({ task_id, task_type }) => ({
+            task_id,
+            task_type,
+          })),
+        },
         "claude.background_tasks_changed",
       );
       return;
@@ -6404,7 +6507,11 @@ class ClaudeAgentSession implements AgentSession {
     events: AgentStreamEvent[],
   ): void {
     const urgent = message.priority === "high" || message.priority === "immediate";
-    const fields = { key: message.key, priority: message.priority, text: message.text };
+    const fields = {
+      key: message.key,
+      priority: message.priority,
+      text: message.text,
+    };
     if (urgent) this.logger.warn(fields, "claude.notification");
     else this.logger.info(fields, "claude.notification");
     // Claude Code's transcript shortcut only works in its terminal UI.
@@ -6416,7 +6523,11 @@ class ClaudeAgentSession implements AgentSession {
     events.push({
       type: "timeline",
       provider: "claude",
-      item: { type: "notification", level: urgent ? "warning" : "info", message: text },
+      item: {
+        type: "notification",
+        level: urgent ? "warning" : "info",
+        message: text,
+      },
     });
   }
 
@@ -6441,7 +6552,11 @@ class ClaudeAgentSession implements AgentSession {
       events.push({
         type: "provider_subagent",
         provider: "claude",
-        event: { type: "timeline", id: ownerSubagentId, item: taskNotificationItem },
+        event: {
+          type: "timeline",
+          id: ownerSubagentId,
+          item: taskNotificationItem,
+        },
       });
       return;
     }
@@ -6459,11 +6574,10 @@ class ClaudeAgentSession implements AgentSession {
     message: Extract<SDKMessage, { type: "user" }>,
     events: AgentStreamEvent[],
   ): Promise<void> {
-    if (isSyntheticUserEntry(message)) {
-      return;
-    }
-    if (this.compacting) {
-      this.compacting = false;
+    // The compaction summary is skipped by what it is, never by being the next user message:
+    // Claude marks it synthetic (isCompactSummary in older streams), and a position-based skip
+    // swallowed the first tool result after every compaction instead.
+    if (isSyntheticUserEntry(message) || toObjectRecord(message)?.isCompactSummary === true) {
       return;
     }
     const messageId =
@@ -6597,7 +6711,11 @@ class ClaudeAgentSession implements AgentSession {
       return false;
     }
     events.push(...this.sidechainTracker.finishAll("canceled"));
-    events.push({ type: "turn_canceled", provider: "claude", reason: "Interrupted" });
+    events.push({
+      type: "turn_canceled",
+      provider: "claude",
+      reason: "Interrupted",
+    });
     return true;
   }
 
@@ -6918,7 +7036,11 @@ class ClaudeAgentSession implements AgentSession {
   ): Promise<PermissionResult> => {
     // Decide before publishing anything: bypassed asks never enter the permission UI.
     if (this.currentMode === "bypassPermissions" && bypassApprovesAsk(toolName, options)) {
-      return { behavior: "allow", updatedInput: input, toolUseID: options.toolUseID };
+      return {
+        behavior: "allow",
+        updatedInput: input,
+        toolUseID: options.toolUseID,
+      };
     }
 
     const requestId = `permission-${randomUUID()}`;
@@ -6996,7 +7118,10 @@ class ClaudeAgentSession implements AgentSession {
           type: "permission_resolved",
           provider: "claude",
           requestId,
-          resolution: { behavior: "deny", message: "Permission request canceled" },
+          resolution: {
+            behavior: "deny",
+            message: "Permission request canceled",
+          },
         });
         reject(new Error("Permission request aborted"));
       };
@@ -7085,7 +7210,11 @@ class ClaudeAgentSession implements AgentSession {
         for (const event of foldSubagentObservations(
           this.taskProtocolSource.observeHook(input as ClaudeHookObservationInput),
         )) {
-          this.notifySubscribers({ type: "provider_subagent", provider: "claude", event });
+          this.notifySubscribers({
+            type: "provider_subagent",
+            provider: "claude",
+            event,
+          });
         }
       } catch (error) {
         this.logger.debug({ err: error }, "Failed to read subagent effort from hook");
@@ -7113,7 +7242,12 @@ class ClaudeAgentSession implements AgentSession {
       getAgentStreamEventTurnId(event) ?? this.activeForegroundTurnId ?? this.autonomousTurn?.id;
     if (turnId && this.isTerminalTurnEvent(event)) {
       for (const item of this.timelineAssembler.finishRun(turnId)) {
-        this.notifySubscribers({ type: "timeline", provider: "claude", item, turnId });
+        this.notifySubscribers({
+          type: "timeline",
+          provider: "claude",
+          item,
+          turnId,
+        });
       }
     }
     const tagged = turnId ? { ...event, turnId } : event;
@@ -8367,7 +8501,10 @@ function readClaudeReplayTaskDeclaration(
   const description = readNonEmptyString(input?.description);
   return {
     id: block.id,
-    identity: { ...(title ? { title } : {}), ...(description ? { description } : {}) },
+    identity: {
+      ...(title ? { title } : {}),
+      ...(description ? { description } : {}),
+    },
   };
 }
 
@@ -8830,7 +8967,10 @@ async function parseClaudeSessionDescriptor(
 
   // Keep only the current record, including image records larger than a read chunk.
   const record: Buffer[] = [];
-  const stream = fs.createReadStream(filePath, { highWaterMark: 64 * 1024, signal });
+  const stream = fs.createReadStream(filePath, {
+    highWaterMark: 64 * 1024,
+    signal,
+  });
   function applyRecord(): void {
     const line = Buffer.concat(record).toString("utf8");
     if (!line || !shouldParseClaudeSessionDescriptorLine(line, acc)) return;

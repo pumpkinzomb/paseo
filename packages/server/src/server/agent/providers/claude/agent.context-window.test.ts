@@ -23,7 +23,9 @@ function contextQuery({
     const messages = (async function* () {
       if (typeof prompt === "string") throw new Error("Expected streaming input");
       for await (const _message of prompt) {
-        const modelWindows = modelWindowsByTurn?.[turn] ?? { [model]: reportedLimit };
+        const modelWindows = modelWindowsByTurn?.[turn] ?? {
+          [model]: reportedLimit,
+        };
         const inputTokens = requestInputsByTurn?.[turn] ?? 249_950;
         turn += 1;
         const usageEntries = Object.entries(modelWindows).map(([id, contextWindow]) => [
@@ -41,7 +43,10 @@ function contextQuery({
         yield {
           type: "stream_event",
           session_id: "context-session",
-          event: { type: "message_start", message: { usage: { input_tokens: inputTokens } } },
+          event: {
+            type: "message_start",
+            message: { usage: { input_tokens: inputTokens } },
+          },
         };
         yield {
           type: "stream_event",
@@ -59,7 +64,11 @@ function contextQuery({
           result: "done",
           stop_reason: null,
           total_cost_usd: 0,
-          usage: { input_tokens: inputTokens, output_tokens: 50, cache_read_input_tokens: 0 },
+          usage: {
+            input_tokens: inputTokens,
+            output_tokens: 50,
+            cache_read_input_tokens: 0,
+          },
           modelUsage,
           permission_denials: [],
           uuid: "context-result",
@@ -90,7 +99,10 @@ test.each([
   async ({ selected, runtime, expected }) => {
     const client = new ClaudeAgentClient({
       logger: createTestLogger(),
-      queryFactory: contextQuery({ runtimeModel: runtime, reportedLimit: 800_000 }),
+      queryFactory: contextQuery({
+        runtimeModel: runtime,
+        reportedLimit: 800_000,
+      }),
       resolveBinary: async () => process.execPath,
     });
     const session = await client.createSession({
@@ -206,7 +218,11 @@ test.each([
       modelWindowsByTurn: [windows],
     }),
   });
-  const session = await client.createSession({ provider: "claude", cwd: process.cwd(), model });
+  const session = await client.createSession({
+    provider: "claude",
+    cwd: process.cwd(),
+    model,
+  });
   try {
     const events = await collectSessionTurnEvents(session, "OK");
     expect(events).toContainEqual(
@@ -267,6 +283,30 @@ test("reconciles stale Opus 5.5 limits only after a request proves a larger wind
     ]);
     await session.setModel("claude-haiku-4-5");
     expect((await read()).at(-1)).toEqual([30_050, 200_000]);
+  } finally {
+    await session.close();
+  }
+});
+
+test("keeps the custom Opus minor version after SDK init", async () => {
+  const model = "claude-opus-5-99";
+  const client = new ClaudeAgentClient({
+    logger: createTestLogger(),
+    queryFactory: contextQuery({ runtimeModel: model, reportedLimit: 800_000 }),
+    resolveBinary: async () => process.execPath,
+  });
+  const session = await client.createSession({
+    provider: "claude",
+    cwd: process.cwd(),
+    model,
+  });
+  try {
+    expect((await session.getRuntimeInfo()).model).toBe(model);
+    await collectSessionTurnEvents(session, "first turn");
+    expect(await session.getRuntimeInfo()).toMatchObject({
+      model,
+      extra: { runtimeModel: model },
+    });
   } finally {
     await session.close();
   }
