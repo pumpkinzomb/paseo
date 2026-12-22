@@ -1,3 +1,7 @@
+import { managerMacPin } from "./session-authority.js";
+import { createHash } from "node:crypto";
+import * as externalDispatch from "../external/dispatch.js";
+import * as macAssist from "./window-assist.js";
 import { permitsWorkspaceWrite } from "../project-worker-delegation.js";
 import { defaultAssistantSelection } from "../../default-assistant/index.js";
 import { execFileSync } from "node:child_process";
@@ -859,6 +863,15 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
     const anchor = vi
       .spyOn(defaultAssistantSelection(manager, home), "activeConversationAnchor")
       .mockResolvedValue(actor.id);
+    const external = vi
+      .spyOn(externalDispatch, "externalAgent")
+      .mockResolvedValue({ state: "clicked" });
+    const desktop = vi.spyOn(macAssist, "windowAssist").mockResolvedValue({ windows: [] });
+    const macCalls = [
+      { name: "desktop_window", arguments: { action: "desktop" } },
+      { name: "external_agent", arguments: { action: "read", nativeApp: "dot" } },
+      { name: "external_agent", arguments: { action: "read", nativeApp: "duet" } },
+    ];
     const declare = vi.fn(async () => ({ state: "pending" }));
     const prepare = vi.fn(async () => ({ status: "ready", code: null, error: null }));
     const server = await createAgentMcpServer({
@@ -891,6 +904,10 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
             .sort(),
         ).toEqual(expected);
         for (const tool of listed) expect(tool.inputSchema.type, tool.name).toBe("object");
+        for (const call of macCalls) {
+          const result = await client.callTool(call);
+          expect(result.isError, JSON.stringify(result)).not.toBe(true);
+        }
         const setup = await client.callTool({
           name: "ensure_task_dependencies",
           arguments: { agentId: target },
@@ -902,6 +919,11 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
       expect(prepare).toHaveBeenCalledTimes(2);
       expect(declare).toHaveBeenCalledTimes(2);
       actor.metadata["paseo.coordination-role"] = "worker";
+      for (const call of macCalls) expect((await client.callTool(call)).isError).toBe(true);
+      expect(external).toHaveBeenCalledTimes(4);
+      expect(desktop).toHaveBeenCalledTimes(2);
+      expect(desktop.mock.calls[0][2]).toMatch(/^[a-f0-9]{64}$/);
+      expect(desktop.mock.calls[1][2]).toBe(desktop.mock.calls[0][2]);
       expect((await client.callTool({ name: "complete_task", arguments: task })).isError).toBe(
         true,
       );
@@ -916,6 +938,8 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
       expect(prepare).toHaveBeenCalledTimes(2);
       expect(declare).toHaveBeenCalledTimes(2);
     } finally {
+      external.mockRestore();
+      desktop.mockRestore();
       anchor.mockRestore();
       await client.close();
       await server.close();
@@ -923,3 +947,30 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
     }
   },
 );
+
+test("Mac access reuses a single coordinator grant and never guesses between multiple anchors", async (t) => {
+  const home = await createTempDir("neko-mac-pin-");
+  const deps = createMinimalDeps({ paseoHome: home });
+  const live = new Map<string, string | null>();
+  const anchors = vi
+    .spyOn(defaultAssistantSelection(deps.agentManager, home), "memoryAnchors")
+    .mockResolvedValue(live);
+  t.onTestFinished(() => anchors.mockRestore());
+  deps.agentManager.getAgent = ((id: string) => ({
+    id,
+    cwd: join(home, "assistant", "a".repeat(24)),
+    labels: { "paseo.role": "assistant", "neko.coordinator": id === "project" ? "false" : "true" },
+  })) as typeof deps.agentManager.getAgent;
+  const fallback = await managerMacPin(deps, home);
+  expect(await managerMacPin(deps, home + "-other")).not.toBe(fallback);
+  live.set("project", "project");
+  live.set("archived", null);
+  expect(await managerMacPin(deps, home)).toBe(fallback);
+  live.set("handoff", "original");
+  const legacy = createHash("sha256")
+    .update(JSON.stringify([home, "original"]))
+    .digest("hex");
+  expect(await managerMacPin(deps, home)).toBe(legacy);
+  live.set("second", "second");
+  expect(await managerMacPin(deps, home)).toBe(fallback);
+});

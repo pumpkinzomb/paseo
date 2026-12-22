@@ -6,7 +6,7 @@ import { pluginSettings } from "./plugin-settings";
 export const ptBR: TranslationResources = {
   dotLink: en.dotLink,
   macControl: {
-    dot: "O coordenador pode ler sua conversa pessoal com o Dot, compartilhá-la com o modelo e enviar mensagens até você revogar o acesso.",
+    dot: "Líderes e coordenadores podem ler sua conversa pessoal com o Dot, compartilhá-la com o modelo e enviar mensagens até você revogar o acesso.",
     screen: "Gravação de tela",
     screenHint: "Para enviar ao modelo uma imagem da janela selecionada. Sem gravação de áudio.",
     setup: "Permitir acessibilidade",
@@ -15,9 +15,9 @@ export const ptBR: TranslationResources = {
     why: "O Neko usa essa permissão para ler texto na tela, clicar em botões e digitar.",
     open: "Abrir Ajustes do Sistema",
     drag: "Arraste o ícone para a lista de Acessibilidade e ative o Neko Agent. Se já estiver na lista, basta ativá-lo.",
-    coordinator: "Acesso do coordenador ao Mac",
-    full: "Até a revogação, o coordenador pode abrir apps, compartilhar o conteúdo da tela com o modelo, enviar mensagens e editar arquivos.",
-    chat: "Até a revogação, pode ler conversas do Claude e do Duet pessoal, compartilhá-las com o modelo e enviar mensagens.",
+    coordinator: "Acesso de líderes e coordenadores ao Mac",
+    full: "Até a revogação, líderes e coordenadores podem abrir apps, compartilhar o conteúdo da tela com o modelo, enviar mensagens e editar arquivos.",
+    chat: "Até a revogação, líderes e coordenadores podem ler conversas do Claude e do Duet pessoal, compartilhá-las com o modelo e enviar mensagens.",
     allow: "Permitir",
     revoke: "Revogar acesso",
     error: "Não foi possível verificar o acesso. Atualize a página.",

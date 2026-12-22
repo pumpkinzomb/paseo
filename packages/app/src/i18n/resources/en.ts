@@ -7,12 +7,13 @@ export const en = {
     sharedGuide:
       "On Mac, check the installed app first. If the conversation cannot be identified, sign in through the shared browser.",
     native: "Find personal chat in the app",
-    detected: "Personal chat detected. The coordinator verifies the connection before sending.",
+    detected:
+      "Personal chat detected. Leads and coordinators verify the connection before sending.",
     blocked: "Dismiss the app dialog and try again.",
     unidentified: "Could not identify your personal chat. Open it in the app and try again.",
     sleeping: "Minimized · Sends without restoring the window when the app exposes controls.",
     access:
-      "Check Accessibility, then ask the coordinator to connect. You’ll be asked for permission on first use.",
+      "Check Accessibility, then ask a lead or coordinator to connect. You’ll be asked for permission on first use.",
     paused: "Mac control is paused.",
     ambiguous: "Multiple personal chat windows found. Keep only the intended one open.",
     browser: "Open in shared browser",
@@ -37,7 +38,7 @@ export const en = {
     next: "Add this tunnel as a private ChatGPT plugin. In your personal Dot, subscribe to neko.request using the code as pair. For each event call get_neko_request, then reply_to_neko once with the same request_id and your reply as text.",
   },
   macControl: {
-    dot: "The coordinator can read your personal Dot chat, share it with the model and send messages until you revoke access.",
+    dot: "Leads and coordinators can read your personal Dot chat, share it with the model and send messages until you revoke access.",
     screen: "Screen Recording",
     screenHint:
       "Only needed to send an image of the selected window to the model. No audio is recorded.",
@@ -47,9 +48,9 @@ export const en = {
     why: "Neko uses this to read on-screen text, click buttons and type in apps.",
     open: "Open System Settings",
     drag: "Drag the icon to the Accessibility list and turn on Neko Agent. If it’s already listed, just turn it on.",
-    coordinator: "Coordinator access to this Mac",
-    full: "The coordinator can open apps, share screen content with the model, send messages and edit files until you revoke access.",
-    chat: "The coordinator can read Claude chats and personal Duet, share them with the model and send messages until you revoke access.",
+    coordinator: "Lead and coordinator access to this Mac",
+    full: "Leads and coordinators can open apps, share screen content with the model, send messages and edit files until you revoke access.",
+    chat: "Leads and coordinators can read Claude chats and personal Duet, share them with the model and send messages until you revoke access.",
     allow: "Allow",
     revoke: "Revoke access",
     error: "Couldn’t verify access. Refresh to try again.",

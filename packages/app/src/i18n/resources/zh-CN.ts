@@ -6,7 +6,7 @@ import { pluginSettings } from "./plugin-settings";
 export const zhCN: TranslationResources = {
   dotLink: en.dotLink,
   macControl: {
-    dot: "在你撤销授权之前，协调员可以读取个人 Dot 对话、与模型分享内容并发送消息。",
+    dot: "在你撤销授权之前，负责人和协调员可以读取个人 Dot 对话、与模型分享内容并发送消息。",
     screen: "屏幕录制",
     screenHint: "仅在向模型发送所选窗口的截图时需要。不会录音。",
     setup: "允许辅助功能访问",
@@ -15,9 +15,9 @@ export const zhCN: TranslationResources = {
     why: "允许 Neko 读取屏幕文字、点击按钮并在 App 中输入。",
     open: "打开系统设置",
     drag: "将图标拖到辅助功能列表并启用 Neko Agent。若已列出，打开开关即可。",
-    coordinator: "协调员控制 Mac",
-    full: "在撤销授权前，协调员可以打开 App、将屏幕内容发送给模型、发送消息并修改文件。",
-    chat: "在撤销授权前，协调员可以读取 Claude 和个人 Duet 对话、与模型共享内容并发送消息。",
+    coordinator: "负责人和协调员控制 Mac",
+    full: "在撤销授权前，负责人和协调员可以打开 App、将屏幕内容发送给模型、发送消息并修改文件。",
+    chat: "在撤销授权前，负责人和协调员可以读取 Claude 和个人 Duet 对话、与模型共享内容并发送消息。",
     allow: "允许",
     revoke: "撤销授权",
     error: "无法确认权限，请刷新。",

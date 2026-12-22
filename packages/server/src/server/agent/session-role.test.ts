@@ -61,14 +61,20 @@ test("every built-in has an explicit policy and manager access follows handoff i
     await auth.check("ensure_task_dependencies", args);
     await auth.check("complete_task", args);
     await auth.check("external_agent", { action: "repair_codex" });
-    await expect(auth.check("desktop_window", {})).rejects.toThrow("personal");
+    await auth.check("desktop_window", { action: "desktop" });
+    await auth.check("external_agent", { action: "read", nativeApp: "duet" });
+    await auth.check("external_agent", { action: "message", nativeApp: "dot" });
     actor.metadata["paseo.coordination-role"] = "worker";
     await expect(auth.check("complete_task", args)).rejects.toThrow("manage");
+    await expect(auth.check("desktop_window", { action: "desktop" })).rejects.toThrow("manage");
+    await expect(
+      auth.check("external_agent", { action: "message", nativeApp: "dot" }),
+    ).rejects.toThrow("manage");
   }
   expect(
     toolRight("ensure_task_dependencies", { agentId: "actor", serverId: "other" }, binding, "here"),
   ).toBe("manage");
-  expect(toolRight("external_agent", { action: "message" }, binding)).toBe("personal");
+  expect(toolRight("external_agent", { action: "message" }, binding)).toBe("manage");
 });
 
 test("automatic execution follows the live role and each provider's mode, never the tool name", () => {

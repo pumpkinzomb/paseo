@@ -7,6 +7,7 @@ import { DEFAULT_LEAD_PERSONA, resolveLeadPersona } from "../default-assistant/p
 import {
   applyLeadInstructionProfile,
   LEAD_CONTEXT_POLICY,
+  LEAD_EXTERNAL_POLICY,
   LEAD_DELEGATION_POLICY,
   LEAD_OBJECTIVE_POLICY,
   TASK_ARTIFACT_POLICY,
@@ -31,16 +32,14 @@ describe("lead instruction profile", () => {
       expect(restored.systemPrompt).toContain("Respect manual holds");
       expect(restored.systemPrompt).toContain("ensure_task_dependencies");
       expect(restored.systemPrompt).toContain("review_remote_permission");
-      expect(restored.systemPrompt?.match(/external_agent conversations/g) ?? []).toHaveLength(
-        coordinator === "true" ? 1 : 0,
-      );
+      expect(restored.systemPrompt?.match(/external_agent conversations/g) ?? []).toHaveLength(1);
     }
   });
   it("derives the runtime profile from the persisted role, preserving explicit configuration", () => {
     expect(applyLeadInstructionProfile(config, { "paseo.role": "assistant" })).toEqual({
       ...config,
       instructionProfile: "paseo-lead",
-      systemPrompt: `${DEFAULT_ASSISTANT_IDENTITY}\n\n<paseo-lead-persona-v1>\n${JSON.stringify(DEFAULT_LEAD_PERSONA)}\n${TASK_ARTIFACT_POLICY}\n${LEAD_OBJECTIVE_POLICY}\n${LEAD_DELEGATION_POLICY}\n${LEAD_CONTEXT_POLICY}\n</paseo-lead-persona-v1>\n\n${config.systemPrompt}`,
+      systemPrompt: `${DEFAULT_ASSISTANT_IDENTITY}\n\n<paseo-lead-persona-v1>\n${JSON.stringify(DEFAULT_LEAD_PERSONA)}\n${LEAD_EXTERNAL_POLICY}\n${TASK_ARTIFACT_POLICY}\n${LEAD_OBJECTIVE_POLICY}\n${LEAD_DELEGATION_POLICY}\n${LEAD_CONTEXT_POLICY}\n</paseo-lead-persona-v1>\n\n${config.systemPrompt}`,
     });
     expect(config).not.toHaveProperty("instructionProfile");
   });

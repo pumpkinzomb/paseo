@@ -114,8 +114,8 @@ export const toolPolicies = {
   review_project_retrospective: "scoped",
   list_owned_archived_worker_sessions: "scoped",
   delete_owned_worker_session: "scoped",
-  external_agent: "external",
-  desktop_window: "personal",
+  external_agent: "manage",
+  desktop_window: "manage",
   report_paseo_product_gap: "scoped",
   create_schedule: "scoped",
   list_heartbeats: "scoped",
@@ -134,10 +134,7 @@ export const toolPolicies = {
   run_schedule_once: "scoped",
   subscribe_change_request: "scoped",
   unsubscribe_change_request: "scoped",
-} as const satisfies Record<
-  BuiltInToolName,
-  "personal" | "manage" | "scoped" | "external" | "task" | "review" | "cleanup"
->;
+} as const satisfies Record<BuiltInToolName, "manage" | "scoped" | "task" | "review" | "cleanup">;
 
 export interface Binding {
   id?: string;
@@ -156,12 +153,8 @@ export function toolRight(name: BuiltInToolName, args: unknown, b: Binding, host
     reviewWorkspaceId?: string;
   };
   switch (toolPolicies[name]) {
-    case "personal":
-      return "personal";
     case "manage":
       return "manage";
-    case "external":
-      return input.action === "repair_codex" ? "manage" : "personal";
     case "cleanup":
       return input.reviewWorkspaceId ? "manage" : null;
     case "task":

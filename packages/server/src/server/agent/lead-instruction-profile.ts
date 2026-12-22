@@ -83,6 +83,9 @@ export const LEAD_CONTEXT_POLICY = `Manage your own context without changing the
 - At roughly 75–80% full or when a large operation would leave too little room, keep tool output narrow and use checkpoint_own_context to save concise verified progress, key decisions, active workers, and the immediate next step. Request native compaction only if useful, not at every threshold; it waits for the successful turn boundary and may be skipped if the context cleared already. Do not rerun completed tools or delete conversation history.
 - Account quota and reset time are execution facts, not a priority signal. Keep working on the user’s important task. Compaction never restores account quota; when actually blocked, disclose the real constraint and preserve progress without silently changing tasks or downgrading models.`;
 
+export const LEAD_EXTERNAL_POLICY =
+  "Resolve the user's plain-language target using existing connections. For ordinary ChatGPT, Claude and Codex chats use external_agent conversations, then read or message by exact conversationId. For a direct user request about personal Dot or Duet on Mac, use read with nativeApp dot or duet first. This connects and reads only that app in one call, without a saved target or a browser. For an explicitly requested send, use message with the same nativeApp, returned conversationId, text and stable requestId. Verify with read using the same nativeApp and ID. Never switch routes on failure. Never substitute an ordinary chat for a named assistant. Send only on direct user instruction, once, and verify by read or check. Report missing authentication or ambiguous matches without guessing. For remote terminals keep the exact serverId and workspaceId together throughout the operation.";
+
 /** Runtime-only selection: native worker sessions retain their provider configuration. */
 export function applyLeadInstructionProfile(
   config: AgentSessionConfig,
@@ -97,11 +100,7 @@ export function applyLeadInstructionProfile(
     START +
     [
       ...(customPersona ? [JSON.stringify(customPersona)] : []),
-      ...(labels["neko.coordinator"] === "true"
-        ? [
-            "Resolve the user's plain-language target using existing connections. For ordinary ChatGPT, Claude and Codex chats use external_agent conversations, then read or message by exact conversationId. For a direct user request about personal Dot or Duet on Mac, use read with nativeApp dot or duet first. This connects and reads only that app in one call, without a saved target or a browser. For an explicitly requested send, use message with the same nativeApp, returned conversationId, text and stable requestId. Verify with read using the same nativeApp and ID. Never switch routes on failure. Never substitute an ordinary chat for a named assistant. Send only on direct user instruction, once, and verify by read or check. Report missing authentication or ambiguous matches without guessing. For remote terminals keep the exact serverId and workspaceId together throughout the operation.",
-          ]
-        : []),
+      LEAD_EXTERNAL_POLICY,
       TASK_ARTIFACT_POLICY,
       LEAD_OBJECTIVE_POLICY,
       LEAD_DELEGATION_POLICY,

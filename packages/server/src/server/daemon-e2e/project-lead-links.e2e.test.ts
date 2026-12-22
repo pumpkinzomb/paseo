@@ -534,7 +534,7 @@ test("a personal coordinator can review pending defects after a provider handoff
     url: `ws://127.0.0.1:${ctx.daemon.port}/ws`,
     socketPath: ctx.daemon.ownerEndpoint,
   });
-  const pending = async (id: string, pinned = false) => {
+  const pending = async (id: string) => {
     const server = runtimeFor(id);
     const mcp = new Client({ name: "coordinator-test", version: "1" });
     try {
@@ -549,20 +549,19 @@ test("a personal coordinator can review pending defects after a provider handoff
         name: "external_agent",
         arguments: { action: "list" },
       });
-      if (pinned)
-        expect(external.structuredContent?.targets).toMatchObject([
-          { name: "Duet", provider: "duet" },
-        ]);
-      else expect(external.isError).toBe(true);
+      // Lead and coordinator share the external routes, while pending defects
+      // still require the personal coordinator, including after handoff.
+      expect(external.isError, JSON.stringify(external.content)).not.toBe(true);
+      expect(external.structuredContent?.targets).toMatchObject([
+        { name: "Duet", provider: "duet" },
+      ]);
       // A snapshot without a shared window must not start capture or show a chooser.
       const window = await mcp.callTool({
         name: "desktop_window",
         arguments: { action: "snapshot" },
       });
       expect(window.isError).toBe(true);
-      expect(JSON.stringify(window.content)).toContain(
-        pinned ? "Start window sharing" : "Requires the active personal coordinator",
-      );
+      expect(JSON.stringify(window.content)).toContain("Start window sharing");
       return response.structuredContent?.pendingDefects;
     } finally {
       await mcp.close();
@@ -586,7 +585,7 @@ test("a personal coordinator can review pending defects after a provider handoff
     expect(await pending(first.id)).toBeUndefined();
     await owner.updateAgent(first.id, { name: "Nova", labels: { "neko.coordinator": "true" } });
     const expected = [expect.objectContaining({ reportId })];
-    expect(await pending(first.id, true)).toEqual(expected);
+    expect(await pending(first.id)).toEqual(expected);
     const source = (await owner.fetchAgent(first.id))!.agent!;
     const moved = await owner.ensureDefaultAssistant({
       newSession: true,
@@ -594,7 +593,7 @@ test("a personal coordinator can review pending defects after a provider handoff
       handoff: { sourceAgentId: first.id, sourceUpdatedAt: source.updatedAt, text: "Continue" },
     });
     expect(moved.error).toBeNull();
-    expect(await pending(moved.agent!.id, true)).toEqual(expected);
+    expect(await pending(moved.agent!.id)).toEqual(expected);
     const workspaceId = first.workspaceId!;
     expect(
       (await owner.fetchWorkspaces()).entries.find((row) => row.id === workspaceId)
@@ -606,7 +605,7 @@ test("a personal coordinator can review pending defects after a provider handoff
       /coordinator/i,
     );
     expect((await owner.fetchAgent(moved.agent!.id))?.agent?.id).toBe(moved.agent!.id);
-    expect(await pending(moved.agent!.id, true)).toEqual(expected);
+    expect(await pending(moved.agent!.id)).toEqual(expected);
   } finally {
     await owner.close();
     await ctx.cleanup();

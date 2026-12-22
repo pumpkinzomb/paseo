@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isNativeCommand } from "./project-git-review.js";
 import type { AgentPermissionRequest, AgentPermissionResponse } from "../agent-sdk-types.js";
 import { isRuntimePaseoDelegablePermission, linkedLeadToolReview } from "../runtime-mcp-config.js";
@@ -81,6 +82,26 @@ export async function isLiveSessionManager(...args: Parameters<typeof liveSessio
   return role !== null && sessionRights[role].manage;
 }
 
+export async function managerMacPin(
+  { agentManager, agentStorage }: PaseoToolHostDependencies,
+  home: string,
+) {
+  const anchors = await defaultAssistantSelection(agentManager, home).memoryAnchors();
+  const unique = new Set([...anchors.values()].filter((id): id is string => !!id));
+  const coordinators = [];
+  for (const id of unique) {
+    const actor = agentManager.getAgent(id) ?? (await agentStorage.get(id));
+    if (actor?.labels["neko.coordinator"] === "true" && isPersonalMemoryLead(home, actor))
+      coordinators.push(id);
+  }
+  // Legacy grants were pinned to the first coordinator segment. Avoid
+  // choosing an arbitrary account when several conversations qualify.
+  const scope = coordinators.length === 1 ? coordinators[0] : { role: "manager", version: 1 };
+  return createHash("sha256")
+    .update(JSON.stringify([home, scope]))
+    .digest("hex");
+}
+
 export function toolAuthority(options: PaseoToolHostDependencies, binding: Binding) {
   async function allows(right: keyof typeof sessionRights.lead) {
     if (!isBoundActor(binding) || !binding.id) return false;
@@ -106,11 +127,9 @@ export function toolAuthority(options: PaseoToolHostDependencies, binding: Bindi
     async check(name: BuiltInToolName, input: unknown) {
       const right = toolRight(name, input, binding, options.serverId);
       if (!right || (await allows(right))) return;
-      const reason =
-        right === "personal"
-          ? "Requires the active personal coordinator."
-          : "Requires an active lead or coordinator.";
-      throw new PaseoToolInputError(reason + " [session-policy/" + name + "/" + right + "]");
+      throw new PaseoToolInputError(
+        "Requires an active lead or coordinator. [session-policy/" + name + "/" + right + "]",
+      );
     },
   };
 }

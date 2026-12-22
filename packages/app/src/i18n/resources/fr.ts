@@ -6,7 +6,7 @@ import { pluginSettings } from "./plugin-settings";
 export const fr: TranslationResources = {
   dotLink: en.dotLink,
   macControl: {
-    dot: "Le coordinateur peut lire votre conversation personnelle avec Dot, la partager avec le modèle et envoyer des messages jusqu’à la révocation de votre autorisation.",
+    dot: "Les responsables et coordinateurs peuvent lire votre conversation personnelle avec Dot, la partager avec le modèle et envoyer des messages jusqu’à la révocation de votre autorisation.",
     screen: "Enregistrement de l’écran",
     screenHint:
       "Pour envoyer une image de la fenêtre sélectionnée au modèle. Aucun son enregistré.",
@@ -16,9 +16,9 @@ export const fr: TranslationResources = {
     why: "Neko utilise cette autorisation pour lire le texte à l’écran, cliquer et saisir du texte.",
     open: "Ouvrir Réglages Système",
     drag: "Glissez l’icône dans la liste Accessibilité et activez Neko Agent. S’il figure déjà dans la liste, activez-le.",
-    coordinator: "Accès du coordinateur au Mac",
-    full: "Jusqu’à révocation, le coordinateur peut ouvrir des apps, transmettre le contenu de l’écran au modèle, envoyer des messages et modifier des fichiers.",
-    chat: "Jusqu’à révocation, il peut lire les conversations Claude et Duet personnelles, les partager avec le modèle et envoyer des messages.",
+    coordinator: "Accès des responsables et coordinateurs au Mac",
+    full: "Jusqu’à révocation, les responsables et coordinateurs peuvent ouvrir des apps, transmettre le contenu de l’écran au modèle, envoyer des messages et modifier des fichiers.",
+    chat: "Jusqu’à révocation, les responsables et coordinateurs peuvent lire les conversations Claude et Duet personnelles, les partager avec le modèle et envoyer des messages.",
     allow: "Autoriser",
     revoke: "Révoquer l’accès",
     error: "Accès non vérifié. Actualisez la page.",
