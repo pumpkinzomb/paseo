@@ -6,6 +6,7 @@ import { externalAgent } from "./dispatch.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import { createTempDir } from "../../../test-utils/temp-dir.js";
 test.each([
+  ["dot", "neko-dot:" + randomUUID()],
   ["dot", "https://chatgpt.com/dots/dot_12345678"],
   ["duet", "https://claude.ai/duet/chan_12345678"],
   ["duet", "https://claude.ai/messages"],
@@ -635,4 +636,36 @@ test("personal read cannot undo a user pause on Duet", async () => {
     ),
   ).rejects.toThrow(/Duet paused/);
   expect(actions).toEqual(["start"]);
+});
+
+test("a Duet-only connection cannot grant sidebar access on refresh or explicit connect", async () => {
+  const duet = { address: "https://claude.ai/messages", title: "Duet", ref: randomUUID() };
+  const general = {
+    address: "https://claude.ai/chat/" + randomUUID(),
+    title: "Chat",
+    ref: randomUUID(),
+  };
+  const starts: boolean[] = [];
+  const native = nativeChats(
+    {},
+    undefined,
+    "a".repeat(64),
+    (_pin, resume, personal) => async (_, input, __, ___, only) => {
+      if (input.action === "stop") return { stopped: true };
+      if (input.action === "start") {
+        starts.push(!!personal);
+        if (!personal && !resume) throw Error("Claude grant required");
+      }
+      if (input.action === "windows") expect(only).toBe(true);
+      return { chats: [duet, general] };
+    },
+  );
+  const active = async () => true;
+  await native.connect(() => true, active, "duet", true);
+  expect(await native.list()).toEqual([expect.objectContaining({ address: duet.address })]);
+  await expect(native.act(general.address, active)).rejects.toThrow("Refresh");
+  await expect(native.connect(() => true, active, "claude")).rejects.toThrow(
+    "Claude grant required",
+  );
+  expect(starts).toEqual([true, false]);
 });

@@ -106,6 +106,15 @@ precondition(dotConversation(win)?.address == a)
 editor.attrs["hint"]="Search"
 precondition(dotConversation(win) == nil)
 editor.attrs["hint"]="Message"
+let wrapper=AXUIElement("AXMain",[:],[pane])
+win.attrs["children"]=[nav,wrapper]
+editor.attrs["hint"]="메시지 보내기"
+precondition(dotConversation(win)?.root === pane)
+wrapper.attrs["url"]=b
+precondition(dotConversation(win) == nil)
+wrapper.attrs["url"]=nil
+wrapper.attrs["children"]=[pane,AXUIElement("AXMain")]
+precondition(dotConversation(win) == nil)
 win.attrs["children"]=[nav,pane,AXUIElement("AXSheet")]
 precondition(dotConversation(win) == nil)
 win.attrs["children"]=[nav,pane,AXUIElement("AXMain")]
@@ -151,7 +160,7 @@ print("ok")
 );
 
 it.skipIf(process.platform !== "darwin")(
-  "requests Dot access on first connect and isolates the grant",
+  "uses Accessibility for personal chats but isolates the sidebar and desktop grants",
   () => {
     const source = readFileSync(
       new URL("../../native/window-assist.swift", import.meta.url),
@@ -162,12 +171,9 @@ it.skipIf(process.platform !== "darwin")(
       source.indexOf("let needsGrant ="),
       source.indexOf("func windowList()"),
     );
-    expect(gate).toContain("globalControl || claudeApp || directDot");
-    expect(gate).toContain('"scope":requestScope');
-    expect(gate).toContain("paseo://settings/mac-control");
-    expect(source.slice(0, source.indexOf("let needsGrant ="))).not.toContain(
-      "dot_access_required",
-    );
+    expect(gate).toContain("globalControl || (claudeApp && !directDuet)");
+    expect(source).toContain('if directDuet && action == "windows"');
+    expect(source).toContain("if directDuet && boundChat != duetHome");
     const input = `
 import Foundation
 let directDot = true, claudeApp = false
@@ -175,15 +181,23 @@ ${policy}
 let name="neko.test."+UUID().uuidString
 let store=UserDefaults(suiteName:name)!
 defer { store.removePersistentDomain(forName:name) }
-precondition(requestScope=="dot" && !hasGrant(store,requestScope,"a"))
-store.set("a",forKey:grantKey(requestScope)!)
-precondition(hasGrant(store,"dot","a") && !hasGrant(store,"dot","b"))
-precondition(!hasGrant(store,"mac","a") && !hasGrant(store,"claude","a"))
-store.set("a",forKey:claudeKey)
-store.removeObject(forKey:dotKey)
-precondition(!hasGrant(store,"dot","a") && hasGrant(store,"claude","a"))
-store.set("a",forKey:desktopKey)
-precondition(hasGrant(store,"dot","a") && !hasGrant(store,"unknown","a"))
+let pin = String(repeating:"a",count:64)
+let other = String(repeating:"b",count:64)
+for scope in ["dot","claude"] {
+  precondition(permitsControl(store,scope,pin,personal:true,accessible:true))
+  precondition(!permitsControl(store,scope,pin,personal:true,accessible:false))
+  precondition(!permitsControl(store,scope,"",personal:true,accessible:true))
+  store.set(other,forKey:grantKey(scope)!)
+  precondition(permitsControl(store,scope,pin,personal:true,accessible:true))
+  precondition(store.string(forKey:grantKey(scope)!) == other)
+}
+precondition(!permitsControl(store,"mac",pin,personal:true,accessible:true))
+precondition(!permitsControl(store,"mac",pin,personal:false,accessible:true))
+precondition(!permitsControl(store,"claude",pin,personal:false,accessible:true))
+precondition(permitsControl(store,"claude",other,personal:false,accessible:true))
+store.set(pin,forKey:desktopKey)
+precondition(permitsControl(store,"claude",pin,personal:false,accessible:true))
+precondition(!permitsControl(store,"mac",pin,personal:false,accessible:false))
 print("ok")
 `;
     expect(execFileSync("swift", ["-"], { input, encoding: "utf8", timeout: 20000 }).trim()).toBe(

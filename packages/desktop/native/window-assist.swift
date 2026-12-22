@@ -79,8 +79,8 @@ struct DotEvidence {
 }
 func dotEditor(_ node: AXUIElement) -> Bool {
   [kAXTitleAttribute,kAXDescriptionAttribute,kAXPlaceholderValueAttribute].contains {
-    let hint = string(node,$0).lowercased()
-    return hint == "message" || hint == "메시지" ||
+    let hint = string(node,$0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return ["message","메시지","send message","메시지 보내기"].contains(hint) ||
       (hint.contains("dot") && (hint.contains("message") || hint.contains("메시지")))
   }
 }
@@ -105,7 +105,15 @@ func dotConversation(_ win: AXUIElement, direct: String? = nil) -> (address: Str
     let inNav = nav || dotNavigation(node)
     let isMain = dotMain(node)
     let inMain = main || isMain
-    if isMain && !inNav { evidence.mains += 1; root = node }
+    if isMain && !inNav {
+      // Electron can wrap a main landmark in an otherwise empty main.
+      // Only collapse a single-child wrapper. Keep all URL evidence below.
+      let children = attr(node,kAXChildrenAttribute) as? [AXUIElement] ?? []
+      if children.count != 1 || !dotMain(children[0]) {
+        evidence.mains += 1
+        root = node
+      }
+    }
     if inNav && !inMain && (role == "AXLink" || role == "AXRow") &&
       (attr(node,kAXSelectedAttribute) as? Bool == true || string(node,"AXCurrent") == "page"),
       let address = dotURL(documentURL(node,kAXURLAttribute)) {
@@ -141,7 +149,7 @@ func chatAddress(_ win: AXUIElement) -> String? {
     let document = webDocument(win) else {return nil}
   if bundle == "com.anthropic.claudefordesktop", let chat = claudeChatURL(document) { return chat }
   if bundle == "com.openai.codex", URL(string:document)?.lastPathComponent == "index.html" {
-    return dotConversation(win)?.address
+    return nativeDotChat(win,document)?.address
   }
   guard
     let url = URL(string: document), url.scheme == "https", url.user == nil, url.password == nil,
@@ -179,6 +187,98 @@ func duetEditor(_ node: AXUIElement) -> Bool {
     return label.contains("claude duet") && (label.contains("메시지") || label.contains("message"))
   }
 }
+// Some ChatGPT releases expose only the shared Electron index document.
+// The address below is local to one helper lifetime, never a web or cloud ID.
+struct OrbitPane {
+  let root: AXUIElement
+  let editor: AXUIElement
+  let profile: AXUIElement
+  let name: String
+  let sendButton: AXUIElement
+}
+func orbitPane(_ win: AXUIElement) -> OrbitPane? {
+  var stack = [(win, false)]
+  var roots = [AXUIElement](), fields = [AXUIElement](), buttons = [AXUIElement]()
+  var profiles = [(AXUIElement,String)](), authors = Set<String>()
+  var controls = 0, orbitLayout = false, visited = 0
+  let until = ProcessInfo.processInfo.systemUptime + 1.5
+  while let (node, inside) = stack.popLast() {
+    visited += 1
+    guard visited <= 2200, ProcessInfo.processInfo.systemUptime < until else { return nil }
+    let role = string(node,kAXRoleAttribute)
+    if role == "AXStaticText" { continue }
+    let sub = string(node,kAXSubroleAttribute)
+    if role == "AXSheet" || ["AXApplicationDialog","AXApplicationAlertDialog","AXDialog"].contains(sub) {return nil}
+    if role == "AXNavigation" || sub == "AXLandmarkNavigation" || role == "AXLink" ||
+      ["Sidebar","사이드바"].contains(string(node,kAXTitleAttribute)) ||
+      attr(node,"AXHidden") as? Bool == true { continue }
+    let landmark = role == "AXMain" || sub == "AXLandmarkMain"
+    let main = inside || landmark
+    if main && !inside { roots.append(node) }
+    if main {
+      // Never substitute a local binding for conflicting URL evidence.
+      if landmark || ["AXHeading","AXTextArea","AXTextField"].contains(role),
+        [kAXURLAttribute,kAXDocumentAttribute].contains(where: { dotURL(documentURL(node,$0)) != nil }) { return nil }
+      var label = ""
+      if role == "AXButton" || sub == "AXApplicationGroup" || sub == "AXDocumentArticle" {
+        label = string(node,kAXDescriptionAttribute)
+        if label.isEmpty { label = string(node,kAXTitleAttribute) }
+      }
+      if sub == "AXApplicationGroup" && ["dot 제어","dot controls"].contains(label.lowercased()) {controls += 1}
+      if sub == "AXDocumentArticle" && !label.isEmpty {authors.insert(label)}
+      if role == "AXTextArea" || role == "AXTextField" { fields.append(node) }
+      if role == "AXButton" {
+        if ["보내기","메시지 보내기","Send","Send message","Send Message"].contains(label) { buttons.append(node) }
+        for suffix in ["의 프로필 열기","’s profile","'s profile"] where label.hasSuffix(suffix) {
+          var name = String(label.dropLast(suffix.count))
+          if name.hasPrefix("Open ") { name.removeFirst(5) }
+          profiles.append((node,name))
+        }
+      }
+      if !orbitLayout {
+        orbitLayout = (attr(node,"AXDOMClassList") as? [String] ?? []).contains { $0.contains("--orbit-messages-content-x") }
+      }
+    }
+    if let children = attr(node,kAXChildrenAttribute) as? [AXUIElement] {
+      guard children.count <= 2200 else { return nil }
+      for child in children { stack.append((child,main)) }
+    }
+  }
+  guard roots.count == 1, controls == 1, orbitLayout,
+    profiles.count == 1, let (profile,name) = profiles.first, !name.isEmpty, authors.contains(name),
+    fields.count == 1, let editor = fields.first, dotEditor(editor),
+    buttons.count == 1, let button = buttons.first,
+    [editor,button,profile].allSatisfy({ n in attr(n,kAXWindowAttribute).map {CFEqual($0,win)} == true })
+  else { return nil }
+  return OrbitPane(root:roots[0],editor:editor,profile:profile,name:name,sendButton:button)
+}
+final class OrbitBinding {
+  private var pinned: [(AXUIElement,OrbitPane,String)] = []
+  func current(_ win: AXUIElement) -> OrbitPane? {
+    pinned.first(where: {CFEqual($0.0,win)})?.1
+  }
+  func resolve(_ win: AXUIElement, _ pane: OrbitPane) -> String? {
+    if let (_,prior,address) = pinned.first(where: {CFEqual($0.0,win)}) {
+      guard CFEqual(prior.root,pane.root), CFEqual(prior.editor,pane.editor),
+        CFEqual(prior.profile,pane.profile), prior.name == pane.name else { return nil }
+      return address
+    }
+    let address = "neko-dot:" + UUID().uuidString.lowercased()
+    pinned.append((win,pane,address))
+    return address
+  }
+}
+let orbitBinding = OrbitBinding()
+func dotAddress(_ address: String?) -> String? {
+  if let address, address.hasPrefix("neko-dot:"), UUID(uuidString:String(address.dropFirst(9))) != nil {return address}
+  return dotURL(address)
+}
+func nativeDotChat(_ win: AXUIElement, _ document: String) -> (address:String,root:AXUIElement)? {
+  if orbitBinding.current(win) == nil, let chat = dotConversation(win,direct:document) {return chat}
+  guard URL(string:document)?.lastPathComponent == "index.html", let pane = orbitPane(win),
+    let address = orbitBinding.resolve(win,pane) else {return nil}
+  return (address,pane.root)
+}
 let globalControl = CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--desktop"
 func parentExecutable() -> URL? {
   var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
@@ -212,13 +312,20 @@ func hasGrant(_ store: UserDefaults, _ scope: String, _ pin: String) -> Bool {
   guard !pin.isEmpty, let key = grantKey(scope) else { return false }
   return store.string(forKey:key) == pin || store.string(forKey:desktopKey) == pin
 }
+// Personal helpers are restricted to the verified chat. The daemon checks
+// the live manager role. Desktop and Claude sidebar still need a grant.
+func permitsControl(_ store: UserDefaults, _ scope: String, _ pin: String, personal: Bool, accessible: Bool) -> Bool {
+  guard accessible, pin.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { return false }
+  if personal { return scope == "dot" || scope == "claude" }
+  return hasGrant(store, scope, pin)
+}
 let prefs = UserDefaults(suiteName: "sh.paseo.local.desktop-control")!
 let owner = (globalControl || claudeApp || directDot) ? CommandLine.arguments[2] : ""
 let dotPausedKey = "NekoDotPaused.v1"
 let pausedKey = directDot ? dotPausedKey : "NekoClaudePaused.v1"
 let pendingKey = "NekoControlRequest.v1"
 func authorized() -> Bool {
-  hasGrant(prefs, requestScope, owner)
+  permitsControl(prefs, requestScope, owner, personal: directDot || directDuet, accessible: AXIsProcessTrusted())
 }
 func pending() -> [String:String]? {
   guard let request = prefs.dictionary(forKey: pendingKey) as? [String:String],
@@ -241,7 +348,7 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access
     let id = dot ? "com.openai.codex" : "com.anthropic.claudefordesktop"
     func probe() -> String {
       if prefs.bool(forKey:dot ? dotPausedKey : pausedKey) { return "paused" }
-      guard trusted && (prefs.string(forKey:desktopKey) != nil || prefs.string(forKey:dot ? dotKey : claudeKey) != nil) else { return "access" }
+      guard trusted else { return "access" }
       var results = [String]()
       for program in NSRunningApplication.runningApplications(withBundleIdentifier:id) {
         let target = AXUIElementCreateApplication(program.processIdentifier)
@@ -249,7 +356,7 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access
         _ = AXUIElementSetAttributeValue(target,"AXManualAccessibility" as CFString,kCFBooleanTrue)
         for win in attr(target,kAXWindowsAttribute) as? [AXUIElement] ?? [] {
           let address = chatAddress(win)
-          guard dot ? dotURL(address) != nil : address == duetHome else {continue}
+          guard dot ? dotAddress(address) != nil : address == duetHome else {continue}
           if hasDuetDialog(win) {results.append("dialog")}
           else {results.append(attr(win,kAXMinimizedAttribute) as? Bool == true ? "minimized" : "ready")}
         }
@@ -296,9 +403,11 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access
   } else if action == "revoke-dot" || action == "revoke-claude" {
     let scope = action == "revoke-dot" ? "dot" : "claude"
     prefs.removeObject(forKey:scope == "dot" ? dotKey : claudeKey)
+    prefs.set(true, forKey:scope == "dot" ? dotPausedKey : pausedKey)
     if pending()?["scope"] == scope { prefs.removeObject(forKey:pendingKey) }
   } else if action == "revoke" {
-    for key in [desktopKey, claudeKey, dotKey, pendingKey, pausedKey, dotPausedKey] { prefs.removeObject(forKey: key) }
+    for key in [desktopKey, claudeKey, dotKey, pendingKey] { prefs.removeObject(forKey: key) }
+    for key in [pausedKey, dotPausedKey] { prefs.set(true, forKey: key) }
   } else if action != "status" { end("Unknown access action") }
   let req = pending()
   var captureAvailable = false
@@ -319,12 +428,11 @@ if CommandLine.arguments.contains("--status") {
 if globalControl || claudeApp || directDot {
   guard owner.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { end("Missing coordinator") }
 }
-// Only an explicit connect_native reaches --dot-app. Passive discovery stays silent.
-let needsGrant = (globalControl || claudeApp || directDot) && !authorized()
-if resumeDot {
-  guard trusted && !needsGrant else { end("dot_access_required: Use connect_native to grant Dot access.") }
-  if prefs.bool(forKey: pausedKey) { end("Dot paused. Use connect_native to reconnect explicitly.") }
+if directDot || directDuet {
+  guard trusted else { end("mac_access_required: Enable Accessibility for Neko Agent.") }
+  if resumeDot && prefs.bool(forKey: pausedKey) { end("Dot paused. Use connect_native to reconnect explicitly.") }
 }
+let needsGrant = (globalControl || (claudeApp && !directDuet)) && !hasGrant(prefs, requestScope, owner)
 if !trusted || needsGrant {
   guard !resumeClaude && !resumeDot else { end("Permission unavailable") }
   let id = UUID().uuidString
@@ -341,7 +449,7 @@ if !trusted || needsGrant {
     Thread.sleep(forTimeInterval: 0.5)
   }
   guard AXIsProcessTrusted(), !needsGrant || authorized() else {
-    end(directDot ? "dot_access_required: Finish Dot setup in Neko Agent settings." : "Open Neko Agent settings to finish Mac control setup")
+    end("Open Neko Agent settings to finish Mac control setup")
   }
 }
 func windowList() -> [(AXUIElement, String)] {
@@ -385,7 +493,7 @@ var attachedDot: String?
 if directDot {
   // Never activate, navigate, open an app, or show a picker on an agent request.
   let candidates = windowList().compactMap { row -> (AXUIElement,String)? in
-    guard let id = dotURL(chatAddress(row.0)) else {return nil}
+    guard let id = dotAddress(chatAddress(row.0)) else {return nil}
     return (row.0,id)
   }
   guard let match = candidates.first else {end("dot_unidentified: Open your personal Dot and check External agents. No confirmed conversation is accessible.")}
@@ -414,7 +522,7 @@ if directDot {
     for _ in 0..<(directDuet || resumeClaude ? 1 : 60) {
       let candidates = windowList()
       let duet = directDuet ? candidates.first(where: { chatAddress($0.0) == duetHome }) : nil
-      if let candidate = duet ?? candidates.first(where: { chatAddress($0.0)?.hasPrefix("https://claude.ai/") == true }) {
+      if let candidate = directDuet ? duet : candidates.first(where: { chatAddress($0.0)?.hasPrefix("https://claude.ai/") == true }) {
         window = candidate.0
         hasWindow = true
         break
@@ -439,7 +547,7 @@ if directDot {
       guard conversationOnly else { return true }
       guard let doc = chatAddress(row.0) else { return false }
       switch target {
-      case "dot": return dotURL(doc) != nil
+      case "dot": return dotAddress(doc) != nil
       case "duet": return doc == duetHome || doc.hasPrefix("https://claude.ai/duet")
       case "chatgpt": return doc.hasPrefix("https://chatgpt.com/c/")
       case "claude": return doc.hasPrefix("https://claude.ai/chat/")
@@ -497,6 +605,7 @@ if directDot {
   hasWindow = true
 }
 var boundChat = conversationOnly ? chatAddress(window) : nil
+if directDuet && boundChat != duetHome { end("Duet conversation changed") }
 if directDot && boundChat != attachedDot { end("Dot conversation changed") }
 if conversationOnly && boundChat == nil { end("대화가 변경되었습니다.") }
 var snapshotTitle = string(window, kAXTitleAttribute)
@@ -554,7 +663,7 @@ func bounds(_ node: AXUIElement) -> CGRect? {
 }
 func minimized(_ win: AXUIElement) -> Bool { attr(win, kAXMinimizedAttribute) as? Bool == true }
 func valid() -> Bool {
-  (!(claudeApp || directDot) || (AXIsProcessTrusted() && authorized())) && (!conversationOnly || (boundChat != nil && chatAddress(window) == boundChat && (dotURL(boundChat) == nil || !hasDuetDialog(window))))
+  (!(claudeApp || directDot) || (AXIsProcessTrusted() && authorized())) && (!conversationOnly || (boundChat != nil && chatAddress(window) == boundChat && (dotAddress(boundChat) == nil || !hasDuetDialog(window))))
     && attr(window, kAXRoleAttribute) as? String == kAXWindowRole
     && (conversationOnly || !minimized(window))
     && ((attr(window, "AXSheets") as? [AXUIElement]) ?? []).isEmpty
@@ -594,10 +703,22 @@ struct Item {
 }
 var refs = [String: Item]()
 @MainActor enum Controls {
+  static func isBlank(_ value: String, _ node: AXUIElement) -> Bool {
+    if value.isEmpty { return true }
+    guard directDot, boundChat?.hasPrefix("neko-dot:") == true,
+      ["메시지 보내기\n","Send message\n","\n"].contains(value),
+      let pane = orbitPane(window), CFEqual(pane.editor,node),
+      orbitBinding.resolve(window,pane) == boundChat,
+      attr(pane.sendButton,kAXEnabledAttribute) as? Bool == false else {return false}
+    return true
+  }
+  static func draftEquals(_ value: String?, _ expected: String) -> Bool {
+    value == expected || (directDot && boundChat?.hasPrefix("neko-dot:") == true && value == expected + "\n")
+  }
   static func emptyEditor(_ node: AXUIElement) -> Bool {
     guard canPress, string(node, kAXSubroleAttribute) != "AXSecureTextField",
       attr(node, kAXEnabledAttribute) as? Bool == true,
-      let value = attr(node, kAXValueAttribute) as? String, value.isEmpty
+      let value = attr(node, kAXValueAttribute) as? String, isBlank(value,node)
     else { return false }
     var writable = DarwinBoolean(false)
     return AXUIElementIsAttributeSettable(node, kAXValueAttribute as CFString, &writable)
@@ -607,7 +728,7 @@ var refs = [String: Item]()
     guard valid() else { end("대상 창이 변경되었습니다. 다시 선택해 주세요.") }
     var items = [Item]()
     let personalDuet = boundChat == duetHome
-    let personalDot = dotURL(boundChat) != nil
+    let personalDot = dotAddress(boundChat) != nil
     let background = (personalDot || personalDuet) && minimized(window)
     let frame = background ? nil : bounds(window)
     func itemRect(_ node: AXUIElement) -> CGRect? {
@@ -617,9 +738,12 @@ var refs = [String: Item]()
         frame:frame,rect:background ? nil : bounds(node))
     }
     var pending = [window]
-    if personalDot {
+    // valid() just revalidated the pinned window, profile and editor.
+    if personalDot, let pane = orbitBinding.current(window) {
+      pending = [pane.root]
+    } else if personalDot {
       guard let document = webDocument(window),
-        let chat = dotConversation(window,direct:document), chat.address == boundChat
+        let chat = nativeDotChat(window,document), chat.address == boundChat
       else { end("Dot conversation changed") }
       pending = [chat.root]
     }
@@ -666,14 +790,14 @@ var refs = [String: Item]()
     return items
   }
   static var personal: Bool {
-    conversationOnly && (boundChat == duetHome || dotURL(boundChat) != nil)
+    conversationOnly && (boundChat == duetHome || dotAddress(boundChat) != nil)
   }
   static func personalDraftButton(_ item: Item) -> Bool {
     guard personal, let (field,expected) = draft,
       draftMinimized == snapshotMinimized, (boundChat == duetHome ? duetEditor(field) : dotEditor(field)),
       let parent = attr(field,kAXWindowAttribute), CFEqual(parent,window),
       let owner = attr(item.node,kAXWindowAttribute) else { return false }
-    return personalSendCandidate(item.role,item.text,attr(field,kAXValueAttribute) as? String == expected,
+    return personalSendCandidate(item.role,item.text,draftEquals(attr(field,kAXValueAttribute) as? String,expected),
       CFEqual(owner,window))
   }
   static func pressable(_ item: Item) -> Bool {
@@ -692,7 +816,7 @@ var refs = [String: Item]()
     if directDot && (!authorized() || !AXIsProcessTrusted()) { return false }
     let hidden = minimized(window)
     return hidden == snapshotMinimized && (!hidden || (canPress && conversationOnly &&
-      (boundChat == duetHome || dotURL(boundChat) != nil) && !hasDuetDialog(window)))
+      (boundChat == duetHome || dotAddress(boundChat) != nil) && !hasDuetDialog(window)))
   }
   static func snapshot() {
     snapshotMinimized = minimized(window)
@@ -919,6 +1043,7 @@ var refs = [String: Item]()
     guard let (address, _, _) = chats[ref] else { end("Claude 목록을 새로 고쳐 주세요.") }
     refs.removeAll()
     draft = nil
+    if directDuet && address != duetHome { end("Duet conversation changed") }
     if address == duetHome {
       guard let target = uniqueDuetWindow(), CFEqual(target, window), chatAddress(window) == duetHome
         else { end("Duet is not open in the selected window. No navigation performed.") }
@@ -955,6 +1080,7 @@ var refs = [String: Item]()
     if directDot && prefs.bool(forKey: pausedKey) { end("Dot paused.") }
     if claudeApp && prefs.bool(forKey: pausedKey) { end("Claude 연결이 중지되었습니다.") }
     if claudeApp && action == "duet" { indexDuet(); return }
+    if directDuet && action == "windows" { end("Claude sidebar requires a separate connection.") }
     if claudeApp && action == "windows" { indexClaude(allowNavigation: input["catalog"] == "explicit"); return }
     if claudeApp && action == "select" { chooseClaude(input["ref"] ?? ""); return }
     if action == "screenshot" {
@@ -983,9 +1109,9 @@ var refs = [String: Item]()
     if conversationOnly {
       if action == "press" {
         guard let (field, expected) = draft, draftMinimized == snapshotMinimized,
-          (attr(field, kAXValueAttribute) as? String) == expected,
+          draftEquals(attr(field, kAXValueAttribute) as? String,expected),
           boundChat != duetHome || duetEditor(field),
-          dotURL(boundChat) == nil || dotEditor(field),
+          dotAddress(boundChat) == nil || dotEditor(field),
           let parent = attr(field, kAXWindowAttribute), CFEqual(parent, window)
         else { end("작성된 메시지가 달라졌습니다.") }
       }
@@ -1020,18 +1146,18 @@ var refs = [String: Item]()
         item.node, kAXValueAttribute as CFString, text as CFString)
       // Electron may acknowledge AXValue before the editor reflects it, or time
       // out after accepting the edit. Read back only. Never retry the write.
-      var verified = written == .success && (attr(item.node, kAXValueAttribute) as? String) == text
+      var verified = written == .success && draftEquals(attr(item.node, kAXValueAttribute) as? String,text)
       if conversationOnly && !verified && (written == .success || written == .cannotComplete) {
         let deadline = ProcessInfo.processInfo.systemUptime + (personal ? 5.5 : 2.5)
         while ProcessInfo.processInfo.systemUptime < deadline {
           RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
           guard canOperateChat() else { break }
           let observed = attr(item.node, kAXValueAttribute) as? String
-          if observed == text {
+          if draftEquals(observed,text) {
             verified = valid()
             break
           }
-          if let observed, !observed.isEmpty { break }
+          if let observed, !isBlank(observed,item.node) { break }
         }
       }
       if conversationOnly && verified { draft = (item.node, text); draftMinimized = snapshotMinimized }
@@ -1049,10 +1175,10 @@ var refs = [String: Item]()
         let deadline = ProcessInfo.processInfo.systemUptime + 5.5
         while ProcessInfo.processInfo.systemUptime < deadline {
           guard canOperateChat(), let value = attr(field,kAXValueAttribute) as? String else { break }
-          if value.isEmpty {
+          if isBlank(value,field) {
             send(["pressed":ref,"refreshRequired":true]); return
           }
-          if value != expected { break }
+          if !draftEquals(value,expected) { break }
           RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
         }
         send(["unconfirmed":true,"refreshRequired":true]); return

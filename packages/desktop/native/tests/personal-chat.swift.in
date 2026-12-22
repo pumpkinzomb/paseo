@@ -31,7 +31,9 @@ let scenario=CommandLine.arguments[2]
 let claudeApp = !directDot, canPress=true,conversationOnly=true
 let duetHome="https://claude.ai/messages"
 let url=directDot ? "https://chatgpt.com/dots/dot_0123456789" : duetHome
-let boundChat:String?=url
+var boundChat:String?=url
+let orbit = scenario.hasPrefix("orbit")
+let placeholder = "메시지 보내기\n"
 let row=AXUIElement("AXLink",["AXSelected":true,"AXURL":url])
 let nav=AXUIElement("AXNavigation",[:],[row])
 let field=AXUIElement("AXTextArea",["AXEnabled":true,"AXValue":scenario=="draft" ? "existing draft" : "","AXPlaceholderValue":directDot ? "Message" : "Claude Duet 앱에 메시지 보내기"])
@@ -44,11 +46,20 @@ let foreign=AXUIElement("AXWindow")
 for n in [row,nav,heading,field,button,reply,main]{n.attrs["AXWindow"]=window}
 if scenario=="foreign"{field.attrs["AXWindow"]=foreign}
 var snapshotTitle="Test"
-func valid()->Bool{!directDot || dotConversation(window)?.address==url}
+func valid()->Bool{!directDot || nativeDotChat(window,webDocument(window)!)?.address==boundChat}
 func AXUIElementIsAttributeSettable(_ n:AXUIElement,_ key:CFString,_ v:inout DarwinBoolean)->AXError{v=DarwinBoolean(n===field);return .success}
 func AXUIElementSetAttributeValue(_ n:AXUIElement,_ key:CFString,_ val:CFString)->AXError{
  precondition(n===field && (val as String)=="FIXTURE")
- precondition((n.attrs["AXValue"] as? String)=="")
+ precondition((n.attrs["AXValue"] as? String)==(orbit ? placeholder : ""))
+ if orbit {
+  n.attrs["AXValue"]="FIXTURE\n"
+  button.attrs["AXEnabled"]=true
+  if scenario=="orbitSwitch" {
+    profile.attrs["AXDescription"]="Other의 프로필 열기"
+    article.attrs["AXDescription"]="Other"
+  }
+  return .success
+ }
  n.attrs["AXValue"]=val as String
  if scenario=="delayed"{delayedReads=11}
  if scenario=="timeout"{return .cannotComplete}
@@ -59,8 +70,15 @@ func AXUIElementSetAttributeValue(_ n:AXUIElement,_ key:CFString,_ val:CFString)
 var clicks=0
 var draftSnapshots=0
 func AXUIElementPerformAction(_ n:AXUIElement,_ key:CFString)->AXError{
- precondition(n===button && (key as String)=="AXPress" && ["normal","delayed","timeout","ignored","noPress"].contains(scenario) && clicks==0 && isMinimized && (directDot || draftSnapshots >= 2))
+ precondition(n===button && (key as String)=="AXPress" && ["normal","delayed","timeout","ignored","noPress","orbit"].contains(scenario) && clicks==0 && isMinimized && (directDot || draftSnapshots >= 2))
  clicks+=1
+ if orbit {
+  precondition(string(field,"AXValue")=="FIXTURE\n")
+  field.attrs["AXValue"]=placeholder
+  button.attrs["AXEnabled"]=false
+  reply.attrs["AXValue"]="synthetic reply"
+  return .success
+ }
  if scenario=="noPress"{
   Timer.scheduledTimer(withTimeInterval:2.0,repeats:false){_ in field.attrs["AXValue"]="";reply.attrs["AXValue"]="synthetic reply"}
   return .success
@@ -73,6 +91,24 @@ func AXUIElementPerformAction(_ n:AXUIElement,_ key:CFString)->AXError{
 // PART 1
 
 // PART 2
+
+let profile=AXUIElement("AXButton",["AXDescription":"Example의 프로필 열기","AXWindow":window])
+let article=AXUIElement("AXGroup",["AXSubrole":"AXDocumentArticle","AXDescription":"Example"],[reply])
+if orbit {
+ let controls=AXUIElement("AXGroup",["AXSubrole":"AXApplicationGroup","AXDescription":"dot 제어"])
+ let outer=AXUIElement("AXMain",[:],[controls,main])
+ window.attrs["AXChildren"]=[outer]
+ main.attrs["AXChildren"]=[profile,article,field,button]
+ main.attrs["AXDOMClassList"]=["px-[--orbit-messages-content-x]"]
+ field.attrs["AXValue"]=placeholder
+ field.attrs["AXPlaceholderValue"]="메시지 보내기"
+ button.attrs["AXEnabled"]=scenario=="orbitDraft"
+ button.attrs["AXTitle"]="보내기"
+ if scenario=="orbitConflict" {article.attrs["AXDescription"]="Other"}
+ boundChat=nativeDotChat(window,webDocument(window)!)?.address
+ if boundChat==nil {end("dot_unidentified")}
+}
+
 
 // PART 3
 

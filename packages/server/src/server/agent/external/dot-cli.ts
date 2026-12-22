@@ -75,37 +75,45 @@ export function dotScreen(lines: string[]) {
   return { title, editor, history, messages };
 }
 
-async function until<T>(read: () => T | undefined, timeout = 10000) {
+async function until<T>(read: () => T | undefined, timeout = 10000, stage?: string) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const value = read();
     if (value !== undefined) return value;
     await wait(125);
   }
+  if (stage) throw Error(`Dot CLI timed out waiting for ${stage}. No message was sent.`);
   throw Error("Dot CLI did not confirm the expected screen. Do not retry a send.");
 }
 
 async function enterDot(io: Console, active: Active) {
-  await until(() => {
-    const screen = io.lines().join("\n");
-    if (/trust.*(?:folder|directory|files)|sign in to chatgpt/i.test(screen))
-      throw Error("Dot CLI requires local setup");
-    return /for shortcuts|context left/i.test(screen) ? true : undefined;
-  });
+  await until(
+    () => {
+      const screen = io.lines().join("\n");
+      if (/trust.*(?:folder|directory|files)|sign in to chatgpt/i.test(screen))
+        throw Error("Dot CLI requires local setup");
+      return /for shortcuts|context left/i.test(screen) ? true : undefined;
+    },
+    20000,
+    "Codex startup",
+  );
   if (!(await active())) throw Error("Session changed");
   await wait(2800);
   io.write("/dot");
-  await until(() =>
-    io.lines().some((l) => /^\s*› \/dot\s+open your Dot conversation\s*$/i.test(l))
-      ? true
-      : undefined,
+  await until(
+    () =>
+      io.lines().some((l) => /^\s*› \/dot\s+open your Dot conversation\s*$/i.test(l))
+        ? true
+        : undefined,
+    10000,
+    "the /dot menu",
   );
   if (!(await active())) throw Error("Session changed");
   await wait(700);
   if (!io.lines().some((l) => /^\s*› \/dot\s+open your Dot conversation\s*$/i.test(l)))
     throw Error("Dot menu changed");
   io.write("\r");
-  return until(() => dotScreen(io.lines()), 15000);
+  return until(() => dotScreen(io.lines()), 30000, "the personal conversation");
 }
 
 export function validateDotText(text: string) {
@@ -128,7 +136,13 @@ export async function submitDot(io: Console, title: string, text: string, active
   if (start.messages.some(posted))
     throw Error("Matching message in recent Dot history. Verify before sending.");
   io.write("\x1b[200~" + text + "\x1b[201~");
-  await until(() => (dotScreen(io.lines())?.editor === "› " + text ? true : undefined), 2500);
+  // The CLI temporarily hides its Dot status while rendering pasted input.
+  // Wait for the complete identity and draft before considering Enter.
+  await until(
+    () => (dotScreen(io.lines())?.editor === "› " + text ? true : undefined),
+    10000,
+    "Dot status and the exact draft",
+  );
   if (!(await active())) throw Error("Session changed");
   const ready = dotScreen(io.lines());
   if (

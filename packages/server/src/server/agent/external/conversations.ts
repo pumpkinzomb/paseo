@@ -8,7 +8,7 @@ import type { BrowserToolsBroker } from "../../browser-tools/broker.js";
 import { withCodexRpc, codexMessage } from "./transports.js";
 import { transact } from "./registry.js";
 
-import type { nativeChats } from "./native-conversations.js";
+import { isLocalDot, type nativeChats } from "./native-conversations.js";
 export interface ConversationContext {
   native?: ReturnType<typeof nativeChats>;
   broker?: Pick<BrowserToolsBroker, "execute"> | null;
@@ -179,6 +179,7 @@ async function webAction(ctx: ConversationContext, c: Choice, message?: string) 
 }
 
 export function nativeSite(url: string) {
+  if (isLocalDot(url)) return "dot";
   return url === "https://claude.ai/messages" || url === "https://claude.ai/messages/"
     ? "duet"
     : site(url);

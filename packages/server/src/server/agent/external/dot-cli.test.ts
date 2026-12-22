@@ -57,3 +57,28 @@ test("unknown session ids cannot start a new terminal", async () => {
   );
   expect(open).not.toHaveBeenCalled();
 });
+
+test("waits for Dot status to return after a paste before pressing Enter", async () => {
+  vi.useFakeTimers();
+  try {
+    const { io, lines, writes } = fixture();
+    const write = io.write;
+    io.write = (data) => {
+      write(data);
+      if (!data.startsWith("\x1b[200~")) return;
+      const footer = lines[4];
+      lines[4] = "  ⌃/ to switch · ⌃c to close";
+      setTimeout(() => {
+        lines[4] = footer;
+      }, 3500);
+    };
+    const result = submitDot(io, "sunny", "hello", active);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(writes).not.toContain("\r");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await result).toEqual({ state: "accepted" });
+    expect(writes.filter((w) => w === "\r")).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
