@@ -1,3 +1,4 @@
+import { dotAction, dotRoute } from "./dot-events.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
@@ -20,6 +21,7 @@ interface Choice {
   address: string;
   browserId?: string;
   native?: boolean;
+  events?: boolean;
   writable?: boolean;
 }
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -179,8 +181,8 @@ export function nativeSite(url: string) {
     ? "duet"
     : site(url);
 }
-async function nativeChoices(ctx?: ConversationContext): Promise<Choice[]> {
-  const list = (await ctx?.native?.list()) ?? [];
+async function nativeChoices(ctx?: ConversationContext, scope?: "dot" | "duet"): Promise<Choice[]> {
+  const list = (await ctx?.native?.list(scope)) ?? [];
   return list.flatMap((item) => {
     const provider = nativeSite(item.address);
     return provider
@@ -197,11 +199,14 @@ export async function nativeList(ctx?: ConversationContext) {
   }));
 }
 async function appAction(
+  home: string,
   ctx: ConversationContext,
   c: Choice,
   active: () => Promise<boolean>,
   text?: string,
+  requestId?: string,
 ) {
+  if (c.events) return dotAction(home, c.address, active, text, requestId);
   if (c.native && ctx.native) return ctx.native.act(c.address, active, text);
   return webAction(ctx, c, text);
 }
@@ -237,6 +242,59 @@ async function connectNative(
     }),
   };
 }
+async function discoverChoices(
+  ctx: ConversationContext,
+  input: { action: string; nativeApp?: string; conversationId?: string },
+) {
+  const address = "https://claude.ai/messages";
+  const duetId = idFor({
+    provider: "duet",
+    address,
+    title: "",
+    native: true,
+    browserId: "native:" + address,
+  });
+  const duetOnly =
+    input.action === "conversations" ? input.nativeApp === "duet" : input.conversationId === duetId;
+  if (duetOnly) return { choices: await nativeChoices(ctx, "duet"), availability: {} };
+  const dotOnly =
+    input.action === "conversations"
+      ? input.nativeApp === "dot"
+      : input.conversationId &&
+        ctx.native?.hasDot(
+          (url) =>
+            idFor({ provider: "dot", address: url, title: "", browserId: "native:" + url }) ===
+            input.conversationId,
+        );
+  if (dotOnly) return { choices: await nativeChoices(ctx, "dot"), availability: {} };
+  const [web, codex] = await Promise.allSettled([webChoices(ctx), codexChoices(ctx.codexSocket)]);
+  const choices = [
+    ...(await nativeChoices(ctx)),
+    ...(web.status === "fulfilled" ? web.value : []),
+    ...(codex.status === "fulfilled" ? codex.value : []),
+  ];
+  return {
+    choices,
+    availability: {
+      webAvailable: web.status === "fulfilled",
+      codexAvailable: codex.status === "fulfilled",
+    },
+  };
+}
+
+async function allChoices(
+  home: string,
+  ctx: ConversationContext,
+  input: Parameters<typeof discoverChoices>[1],
+) {
+  const events = input.nativeApp && input.nativeApp !== "dot" ? undefined : await dotRoute(home);
+  const direct = events && input.conversationId === idFor(events);
+  const { choices, availability } = direct
+    ? { choices: [] as Choice[], availability: {} }
+    : await discoverChoices(ctx, input);
+  if (events) choices.push(events);
+  return { choices, availability };
+}
 export async function conversationAction(
   home: string,
   ctx: ConversationContext,
@@ -252,23 +310,18 @@ export async function conversationAction(
   if (input.action === "connect_native") {
     return connectNative(ctx, input.nativeApp, active);
   }
-  const [web, codex] = await Promise.allSettled([webChoices(ctx), codexChoices(ctx.codexSocket)]);
-  const choices = [
-    ...(await nativeChoices(ctx)),
-    ...(web.status === "fulfilled" ? web.value : []),
-    ...(codex.status === "fulfilled" ? codex.value : []),
-  ];
+  const { choices, availability } = await allChoices(home, ctx, input);
   if (!(await active())) throw Error("Coordinator changed");
   if (input.action === "conversations")
     return {
       untrustedConversations: choices.map((c) => ({
         provider: c.provider,
         title: c.title,
+        ...(c.events ? { transport: "mcp-events", writable: true } : {}),
         ...(c.native ? { transport: "native", writable: c.writable } : {}),
         conversationId: idFor(c),
       })),
-      webAvailable: web.status === "fulfilled",
-      codexAvailable: codex.status === "fulfilled",
+      ...availability,
     };
   const c = choices.find((x) => idFor(x) === input.conversationId);
   if (!c) throw Error("Refresh conversations and select an available thread");
@@ -281,7 +334,7 @@ export async function conversationAction(
     const untrustedHistory =
       c.provider === "codex"
         ? await codexRead(c.address, ctx.codexSocket)
-        : await appAction(ctx, c, active);
+        : await appAction(home, ctx, c, active);
     if (!(await active())) throw Error("Coordinator changed");
     return { untrustedHistory };
   }
@@ -330,7 +383,7 @@ export async function conversationAction(
             ),
           ctx.codexSocket,
         )
-      : await appAction(ctx, c, active, text);
+      : await appAction(home, ctx, c, active, text, requestId);
   transact(home, (db) =>
     db.prepare("UPDATE conversation_sends SET state=? WHERE id=?").run(receipt.state, requestId),
   );

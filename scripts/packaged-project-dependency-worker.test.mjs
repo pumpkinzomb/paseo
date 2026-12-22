@@ -33,11 +33,15 @@ test("default task placement does not exempt other host protection paths", async
     const stat = await fs.lstat(root);
     const preparationId = `fixture-${index}`;
     const file = path.join(contextDirectory, preparationId + ".json");
-    await fs.writeFile(file, JSON.stringify({
-      preparation: { preparationId, root, rootDev: stat.dev, rootIno: stat.ino },
-      recipe: { donor: { id: "fixture" } },
-      protectedRoots: protectWorkspaceParent ? [home, path.dirname(root)] : [home],
-    }), { mode: 0o600 });
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        preparation: { preparationId, root, rootDev: stat.dev, rootIno: stat.ino },
+        recipe: { donor: { id: "fixture" } },
+        protectedRoots: protectWorkspaceParent ? [home, path.dirname(root)] : [home],
+      }),
+      { mode: 0o600 },
+    );
     await assert.rejects(prepareProjectDependencies(file), /Task overlaps protected host data/);
     assert.deepEqual(await fs.readdir(root), []);
   }
@@ -224,6 +228,29 @@ async function provePhysicalPreparation(f, workerResult) {
     code: "ENOENT",
   });
 }
+
+test(
+  "signed Helper loads the automatic donor from app.asar",
+  {
+    ...testOptions,
+    skip: !eligible || mode !== "packaged",
+  },
+  async (t) => {
+    const { helper, worker } = signedAppPaths();
+    const home = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), prefix));
+    t.after(() => fs.rm(home, { recursive: true, force: true }));
+    const entry = path.join(path.dirname(worker), "automatic-project-dependency-donor.mjs");
+    execFileSync(
+      helper,
+      [
+        "-e",
+        'import(process.argv[1]).then(m=>require("node:assert/strict").equal(typeof m.automaticProjectDependencyDonor,"function")).catch(e=>{console.error(e);process.exitCode=1})',
+        entry,
+      ],
+      { cwd: home, env: toolEnvironment(home), timeout: 15000, stdio: "pipe" },
+    );
+  },
+);
 
 test(
   "exact signed Electron Helper accepts its own old virtual ASAR protection without weakening physical preparation",

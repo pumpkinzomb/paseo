@@ -4,6 +4,7 @@ const snapshot = z.object({
   address: z.string(),
   title: z.string(),
   controlAllowed: z.boolean(),
+  minimized: z.boolean().optional(),
   controls: z.array(
     z.object({
       role: z.string(),
@@ -23,6 +24,7 @@ interface Route {
   writable: boolean;
   busy: boolean;
 }
+const reuseScope = (target: string) => (target === "dot" ? "dot" : undefined);
 const sessions = new WeakMap<object, Map<string, Route>>();
 const requiresTarget = (target?: string, pin?: string) => !target && !!pin;
 const paused = new WeakMap<object, string>();
@@ -56,35 +58,52 @@ export function nativeChats(
   };
   async function refreshClaude(
     start: boolean,
+    duetOnly = false,
   ): Promise<Array<{ address: string; title: string; writable: boolean }>> {
     if (!pin) throw Error("Missing coordinator");
     const existing = app();
     if (existing?.busy) throw Error("Claude app busy");
     const state = existing ?? {
       pin,
-      broker: appBroker(pin, !start),
+      broker: appBroker(pin, !start, duetOnly),
       busy: false,
       entries: new Map(),
     };
     claudeSessions.set(owner, state);
     state.busy = true;
     try {
-      const data = await state.broker(owner, { action: existing ? "windows" : "start" });
+      const data = await state.broker(
+        owner,
+        { action: existing ? "windows" : "start" },
+        undefined,
+        false,
+        duetOnly,
+        start && !duetOnly,
+      );
       if (data.paused === true) {
-        paused.set(owner, pin);
+        if (data.explicitPause === true) paused.set(owner, pin);
         claudeSessions.delete(owner);
         return [];
       }
-      const { chats } = catalog.parse(data);
+      const catalogRows = catalog.parse(data).chats;
+      const chats = duetOnly
+        ? catalogRows.filter((item) => item.address === "https://claude.ai/messages")
+        : catalogRows;
       paused.delete(owner);
-      state.entries = new Map(chats.map((item) => [item.address, item]));
-      return chats.map(({ address, title }) => ({ address, title, writable: true }));
+      if (!duetOnly) state.entries.clear();
+      else state.entries.delete("https://claude.ai/messages");
+      for (const item of chats) state.entries.set(item.address, item);
+      return chats.map(({ address, title }) => ({
+        address,
+        title,
+        writable: data.minimized !== true,
+      }));
     } catch (error) {
       claudeSessions.delete(owner);
       await state.broker(owner, { action: "stop" }).catch(() => undefined);
       // A restarted app may leave a dead broker. Reopen only the catalog, never a write.
-      if (existing) return refreshClaude(start);
-      if (start) throw error;
+      if (existing) return refreshClaude(start, duetOnly);
+      if (start || duetOnly) throw error;
       return [];
     } finally {
       state.busy = false;
@@ -109,7 +128,7 @@ export function nativeChats(
     if (requiresTarget(target, pin)) throw Error("Specify nativeApp claude, duet, chatgpt or dot");
     if (["claude", "duet"].includes(target ?? "")) {
       if (pin) {
-        const entries = await refreshClaude(true);
+        const entries = await refreshClaude(true, target === "duet");
         if (!(await active())) throw Error("Coordinator changed");
         if (target === "claude" && entries.length)
           return { scope: "claude-app" as const, count: entries.length };
@@ -120,8 +139,8 @@ export function nativeChats(
       }
       if (open === chatWindowBroker) throw Error("Missing active coordinator anchor");
     }
-    if (target && ["dot", "duet"].includes(target)) {
-      const linked = (await list()).filter((item) => valid(item.address));
+    if (target === "dot" || target === "duet") {
+      const linked = (await list(reuseScope(target))).filter((item) => valid(item.address));
       if (linked.length === 1 && (await active())) return linked[0].address;
     }
     if (routes.size >= 8) throw Error("Disconnect an old chat first");
@@ -147,13 +166,18 @@ export function nativeChats(
   async function inspect(route: Route) {
     const s = snapshot.parse(await route.broker(owner, { action: "snapshot" }));
     if (s.address !== route.address) throw Error("Conversation changed");
+
+    route.writable = s.controlAllowed && !s.minimized;
     return s.controls;
   }
-  async function list() {
+  async function list(scope?: "duet" | "dot") {
+    const duetOnly = scope === "duet";
     const restore = pin && !claudeSessions.has(owner) && paused.get(owner) !== pin;
-    const result = app() || restore ? await refreshClaude(false) : [];
+    const result =
+      scope !== "dot" && (app() || restore) ? await refreshClaude(false, duetOnly) : [];
     for (const r of routes.values()) {
-      if (r.busy) continue;
+      if (scope === "dot" && !r.address.startsWith("https://chatgpt.com/dots/")) continue;
+      if (r.busy || (duetOnly && r.address !== "https://claude.ai/messages")) continue;
       r.busy = true;
       try {
         await inspect(r);
@@ -197,6 +221,8 @@ export function nativeChats(
   async function perform(r: Route, active: Active, text?: string) {
     const controls = await inspect(r);
     if (!(await active())) throw Error("Coordinator changed");
+    if (!text && !controls.some((c) => c.role === "AXStaticText" && c.text.trim()))
+      throw Error("Conversation text unavailable. The app may be minimized or still loading.");
     if (!text)
       return {
         state: "read",
@@ -243,5 +269,10 @@ export function nativeChats(
     if (!route || route.busy) throw Error("Refresh connected conversations");
     await close(route);
   }
-  return { connect, list, act, disconnect };
+  function hasDot(matches: (address: string) => boolean) {
+    return Array.from(routes.keys()).some(
+      (address) => address.startsWith("https://chatgpt.com/dots/") && matches(address),
+    );
+  }
+  return { connect, list, act, disconnect, hasDot };
 }

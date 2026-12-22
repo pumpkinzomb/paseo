@@ -1,3 +1,4 @@
+import { dotRoute } from "./dot-events.js";
 import { relayFor, viaTincan } from "./tincan.js";
 import {
   nativeList,
@@ -117,10 +118,11 @@ async function listRoutes(
   const { targets, messages } = transact(home, (db) => snapshot(home, db));
   return {
     ...tabs,
+    dotEvents: (await dotRoute(home)) ? "subscribed" : "not_connected",
     codex,
     native,
     guidance:
-      "targets are saved routes only. codex counts recent sessions including inactive ones. Use conversations for IDs. direct lists open shared Dot/Duet pages, not proof of login. Use message with an exact, user-identified conversationId. Use conversations for connected native sessions. Use connect_native nativeApp claude or duet to link or restore the Claude app and enumerate its sidebar, independent of desktop control. Dot and ChatGPT link individual chats. Never infer a recipient from a title or retry an unconfirmed send.",
+      "targets are saved routes only. codex counts recent sessions including inactive ones. Use conversations for IDs. direct lists open shared Dot/Duet pages, not proof of login. Use message with an exact, user-identified conversationId. Use conversations for connected native sessions. Use connect_native nativeApp duet for personal Duet directly. Only use nativeApp claude to enumerate general Claude chats. For Dot use conversations nativeApp dot. Prefer an explicitly paired mcp-events route for new instructions. This includes only Neko exchanges, not earlier DMs. accepted is webhook acceptance only. Read to verify answered. Never switch destinations automatically. Never infer a recipient from a title or retry an unconfirmed send.",
     targets: targets.map((item) => ({
       id: item.id,
       name: item.name,

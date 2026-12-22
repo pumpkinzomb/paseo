@@ -210,4 +210,18 @@ Claude, Codex, OpenCode, Cursor가 인증된 내장 MCP 도구의 요청을 발�
 
 Codex, Claude 및 새로 추가하는 대화 연결은 경과 시간만으로 만료시키지 않는다. 이 기준은 병합 시에도 유지한다. 개별 요청의 응답 대기 시간과 연결 수명은 별개다.
 
-맥 전체 제어와 별도로 `external_agent connect_native`에서 `nativeApp=claude` 또는 `duet`을 지정하면 Claude 앱의 사이드바 대화와 개인 Duet을 함께 연결한다. 최초 허용 후 시간 제한은 없다. 재시작 후 같은 코디네이터의 목록 조회 시 연결을 복구하며, 메시지를 다시 보내지 않는다. 중지 또는 `disconnect_native`는 자동 복구를 멈춘다. 허용 해제 후에는 다시 동의해야 한다. ChatGPT와 Dot은 선택한 창의 대화 한 개를 대화가 바뀌거나 사용자가 중지할 때까지 공유한다. 창 제목만으로 자동 전송하지 않는다. `list`의 `native` 목록과 `conversations`의 대화 ID로 `read`, `message`, `disconnect_native`를 사용한다. 읽기는 현재 표시된 접근성 문구로 한정된다. `clicked`는 버튼 조작만 확인한 상태다. 전송 뒤 같은 대화에서 답장을 확인한다.
+개인 Duet은 `external_agent connect_native`에서 `nativeApp=duet`을 지정하고 반환된 대화 ID로 바로 읽는다. `conversations nativeApp=duet`은 일반 세션을 열거하지 않는다. Claude 앱에 열린 Duet은 최소화된 상태에서도 접근성 문구만 읽고 입력하거나 창을 복원하지 않는다. 일반 대화 목록이 필요할 때만 `nativeApp=claude`로 연결한다. 최초 허용 후 시간 제한은 없다. 재시작 후 같은 코디네이터의 목록 조회 시 연결을 복구하며, 메시지를 다시 보내지 않는다. 중지 또는 `disconnect_native`는 자동 복구를 멈춘다. 허용 해제 후에는 다시 동의해야 한다. ChatGPT와 Dot은 선택한 창의 대화 한 개를 대화가 바뀌거나 사용자가 중지할 때까지 공유한다. 창 제목만으로 자동 전송하지 않는다. `list`의 `native` 목록과 `conversations`의 대화 ID로 `read`, `message`, `disconnect_native`를 사용한다. 읽기는 현재 표시된 접근성 문구로 한정된다. `clicked`는 버튼 조작만 확인한 상태다. 전송 뒤 같은 대화에서 답장을 확인한다.
+
+개인 Dot 조회는 `conversations nativeApp=dot`으로 연결된 네이티브 창만 확인한다. ChatGPT가 앱 공통 주소(`index.html`)만 노출하면 `dot_app_shell`로 구분한다. 창 제목이나 사이드바 링크로 대화 대상을 추측하지 않는다. 최소화된 창은 주소와 본문이 확인될 때 읽기만 가능하다. 빈 본문은 연결을 유지하고 나중에 다시 조회할 수 있다.
+
+### Dot의 공식 MCP 이벤트 연결
+
+개인 Dot으로 새 요청을 보내고 그 답을 받는 선택형 연결이다. 일반 Codex 세션이나 과거 Dot DM을 가져오지 않는다. [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)와 [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)을 사용한다. Beeper 설치, 브라우저 쿠키, ChatGPT 앱 창이 필요 없다.
+
+1. Node 22.20 이상과 저장소 의존성을 준비하고 저장소 루트에서 `node --import tsx packages/server/scripts/neko-dot.ts "$PASEO_HOME"`을 실행한다. 코디네이터를 실행하는 데몬과 같은 전용 홈을 지정한다. 운영 중에는 프로세스를 유지한다. 앱 설치만으로 이 프로세스가 시작되지는 않는다.
+2. 본인만 쓸 수 있는 OpenAI 터널에 `http://127.0.0.1:18761/mcp` 하나만 연결한다. 이 서버는 별도 사용자 로그인을 구현하지 않는다. 공개 인터넷이나 공유 워크스페이스에 노출하지 않는다. 터널 키는 터널 프로세스만 사용한다.
+3. ChatGPT 플러그인 설정에서 해당 터널로 개인 연결을 만든다. 개인 Dot에서 `neko.request` 구독을 요청하고 인수 `pair`에 이 호스트의 `external-agents-v1/dot-pair` 값을 직접 넣는다. 코드를 로그나 프로젝트에 남기지 않는다. 이벤트마다 request_id로 get_neko_request를 호출하고 결과는 같은 request_id와 text로 reply_to_neko에 한 번 반환하도록 지정한다.
+4. 코디네이터의 `external_agent conversations nativeApp=dot` 결과에서 `transport=mcp-events`를 확인한다. 명시적인 사용자 지시를 받으면 반환된 conversationId와 새 UUID requestId로 message를 한 번 호출한다. accepted는 웹훅 접수에 해당한다. read에서 해당 ID의 상태가 answered인지 확인한다. 불확실하면 재발송하지 않는다.
+5. 구독을 해제하면 경로가 사라진다. 연결이 만료되면 같은 Dot에서 재구독한다. 외부 발송은 예약하거나 재시도하지 않는다. 최근 요청과 답은 로컬 dot-events.sqlite에 저장하고 다음 요청이 들어올 때 7일을 넘긴 기록을 정리한다. MCP 도구는 요청 번호로 24시간 이내 건에만 응답한다. 과거 DM과 다른 프로젝트의 도구는 제공하지 않는다.
+
+검증할 때는 두 앱의 창을 닫아도 Dot 요청을 한 번만 수신하고 같은 ID로 답이 오는지 확인한다. 로컬 테스트가 통과해도 계정 구독과 실제 송수신 확인은 별도다.

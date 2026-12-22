@@ -211,3 +211,152 @@ test("restores the app catalog after restart without typing, respects pause and 
   expect(await session().list()).toEqual([]);
   expect(actions.every((a) => ["start", "windows", "stop"].includes(a))).toBe(true);
 });
+
+test("personal Duet reads minimized text without enumerating the Claude sidebar or sending", async () => {
+  const home = await createTempDir("duet-direct-");
+  const address = "https://claude.ai/messages";
+  const other = "https://claude.ai/chat/" + randomUUID();
+  const actions: string[] = [];
+  let empty = false;
+  const native = nativeChats({}, undefined, "a".repeat(64), (_pin, _resume, direct) => {
+    expect(direct).toBe(true);
+    return async (_owner, input, _anchor, _pause, duetOnly) => {
+      actions.push(input.action);
+      if (input.action === "windows" || input.action === "start") {
+        expect(duetOnly).toBe(true);
+        return {
+          minimized: true,
+          chats: [
+            { address, ref: randomUUID(), title: "Duet" },
+            { address: other, ref: randomUUID(), title: "unrelated" },
+          ],
+        };
+      }
+      if (input.action === "select") return { address };
+      return {
+        address,
+        title: "Duet",
+        minimized: true,
+        controlAllowed: false,
+        controls: empty
+          ? []
+          : [
+              { role: "AXStaticText", text: "reply", ref: "text" },
+              { role: "AXTextArea", canFill: true, text: "", ref: "editor" },
+            ],
+      };
+    };
+  });
+  const run = (input: Parameters<typeof externalAgent>[1]) =>
+    externalAgent(home, input, createTestLogger(), async () => true, undefined, {
+      agentId: "sunny",
+      native,
+    });
+  const linked = await run({ action: "connect_native", nativeApp: "duet" });
+  if (!("conversationId" in linked) || !linked.conversationId) throw Error("Missing Duet");
+  const { conversationId } = linked;
+  const listing = await run({ action: "conversations", nativeApp: "duet" });
+  expect(listing).toMatchObject({
+    untrustedConversations: [{ provider: "duet", writable: false, conversationId }],
+  });
+  expect(JSON.stringify(listing)).not.toContain("unrelated");
+  expect(await run({ action: "read", conversationId })).toMatchObject({
+    untrustedHistory: { untrustedVisibleText: ["reply"] },
+  });
+  expect(await native.act(address, async () => true, "draft")).toMatchObject({ state: "not_sent" });
+  expect(actions).not.toContain("fill");
+  empty = true;
+  await expect(run({ action: "read", conversationId })).rejects.toThrow(/minimized/);
+});
+
+test("Dot only uses its own window, keeps a minimized route and detects replacement", async () => {
+  const home = await createTempDir("dot-window-");
+  let address = "https://chatgpt.com/dots/dot_12345678";
+  let empty = false;
+  const actions: string[] = [];
+  const native = nativeChats(
+    {},
+    () => async (_, input) => {
+      actions.push(input.action);
+      return {
+        address,
+        title: "Dot",
+        controlAllowed: true,
+        minimized: true,
+        controls: empty
+          ? []
+          : [
+              { role: "AXStaticText", ref: "a", text: "reply" },
+              { role: "AXTextArea", ref: "b", text: "", canFill: true },
+            ],
+      };
+    },
+    "1".repeat(64),
+    () => {
+      throw Error("Unexpected Claude launch");
+    },
+  );
+  const run = (input: Parameters<typeof externalAgent>[1]) =>
+    externalAgent(home, input, createTestLogger(), async () => true, undefined, {
+      native,
+      agentId: "sunny",
+    });
+  const result = await run({ action: "connect_native", nativeApp: "dot" });
+  if (!("conversationId" in result) || !result.conversationId) throw Error("Missing Dot");
+  const { conversationId } = result;
+  expect(await run({ action: "conversations", nativeApp: "dot" })).toMatchObject({
+    untrustedConversations: [{ conversationId, writable: false }],
+  });
+  empty = true;
+  await expect(run({ action: "read", conversationId })).rejects.toThrow(/minimized/);
+  empty = false;
+  expect(await run({ action: "read", conversationId })).toMatchObject({
+    untrustedHistory: { untrustedVisibleText: ["reply"] },
+  });
+  expect(await native.act(address, async () => true, "test")).toMatchObject({ state: "not_sent" });
+  address = "https://chatgpt.com/dots/dot_98765432";
+  await expect(run({ action: "read", conversationId })).rejects.toThrow(/Refresh/);
+  expect(actions).not.toContain("fill");
+  expect(actions).not.toContain("press");
+});
+test.each(["dot", "duet"] as const)(
+  "missing %s window never falls back to another app",
+  async (target) => {
+    const actions: string[] = [];
+    const fail = async (_: unknown, input: { action: string }) => {
+      actions.push(input.action);
+      throw Error("native_window_missing");
+    };
+    const native = nativeChats(
+      {},
+      () => fail,
+      "a".repeat(64),
+      () => fail,
+    );
+    await expect(
+      native.connect(
+        () => true,
+        async () => true,
+        target,
+      ),
+    ).rejects.toThrow("native_window_missing");
+    expect(actions).toEqual(["start", "stop"]);
+  },
+);
+
+test.each([true, false])(
+  "Duet resume respects explicit pause=%s in the same session",
+  async (explicitPause) => {
+    let attempts = 0;
+    const native = nativeChats({}, undefined, "a".repeat(64), () => async () => {
+      attempts++;
+      if (attempts === 1) return { paused: true, explicitPause };
+      return {
+        chats: [{ address: "https://claude.ai/messages", title: "Duet", ref: randomUUID() }],
+      };
+    });
+    expect(await native.list("duet")).toEqual([]);
+    expect(await native.list("duet")).toHaveLength(explicitPause ? 0 : 1);
+    expect(attempts).toBe(explicitPause ? 1 : 2);
+  },
+);

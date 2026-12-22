@@ -26,6 +26,7 @@ const tests = [
   "workspace-task-finalization",
   "agent/tools/tool-recovery",
   "agent/external/external",
+  "agent/external/dot-events",
   "agent/external/native-conversations",
   "agent/external/conversations.browser",
   "authorization/index",
@@ -106,6 +107,13 @@ if (process.platform === "darwin") {
     console.warn("Codex CLI unavailable. Native macOS sandbox test skipped.");
   else throw Error("Installed Codex CLI failed its version check");
 }
+const runtimeTest = spawnSync(
+  process.execPath,
+  ["--test", fileURLToPath(new URL("./managed-dependency-package.test.mjs", import.meta.url))],
+  { env, stdio: "inherit" },
+);
+if (runtimeTest.error) throw runtimeTest.error;
+if (runtimeTest.status !== 0) process.exit(runtimeTest.status ?? 1);
 const result = spawnSync(
   process.execPath,
   [vitest, "run", "--fileParallelism", "--maxWorkers=3", ...tests],
