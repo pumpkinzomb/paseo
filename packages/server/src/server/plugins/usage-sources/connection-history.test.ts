@@ -1,17 +1,12 @@
 import { expect, test, vi } from "vitest";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, unlink, writeFile } from "node:fs/promises";
+import { createTempDir } from "../../../test-utils/temp-dir.js";
 import { join } from "node:path";
 import { UsageSourceRegistry } from "./index.js";
 import { UsageConnectionHistory, hasLegacyClaudeConnection } from "./connection-history.js";
 
 async function fixture(run: (root: string) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), "usage-connection-history-"));
-  try {
-    await run(root);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  await run(await createTempDir("usage-connection-history-"));
 }
 
 function registry(
@@ -111,7 +106,7 @@ test("legacy Claude OAuth metadata bootstraps only a source marker for existing 
     });
     expect((await previous.r.listReports())[0]?.id).toBe("claude:$source");
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ version: 1, sources: ["claude"] });
-    await rm(metadata);
+    await unlink(metadata);
     expect((await registry(file).r.listReports())[0]?.id).toBe("claude:$source");
     expect(await hasLegacyClaudeConnection(metadata)).toBe(false);
     await writeFile(metadata, JSON.stringify({ hasCompletedOnboarding: true }));
@@ -139,5 +134,12 @@ test("concurrent discoveries retain every source and corrupt history is never ov
     await expect(broken.has("claude")).rejects.toThrow();
     await expect(broken.remember("claude")).rejects.toThrow();
     expect(await readFile(file, "utf8")).toBe("invalid history");
+    await writeFile(file, JSON.stringify({ version: 1, sources: ["codex"] }));
+    expect(await broken.has("codex")).toBe(true);
+    await broken.remember("claude");
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+      version: 1,
+      sources: ["claude", "codex"],
+    });
   });
 });

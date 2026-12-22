@@ -305,6 +305,7 @@ export interface PaseoToolHostDependencies {
   ensureTaskDependencies?: (
     agentId: string,
     signal?: AbortSignal,
+    recheck?: boolean,
   ) => Promise<import("../../autonomous-task-dependencies.js").AutonomousTaskDependencyResult>;
   inspectAcceptedOutputs?: (
     workspaceId: string,
@@ -2537,10 +2538,11 @@ function createToolCatalog(
       {
         title: "Ensure dependencies for this task",
         description:
-          "Prepare your own registered task checkout. Any active lead or coordinator can target another task worker by agentId, adding serverId for a connected host. Joins in-flight setup, then makes at most one native retry using the verified project donor or the pinned pnpm path or another supported offline recipe. For nested_project, check the assigned package directory and verify local dependencies there before installing anything. Never retry setup at the repository root for this case. If preparing, do source-only work or check once after progress; if blocked, preserve the files, report the specific reason once, and do not retry in a loop or ask another agent to reopen the same task.",
+          "Prepare your own registered task checkout. Any active lead or coordinator can target another task worker by agentId, adding serverId for a connected host. Joins in-flight setup, then makes at most one native retry using the verified project donor or the pinned pnpm path or another supported offline recipe. After correcting a reported pre-install failure, set recheck=true once to revalidate it on the same host. For nested_project, check the assigned package directory and verify local dependencies there before installing anything. Never retry setup at the repository root for this case. If preparing, do source-only work or check once after progress; if blocked, preserve the files, report the specific reason once, and do not retry in a loop or ask another agent to reopen the same task.",
         inputSchema: z.strictObject({
           agentId: z.string().uuid().optional(),
           serverId: z.string().min(1).optional(),
+          recheck: z.boolean().optional(),
         }),
         outputSchema: {
           status: z.enum(["ready", "preparing", "blocked"]),
@@ -2548,7 +2550,7 @@ function createToolCatalog(
           error: z.string().nullable(),
         },
       },
-      async ({ agentId, serverId }, context) => {
+      async ({ agentId, serverId, recheck }, context) => {
         const caller = resolveCallerAgent();
         if (
           !caller ||
@@ -2567,8 +2569,12 @@ function createToolCatalog(
         });
         const result =
           serverId && remote && agentId
-            ? await manageRemoteTask(serverId, { kind: "dependencies", agentId }, context.signal)
-            : await options.ensureTaskDependencies(agentId ?? caller.id, context.signal);
+            ? await manageRemoteTask(
+                serverId,
+                { kind: "dependencies", agentId, ...(recheck ? { recheck: true } : {}) },
+                context.signal,
+              )
+            : await options.ensureTaskDependencies(agentId ?? caller.id, context.signal, recheck);
         return {
           content: [{ type: "text", text: JSON.stringify(result) }],
           structuredContent: result,

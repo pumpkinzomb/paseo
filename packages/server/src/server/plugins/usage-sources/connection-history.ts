@@ -29,7 +29,11 @@ export class UsageConnectionHistory implements UsageConnectionStore {
         // Never replace an unreadable/corrupt history with an empty snapshot.
         throw error;
       }
-    })());
+    })().catch((error) => {
+      // Preserve the unreadable file but allow a later read after repair.
+      this.loaded = undefined;
+      throw error;
+    }));
   }
 
   async has(id: string): Promise<boolean> {

@@ -4643,7 +4643,11 @@ export const WorkspaceTaskCompletionSchema = z.object({
 });
 export type WorkspaceTaskCompletion = z.infer<typeof WorkspaceTaskCompletionSchema>;
 export const ManagedTaskOperationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("dependencies"), agentId: z.string().uuid() }),
+  z.strictObject({
+    kind: z.literal("dependencies"),
+    agentId: z.string().uuid(),
+    recheck: z.boolean().optional(),
+  }),
   z.strictObject({
     kind: z.literal("inspect"),
     workspaceId: z.string().min(1),

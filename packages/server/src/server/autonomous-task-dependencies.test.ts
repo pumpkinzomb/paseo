@@ -485,3 +485,62 @@ it("does not reopen issued preparation or retry an unchanged host after failure"
   ).toMatchObject({ code: "setup_unavailable" });
   expect(f.options.prepare).toHaveBeenCalledTimes(1);
 });
+
+it.each(["setup_unavailable", "prior_tree", "donor_invalid", "disk_reserve", "recipe_unavailable"])(
+  "rechecks %s after repair on the same host only on explicit request",
+  async (code) => {
+    const f = await fixture();
+    const error =
+      code === "setup_unavailable"
+        ? new Error("old setup")
+        : new TaskDependencySetupError(
+            code as "prior_tree" | "donor_invalid" | "disk_reserve" | "recipe_unavailable",
+            "old setup",
+          );
+    const options = { ...f.options, setupVersion: "unchanged" };
+    f.options.prepare.mockRejectedValueOnce(error);
+    const failed = await ensureAutonomousTaskDependencies(options);
+    expect(failed).toMatchObject({ status: "blocked", code });
+    expect(await ensureAutonomousTaskDependencies(options)).toEqual(failed);
+    expect(f.options.prepare).toHaveBeenCalledTimes(1);
+    expect(await ensureAutonomousTaskDependencies({ ...options, recheck: true })).toMatchObject({
+      status: "ready",
+    });
+    expect(f.options.prepare).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("never retries the new failure in a recheck or spends another attempt for its waiter", async () => {
+  const f = await staleSetup();
+  const options = { ...f.options, recheck: true };
+  f.options.prepare.mockRejectedValue(
+    new TaskDependencySetupError("donor_invalid", "cache still empty"),
+  );
+  const results = await Promise.all([
+    ensureAutonomousTaskDependencies(options),
+    ensureAutonomousTaskDependencies(options),
+  ]);
+  expect(results.map((r) => r.code)).toEqual(["donor_invalid", "donor_invalid"]);
+  expect(f.options.prepare).toHaveBeenCalledTimes(1);
+});
+
+it("preserves interrupted and writer-owned attempts even with explicit recheck", async () => {
+  const f = await staleSetup();
+  const options = { ...f.options, recheck: true };
+  await f.registry.update(f.workspaceId, (row) => ({
+    ...row,
+    managedDependencyPreparation: { ...f.prep, writerState: "unknown" },
+  }));
+  expect(await ensureAutonomousTaskDependencies(options)).toMatchObject({
+    code: "writer_unconfirmed",
+  });
+  await f.registry.update(f.workspaceId, (row) => ({
+    ...row,
+    managedDependencyPreparation: undefined,
+    autonomousDependencyRecovery: { attemptId: randomUUID(), startedAt: new Date().toISOString() },
+  }));
+  expect(await ensureAutonomousTaskDependencies(options)).toMatchObject({
+    code: "autonomous_retry_interrupted",
+  });
+  expect(f.options.prepare).not.toHaveBeenCalled();
+});

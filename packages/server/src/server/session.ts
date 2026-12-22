@@ -7701,7 +7701,7 @@ export class Session {
         case "dependencies": {
           if (!this.authorization.allowsPermission("workspace.write"))
             throw Error("Workspace write access required");
-          return this.ensureTaskDependencies(op.agentId);
+          return this.ensureTaskDependencies(op.agentId, undefined, op.recheck);
         }
         case "inspect":
           return {
@@ -13746,7 +13746,11 @@ export class Session {
   }
 
   /** The target is resolved on this host. No caller-supplied checkout path. */
-  public async ensureTaskDependencies(targetAgentId: string, signal?: AbortSignal) {
+  public async ensureTaskDependencies(
+    targetAgentId: string,
+    signal?: AbortSignal,
+    recheck?: boolean,
+  ) {
     // Signed desktop builds can replace the packaged scripts without changing semver.
     // Use the physical bundle metadata outside Electron's virtual asar filesystem.
     const bundle = fileURLToPath(import.meta.url).match(
@@ -13764,6 +13768,7 @@ export class Session {
       registry: this.workspaceRegistry,
       runtime: this.workspaceSetupRuntime,
       setupVersion,
+      recheck,
       recipeAuthority: (record) => this.taskRecipeAuthority(record, true),
       signal,
       refreshScope: async () => {

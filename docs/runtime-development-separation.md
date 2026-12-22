@@ -573,7 +573,14 @@ pnpm, other package managers, externally enrolled workspaces, custom installers,
 and missing offline packages require a separately reviewed preparation path.
 It does not change a project's lockfile or package manager.
 
-Stored project-mismatch or missing-recipe failures may be rechecked after the
-project's recipe authority changes. The server preserves issued preparations
-and existing dependency trees; it does not reset interrupted or unrelated
-failures or grant an unlimited retry loop.
+A host update allows one fresh check of a previous setup failure or missing
+setup module before a writer was issued. Changes to the project's recipe
+also allow a fresh check of project mismatches and missing recipes. After
+repairing a pre-install problem on the same host, call `ensure_task_dependencies`
+with `recheck: true` once. Concurrent requests join the running attempt.
+Interrupted claims, unconfirmed writers, existing trees and receipts stay
+protected.
+
+For `nested_project`, verify the selected task-local package's tools and lockfile.
+Follow that package's documented workflow when no managed receipt is required.
+A passing package check does not certify the entire checkout.
