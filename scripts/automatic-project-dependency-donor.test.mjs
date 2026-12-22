@@ -183,8 +183,8 @@ test("distinguishes independent nested pnpm projects from an unavailable worker 
     await fs.writeFile(path.join(dir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'");
   }
   f.commit();
-  await assert.rejects(
-    automaticProjectDependencyDonor(f, { install: () => assert.fail() }),
-    /Nested pnpm projects detected/,
-  );
+  await assert.rejects(automaticProjectDependencyDonor(f, { install: () => assert.fail() }), {
+    code: "nested_project",
+    message: /Nested pnpm projects detected.*verify existing local dependencies/,
+  });
 });

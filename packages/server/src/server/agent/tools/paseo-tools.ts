@@ -2537,7 +2537,7 @@ function createToolCatalog(
       {
         title: "Ensure dependencies for this task",
         description:
-          "Prepare your own registered task checkout. Any active lead or coordinator can target another task worker by agentId, adding serverId for a connected host. Joins in-flight setup, then makes at most one native retry using the verified project donor or the pinned pnpm path or another supported offline recipe. If preparing, do source-only work or check once after progress; if blocked, preserve the files, report the specific reason once, and do not retry in a loop or ask another agent to reopen the same task.",
+          "Prepare your own registered task checkout. Any active lead or coordinator can target another task worker by agentId, adding serverId for a connected host. Joins in-flight setup, then makes at most one native retry using the verified project donor or the pinned pnpm path or another supported offline recipe. For nested_project, check the assigned package directory and verify local dependencies there before installing anything. Never retry setup at the repository root for this case. If preparing, do source-only work or check once after progress; if blocked, preserve the files, report the specific reason once, and do not retry in a loop or ask another agent to reopen the same task.",
         inputSchema: z.strictObject({
           agentId: z.string().uuid().optional(),
           serverId: z.string().min(1).optional(),

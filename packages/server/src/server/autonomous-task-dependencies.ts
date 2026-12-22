@@ -73,6 +73,7 @@ interface EnsureOptions {
     error: string | null,
   ) => void;
   log?: (error: unknown) => void;
+  setupVersion?: string;
   maxWaitMs?: number;
   signal?: AbortSignal;
   recipeAuthority?: (record: PersistedWorkspaceRecord) => string | undefined;
@@ -80,6 +81,17 @@ interface EnsureOptions {
 
 function setupFailure(error: unknown): Blocked {
   if (error instanceof TaskDependencySetupError) return blocked(error.code, error.message);
+  if (
+    error instanceof Error &&
+    ["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"].includes(
+      (error as NodeJS.ErrnoException).code ?? "",
+    )
+  ) {
+    return blocked(
+      "setup_module_missing",
+      "Task dependency preparation: the host could not load a required setup module. Check the host installation and daemon logs before retrying.",
+    );
+  }
   const unavailable =
     "Task dependency preparation unavailable: register a verified project donor recipe before setup";
   if (error instanceof Error && error.message === unavailable)
@@ -134,7 +146,7 @@ async function checkCandidate(record: PersistedWorkspaceRecord, options: EnsureO
     if (await hasEntry(path.join(record.cwd, ".managed-dependency-setup.lock")))
       return writerFailure();
     if (
-      isObsoleteRecipeFailure(record, options.recipeAuthority?.(record)) &&
+      canRevalidateFailure(record, options) &&
       (await hasEntry(path.join(record.cwd, "node_modules")))
     )
       return blocked(
@@ -173,15 +185,25 @@ async function verifyPrepared(
   }
 }
 
-function isObsoleteRecipeFailure(record: PersistedWorkspaceRecord, authority?: string) {
+// A failed import may have happened before any writer was issued. Re-run the
+// normal preparation gate once after a host upgrade, including pre-version records.
+// Interrupted claims and issued writers must never be reopened by this path.
+function canRevalidateFailure(
+  record: PersistedWorkspaceRecord,
+  options: EnsureOptions,
+  authority = options.recipeAuthority?.(record),
+) {
   const recovery = record.autonomousDependencyRecovery;
+  if (!recovery?.failure || record.managedDependencyPreparation || record.externalOwnerTaskOrigin)
+    return false;
+  const code = recovery.failure.code;
+  if (code === "setup_unavailable" || code === "setup_module_missing") {
+    return Boolean(options.setupVersion && recovery.setupVersion !== options.setupVersion);
+  }
   return Boolean(
     authority &&
-    recovery?.failure &&
-    ["project_mismatch", "recipe_unavailable"].includes(recovery.failure.code) &&
-    recovery.recipeAuthority !== authority &&
-    !record.managedDependencyPreparation &&
-    !record.externalOwnerTaskOrigin,
+    ["project_mismatch", "recipe_unavailable", "nested_project"].includes(code) &&
+    recovery.recipeAuthority !== authority,
   );
 }
 
@@ -199,7 +221,7 @@ async function runRetry(
     if (
       !match(latest) ||
       finalizing(latest) ||
-      (latest.autonomousDependencyRecovery && !isObsoleteRecipeFailure(latest, authority)) ||
+      (latest.autonomousDependencyRecovery && !canRevalidateFailure(latest, options, authority)) ||
       latest.managedDependencyPreparation?.state === "prepared" ||
       writerUnconfirmed(latest)
     )
@@ -210,6 +232,7 @@ async function runRetry(
       autonomousDependencyRecovery: {
         attemptId,
         startedAt: new Date().toISOString(),
+        ...(options.setupVersion ? { setupVersion: options.setupVersion } : {}),
         ...(authority ? { recipeAuthority: authority } : {}),
       },
     };
@@ -302,8 +325,7 @@ export async function ensureAutonomousTaskDependencies(options: EnsureOptions): 
       return verifyPrepared(options, workspaceId, match);
     if (writerUnconfirmed(record)) return writerFailure();
     const persisted = persistedAutonomousDependencyFailure(record);
-    if (persisted && !isObsoleteRecipeFailure(record, options.recipeAuthority?.(record)))
-      return persisted;
+    if (persisted && !canRevalidateFailure(record, options)) return persisted;
     if (deadlineReached()) return preparing;
 
     // Scope and exact worktree registration must be checked before claiming work.

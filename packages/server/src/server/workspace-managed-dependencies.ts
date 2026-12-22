@@ -50,6 +50,7 @@ export type TaskDependencySetupCode =
   | "setup_worker_unavailable"
   | "recipe_changed"
   | "recipe_unavailable"
+  | "nested_project"
   | "recipe_invalid"
   | "host_protection_unavailable";
 

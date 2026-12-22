@@ -87,6 +87,8 @@ export async function buildAutomaticProjectDependencyRecipe(
       signal,
     });
   } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "nested_project")
+      throw new TaskDependencySetupError("nested_project", (cause as Error).message, { cause });
     if ((cause as NodeJS.ErrnoException).code === "unsupported_dependency_manager")
       throw new TaskDependencySetupError("recipe_unavailable", (cause as Error).message, { cause });
     if ((cause as NodeJS.ErrnoException).code === "pnpm_offline_cache_miss")

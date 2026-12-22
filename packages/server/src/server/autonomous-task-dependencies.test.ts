@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, realpath, rm, writeFile, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { createTempDir } from "../test-utils/temp-dir.js";
 import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createTestLogger } from "../test-utils/test-logger.js";
+import { buildAutomaticProjectDependencyRecipe } from "./automatic-project-dependency-recipe.js";
 import { ensureAutonomousTaskDependencies } from "./autonomous-task-dependencies.js";
 import {
   TaskDependencySetupError,
@@ -12,20 +13,14 @@ import {
 } from "./workspace-managed-dependencies.js";
 import {
   createPersistedWorkspaceRecord,
+  createPersistedProjectRecord,
   FileBackedWorkspaceRegistry,
 } from "./workspace-registry.js";
 import { WorkspaceSetupRuntime } from "./workspace-setup-runtime.js";
 import { WorkspaceTaskFinalizationGate } from "./workspace-task-finalization-gate.js";
 
-const roots = new Set<string>();
-afterEach(async () => {
-  await Promise.all([...roots].map((root) => rm(root, { recursive: true, force: true })));
-  roots.clear();
-});
-
 async function fixture() {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), "autonomous-deps-")));
-  roots.add(root);
+  const root = await createTempDir("autonomous-deps-");
   const source = path.join(root, "source"),
     cwd = path.join(root, "task");
   const git = (directory: string, ...args: string[]) =>
@@ -49,7 +44,7 @@ async function fixture() {
   const createdAt = new Date().toISOString();
   const record = createPersistedWorkspaceRecord({
     workspaceId,
-    projectId: "project",
+    projectId: "prj_test",
     cwd,
     worktreeRoot: cwd,
     mainRepoRoot: source,
@@ -358,4 +353,135 @@ it("reports the actual prior tree instead of replaying project mismatch, without
   expect(await readFile(path.join(f.cwd, "node_modules"), "utf8")).toBe("preserve");
   expect((await f.registry.get(f.workspaceId))?.autonomousDependencyRecovery).toEqual(previous);
   expect(f.options.prepare).not.toHaveBeenCalled();
+});
+
+async function staleSetup() {
+  const f = await fixture();
+  const authority = "c".repeat(64);
+  await f.registry.update(f.workspaceId, (row) => ({
+    ...row,
+    autonomousDependencyRecovery: {
+      attemptId: randomUUID(),
+      startedAt: new Date().toISOString(),
+      recipeAuthority: authority,
+      failure: { code: "setup_unavailable", error: "previous host failure" },
+    },
+  }));
+  return {
+    ...f,
+    options: { ...f.options, recipeAuthority: () => authority, setupVersion: "0.22.3" },
+  };
+}
+
+it("revalidates a legacy host failure exactly once, even for concurrent callers", async () => {
+  const f = await staleSetup();
+  const results = await Promise.all([
+    ensureAutonomousTaskDependencies(f.options),
+    ensureAutonomousTaskDependencies(f.options),
+  ]);
+  expect(results.map((r) => r.status)).toEqual(["ready", "ready"]);
+  expect(f.options.prepare).toHaveBeenCalledTimes(1);
+  expect(f.options.verifyReady).toHaveBeenCalled();
+  expect(
+    (await f.registry.get(f.workspaceId))?.autonomousDependencyRecovery?.failure,
+  ).toBeUndefined();
+});
+
+it("persists a missing host module without leaking its path and retries after an update", async () => {
+  const f = await staleSetup();
+  f.options.prepare.mockRejectedValueOnce(
+    Object.assign(new Error("Cannot find module /private/test/pinned-pnpm-path.mjs"), {
+      code: "ERR_MODULE_NOT_FOUND",
+    }),
+  );
+  const result = await ensureAutonomousTaskDependencies(f.options);
+  expect(result).toMatchObject({ code: "setup_module_missing" });
+  expect(result.error).not.toContain("/private/");
+  const restarted = {
+    ...f.options,
+    registry: new FileBackedWorkspaceRegistry(f.file, createTestLogger()),
+    runtime: new WorkspaceSetupRuntime(),
+  };
+  expect(await ensureAutonomousTaskDependencies(restarted)).toEqual(result);
+  expect(f.options.prepare).toHaveBeenCalledTimes(1);
+  // The restarted preparer must publish through the reopened registry too.
+  f.options.prepare.mockImplementationOnce(async (_id, _signal, validate) => {
+    await validate();
+    await restarted.registry.update(f.workspaceId, (row) => ({
+      ...row,
+      managedDependencyPreparation: { ...f.prep, state: "prepared" },
+    }));
+    return true;
+  });
+  expect(
+    await ensureAutonomousTaskDependencies({ ...restarted, setupVersion: "0.22.4" }),
+  ).toMatchObject({ status: "ready" });
+});
+
+it.each(["node_modules", ".managed-dependencies.json", ".managed-dependency-setup.lock"])(
+  "preserves %s during host recovery",
+  async (name) => {
+    const f = await staleSetup();
+    await writeFile(path.join(f.cwd, name), "existing");
+    expect(await ensureAutonomousTaskDependencies(f.options)).toMatchObject({
+      code: name.endsWith("lock") ? "writer_unconfirmed" : "prior_tree",
+    });
+    expect(await readFile(path.join(f.cwd, name), "utf8")).toBe("existing");
+    expect(f.options.prepare).not.toHaveBeenCalled();
+  },
+);
+
+it("replaces stale host errors with a specific nested project result without retrying root", async () => {
+  const f = await staleSetup();
+  const record = (await f.registry.get(f.workspaceId))!;
+  const web = path.join(f.cwd, "projects", "web");
+  await mkdir(web, { recursive: true });
+  await writeFile(path.join(web, "pnpm-lock.yaml"), "lockfileVersion: '9.0'");
+  await writeFile(path.join(web, "package.json"), "{}");
+  execFileSync("git", ["add", "projects"], { cwd: f.cwd });
+  const modules = path.join(web, "node_modules");
+  await mkdir(modules);
+  await writeFile(path.join(modules, "marker"), "preserved");
+  const project = createPersistedProjectRecord({
+    projectId: record.projectId!,
+    rootPath: record.mainRepoRoot!,
+    kind: "git",
+    displayName: "Example",
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  });
+  f.options.prepare.mockImplementation(async (_id, signal) => {
+    await buildAutomaticProjectDependencyRecipe(record, {
+      serverId: "host",
+      home: path.dirname(f.file),
+      projects: { get: async () => project },
+      signal,
+    });
+    throw Error("Unexpected root installation");
+  });
+  for (let i = 0; i < 2; i++)
+    expect(await ensureAutonomousTaskDependencies(f.options)).toMatchObject({
+      status: "blocked",
+      code: "nested_project",
+    });
+  expect(f.options.prepare).toHaveBeenCalledTimes(1);
+  expect(f.options.verifyReady).not.toHaveBeenCalled();
+  expect(await readFile(path.join(modules, "marker"), "utf8")).toBe("preserved");
+});
+
+it("does not reopen issued preparation or retry an unchanged host after failure", async () => {
+  const f = await staleSetup();
+  f.options.prepare.mockRejectedValue(new Error("unexpected host error"));
+  for (let i = 0; i < 2; i++)
+    expect(await ensureAutonomousTaskDependencies(f.options)).toMatchObject({
+      code: "setup_unavailable",
+    });
+  await f.registry.update(f.workspaceId, (row) => ({
+    ...row,
+    managedDependencyPreparation: f.prep,
+  }));
+  expect(
+    await ensureAutonomousTaskDependencies({ ...f.options, setupVersion: "0.22.4" }),
+  ).toMatchObject({ code: "setup_unavailable" });
+  expect(f.options.prepare).toHaveBeenCalledTimes(1);
 });

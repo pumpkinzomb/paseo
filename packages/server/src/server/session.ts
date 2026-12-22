@@ -13746,7 +13746,16 @@ export class Session {
   }
 
   /** The target is resolved on this host. No caller-supplied checkout path. */
-  public ensureTaskDependencies(targetAgentId: string, signal?: AbortSignal) {
+  public async ensureTaskDependencies(targetAgentId: string, signal?: AbortSignal) {
+    // Signed desktop builds can replace the packaged scripts without changing semver.
+    // Use the physical bundle metadata outside Electron's virtual asar filesystem.
+    const bundle = fileURLToPath(import.meta.url).match(
+      /^(.+\.app\/Contents)\/Resources\/app\.asar\//,
+    );
+    const build = bundle ? await stat(join(bundle[1], "Info.plist")).catch(() => null) : null;
+    const setupVersion = build
+      ? `${this.taskDaemonVersion}:${build.ino}:${build.mtimeMs}`
+      : this.taskDaemonVersion;
     // After restart a registered worker may have no provider runtime. Resolve the
     // target without waking it, and refresh its binding outside registry locks.
     let storedTarget: Awaited<ReturnType<AgentStorage["get"]>> = null;
@@ -13754,6 +13763,7 @@ export class Session {
       serverId: this.serverId ?? "",
       registry: this.workspaceRegistry,
       runtime: this.workspaceSetupRuntime,
+      setupVersion,
       recipeAuthority: (record) => this.taskRecipeAuthority(record, true),
       signal,
       refreshScope: async () => {

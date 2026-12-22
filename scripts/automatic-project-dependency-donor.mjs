@@ -54,8 +54,11 @@ export async function frozenAutomaticDependencyInputs(source) {
     !listed.includes("package.json") &&
     listed.some((name) => name.endsWith("/pnpm-lock.yaml"))
   ) {
-    throw unsupported(
-      "Nested pnpm projects detected. Select the relevant tracked package directory in this task and use its pinned pnpm with install --offline --frozen-lockfile --ignore-scripts --ignore-pnpmfile. Verify imports there. Do not retry root setup or install every project.",
+    throw Object.assign(
+      Error(
+        "Nested pnpm projects detected. Root setup does not apply. In the relevant tracked package directory, verify existing local dependencies and run its checks first. Only if missing, use its pinned pnpm with install --offline --frozen-lockfile --ignore-scripts --ignore-pnpmfile. Preserve existing files and do not install every project.",
+      ),
+      { code: "nested_project" },
     );
   }
   if (
