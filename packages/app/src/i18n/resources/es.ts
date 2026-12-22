@@ -4,6 +4,7 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const es: TranslationResources = {
+  dotLink: en.dotLink,
   macControl: {
     screen: "Grabación de pantalla",
     screenHint: "Para enviar una imagen de la ventana seleccionada al modelo. No se graba audio.",

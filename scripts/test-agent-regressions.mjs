@@ -27,6 +27,7 @@ const tests = [
   "agent/tools/tool-recovery",
   "agent/external/external",
   "agent/external/dot-events",
+  "agent/external/dot-link",
   "agent/external/native-conversations",
   "agent/external/conversations.browser",
   "authorization/index",

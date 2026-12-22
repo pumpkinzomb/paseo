@@ -4,6 +4,7 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const fr: TranslationResources = {
+  dotLink: en.dotLink,
   macControl: {
     screen: "Enregistrement de l’écran",
     screenHint:

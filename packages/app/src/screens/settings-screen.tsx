@@ -85,6 +85,7 @@ import { Switch } from "@/components/ui/switch";
 import { CommunityLinks } from "@/components/community-links";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { DotSection } from "@/desktop/components/dot-section";
 import { MacControlSection } from "@/desktop/components/mac-control-section";
 import { isElectronRuntimeMac } from "@/desktop/host";
 import MousePointer2 from "lucide-react-native/icons/mouse-pointer-2";
@@ -215,6 +216,13 @@ const SIDEBAR_SECTION_ITEMS: SidebarSectionItem[] = [
     icon: Keyboard,
     hardwareKeyboardOnly: true,
     Content: KeyboardShortcutsSection,
+  },
+  {
+    id: "dot-link",
+    labelKey: "dotLink.title",
+    icon: MessageSquare,
+    Content: DotSection,
+    desktopOnly: true,
   },
   {
     id: "mac-control",

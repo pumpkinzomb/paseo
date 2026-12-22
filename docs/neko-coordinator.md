@@ -218,9 +218,9 @@ Codex, Claude 및 새로 추가하는 대화 연결은 경과 시간만으로 �
 
 개인 Dot으로 새 요청을 보내고 그 답을 받는 선택형 연결이다. 일반 Codex 세션이나 과거 Dot DM을 가져오지 않는다. [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)와 [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)을 사용한다. Beeper 설치, 브라우저 쿠키, ChatGPT 앱 창이 필요 없다.
 
-1. Node 22.20 이상과 저장소 의존성을 준비하고 저장소 루트에서 `node --import tsx packages/server/scripts/neko-dot.ts "$PASEO_HOME"`을 실행한다. 코디네이터를 실행하는 데몬과 같은 전용 홈을 지정한다. 운영 중에는 프로세스를 유지한다. 앱 설치만으로 이 프로세스가 시작되지는 않는다.
-2. 본인만 쓸 수 있는 OpenAI 터널에 `http://127.0.0.1:18761/mcp` 하나만 연결한다. 이 서버는 별도 사용자 로그인을 구현하지 않는다. 공개 인터넷이나 공유 워크스페이스에 노출하지 않는다. 터널 키는 터널 프로세스만 사용한다.
-3. ChatGPT 플러그인 설정에서 해당 터널로 개인 연결을 만든다. 개인 Dot에서 `neko.request` 구독을 요청하고 인수 `pair`에 이 호스트의 `external-agents-v1/dot-pair` 값을 직접 넣는다. 코드를 로그나 프로젝트에 남기지 않는다. 이벤트마다 request_id로 get_neko_request를 호출하고 결과는 같은 request_id와 text로 reply_to_neko에 한 번 반환하도록 지정한다.
+1. 데스크톱 설정 → 닷 연결에서 본인 전용 OpenAI 터널 ID와 Tunnels → Use로 제한한 실행 키를 입력한다. 프로필별로 OS 암호화 저장소를 사용한다. 다른 사용자와 터널, 키, 연결 코드를 공유하지 않는다.
+2. 연결 시 공식 tunnel-client 배포 파일을 검증한 후 앱이 실행 중일 때만 로컬 임의 포트의 전용 엔드포인트를 연결한다. 앱을 다시 열면 저장된 설정을 사용한다. 연결 해제는 로컬 키, 구독과 페어링 코드를 지운다. OpenAI의 키 폐기는 별도다.
+3. 터널이 준비되면 ChatGPT 플러그인에서 본인만 사용할 수 있게 해당 터널을 연결한다. 연결 코드 복사를 누르고 개인 Dot에서 `neko.request` 구독 인수 `pair`에 코드를 넣는다. 이벤트마다 같은 request_id로 get_neko_request를 호출하고 결과는 같은 request_id와 text로 reply_to_neko에 한 번 반환하도록 지정한다. API 키를 대화에 넣지 않는다.
 4. 코디네이터의 `external_agent conversations nativeApp=dot` 결과에서 `transport=mcp-events`를 확인한다. 명시적인 사용자 지시를 받으면 반환된 conversationId와 새 UUID requestId로 message를 한 번 호출한다. accepted는 웹훅 접수에 해당한다. read에서 해당 ID의 상태가 answered인지 확인한다. 불확실하면 재발송하지 않는다.
 5. 구독을 해제하면 경로가 사라진다. 연결이 만료되면 같은 Dot에서 재구독한다. 외부 발송은 예약하거나 재시도하지 않는다. 최근 요청과 답은 로컬 dot-events.sqlite에 저장하고 다음 요청이 들어올 때 7일을 넘긴 기록을 정리한다. MCP 도구는 요청 번호로 24시간 이내 건에만 응답한다. 과거 DM과 다른 프로젝트의 도구는 제공하지 않는다.
 

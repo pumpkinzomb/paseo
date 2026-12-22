@@ -19,6 +19,11 @@
   "type": "module",
   "types": "./dist/server/server/exports.d.ts",
   "exports": {
+    "./dot-link": {
+      "types": "./dist/server/server/agent/external/dot-link.d.ts",
+      "source": "./src/server/agent/external/dot-link.ts",
+      "default": "./dist/server/server/agent/external/dot-link.js"
+    },
     ".": {
       "types": "./dist/server/server/exports.d.ts",
       "source": "./src/server/exports.ts",

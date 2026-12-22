@@ -4,6 +4,7 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const ru: TranslationResources = {
+  dotLink: en.dotLink,
   macControl: {
     screen: "Запись экрана",
     screenHint: "Для отправки снимка выбранного окна модели. Звук не записывается.",

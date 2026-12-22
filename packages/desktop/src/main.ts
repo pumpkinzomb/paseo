@@ -4,6 +4,7 @@ import { createLiveInstalledUpdateCoordinator } from "./local-update/installed-u
 import { openInstalledRendererUpdates } from "./local-update/installed-renderer-update.js";
 import { registerLocalUpdateIpc } from "./local-update/ipc.js";
 import { isTrustedLocalUpdateSender } from "./local-update/trusted-sender.js";
+import { dotLink, disposeDot } from "./features/dot-link.js";
 import { googleCalendar } from "./features/google-calendar.js";
 import { calendarBrief } from "./features/calendar-brief.js";
 import { createUsageAuthenticator } from "./features/usage-auth.js";
@@ -1527,6 +1528,12 @@ async function bootstrap(): Promise<void> {
   registerDialogHandlers();
   registerNotificationHandlers();
   registerMicrophonePermissionHandlers();
+  ipcMain.handle("neko:dot-link", (event, input: unknown) => {
+    if (!app.isPackaged || !isTrustedAppFrame(event)) throw Error("Local desktop required");
+    return dotLink(input);
+  });
+  app.once("will-quit", disposeDot);
+  if (app.isPackaged) void dotLink({ action: "retry" });
   ipcMain.handle("neko:mac-control", async (event, action: unknown, requestId: unknown) => {
     if (process.platform !== "darwin" || !app.isPackaged || !isTrustedAppFrame(event))
       throw Error("Requires the local Mac app");

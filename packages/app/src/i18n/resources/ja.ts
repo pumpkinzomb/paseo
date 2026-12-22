@@ -4,6 +4,7 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const ja: TranslationResources = {
+  dotLink: en.dotLink,
   macControl: {
     screen: "画面収録",
     screenHint: "選択したウインドウの画像をモデルに送るときだけ必要です。音声は録音しません。",

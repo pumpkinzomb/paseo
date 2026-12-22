@@ -4,6 +4,7 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const ar: TranslationResources = {
+  dotLink: en.dotLink,
   macControl: {
     screen: "تسجيل الشاشة",
     screenHint: "لإرسال لقطة للنافذة المحددة إلى النموذج فقط. لا يُسجّل الصوت.",

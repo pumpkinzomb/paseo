@@ -3,6 +3,26 @@ import { mcpServer } from "./mcp-server";
 import { pluginGallery } from "./plugin-gallery";
 
 export const en = {
+  dotLink: {
+    title: "Dot connection",
+    off: "This device · Not connected",
+    starting: "Setting up…",
+    online: "Tunnel ready · Waiting for Dot",
+    offline: "Waiting for the tunnel. Check the key and network if this persists.",
+    paired: "Tunnel ready · Dot subscription active",
+    error: "Connection failed. Retry or disconnect to enter a new key.",
+    remove: "Disconnect",
+    retry: "Retry",
+    connect: "Connect on this device",
+    tunnels: "Create a tunnel ↗",
+    keys: "Create a key ↗",
+    plugins: "ChatGPT plugins ↗",
+    pair: "Copy pairing code",
+    copied: "Code copied",
+    guide:
+      "Create a private OpenAI tunnel and a restricted key with Tunnels → Use only. Connecting downloads the official client and stores the encrypted key in this desktop profile. Only new Neko requests and replies are shared. Disconnecting removes the local key and subscription. Revoke the key separately in OpenAI.",
+    next: "Add this tunnel as a private ChatGPT plugin. In your personal Dot, subscribe to neko.request using the code as pair. For each event call get_neko_request, then reply_to_neko once with the same request_id and your reply as text.",
+  },
   macControl: {
     screen: "Screen Recording",
     screenHint:

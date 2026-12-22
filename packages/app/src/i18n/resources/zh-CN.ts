@@ -4,6 +4,7 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const zhCN: TranslationResources = {
+  dotLink: en.dotLink,
   macControl: {
     screen: "屏幕录制",
     screenHint: "仅在向模型发送所选窗口的截图时需要。不会录音。",

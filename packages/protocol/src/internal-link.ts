@@ -7,6 +7,7 @@ export const INTERNAL_SETTINGS_SECTION_SLUGS = [
   "sidebar",
   "chat",
   "shortcuts",
+  "dot-link",
   "mac-control",
   "notifications",
   "about",

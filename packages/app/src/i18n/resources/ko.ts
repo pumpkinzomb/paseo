@@ -4,6 +4,26 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const ko: TranslationResources = {
+  dotLink: {
+    title: "닷 연결",
+    off: "이 기기 · 연결 안 됨",
+    starting: "연결 준비 중…",
+    online: "터널 연결됨 · 닷 구독 대기 중",
+    offline: "터널 응답을 기다리고 있어요. 계속되면 키와 네트워크를 확인하세요.",
+    paired: "터널 연결됨 · 닷 구독 활성",
+    error: "연결하지 못했어요. 다시 시도하거나 연결을 해제한 뒤 키를 새로 입력하세요.",
+    remove: "연결 해제",
+    retry: "다시 시도",
+    connect: "이 기기에 연결",
+    tunnels: "터널 만들기 ↗",
+    keys: "키 만들기 ↗",
+    plugins: "ChatGPT 플러그인 ↗",
+    pair: "연결 코드 복사",
+    copied: "코드 복사됨",
+    guide:
+      "본인 전용 OpenAI 터널과 Tunnels → Use만 허용한 제한 키를 만들어 주세요. 연결하면 공식 클라이언트를 내려받고 이 기기의 앱 프로필에 키를 암호화해 저장해요. 네코에서 새로 보낸 요청과 답장만 공유해요. 연결을 해제하면 로컬 키와 구독이 삭제돼요. 키 자체는 OpenAI에서 별도로 폐기할 수 있어요.",
+    next: "ChatGPT에서 이 터널을 개인 플러그인으로 추가하세요. 개인 닷에 연결 코드를 pair로 지정해 neko.request를 구독하고, 이벤트마다 get_neko_request로 요청을 읽은 뒤 같은 request_id와 답변 text로 reply_to_neko를 한 번 호출해 달라고 해 주세요.",
+  },
   macControl: {
     screen: "화면 기록",
     screenHint: "선택한 창을 캡처해 모델에 보낼 때만 필요해요. 소리는 녹음하지 않아요.",

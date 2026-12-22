@@ -368,6 +368,11 @@ export interface MacAccessState {
   scope: "" | "mac" | "claude";
 }
 export interface DesktopHostBridge {
+  dotLink?: (
+    input:
+      | { action: "connect"; key: string; tunnel: string }
+      | { action: "status" | "disconnect" | "retry" | "pair" | "tunnels" | "keys" | "plugins" },
+  ) => Promise<"starting" | "offline" | "online" | "paired" | "off" | "error">;
   macControl?: (
     action: "status" | "open" | "screen" | "drag" | "allow" | "cancel" | "revoke",
     requestId?: string,

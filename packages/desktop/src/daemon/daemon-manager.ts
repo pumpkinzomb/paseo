@@ -257,7 +257,7 @@ function parseDesktopDaemonStopReason(
 // Utilities
 // ---------------------------------------------------------------------------
 
-function getPaseoHome(): string {
+export function getPaseoHome(): string {
   return registeredDaemon?.home ?? resolvePaseoHome(process.env);
 }
 
