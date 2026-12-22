@@ -1,4 +1,7 @@
-import { persistedAutonomousDependencyFailure } from "./autonomous-task-dependencies.js";
+import {
+  type AutonomousTaskDependencyResult,
+  persistedAutonomousDependencyFailure,
+} from "./autonomous-task-dependencies.js";
 import { commandRunHook } from "./command-run-hook.js";
 import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import type { PluginLifecycle } from "./plugins/lifecycle/index.js";
@@ -104,6 +107,9 @@ interface HandleWorkspaceSetupStatusRequestDependencies {
 interface HandleWorkspaceSetupRunRequestDependencies extends CreatePaseoWorktreeInBackgroundDependencies {
   getWorkspace: (workspaceId: string) => Promise<PersistedWorkspaceRecord | null>;
   clearAutomationBlock: (workspaceId: string) => Promise<boolean>;
+  recheckTaskDependencies?: (
+    workspace: PersistedWorkspaceRecord,
+  ) => Promise<AutonomousTaskDependencyResult>;
   canRetryTaskSetup?: (workspace: PersistedWorkspaceRecord) => boolean;
   canFinishIssuedTaskSetup?: (workspace: PersistedWorkspaceRecord) => boolean;
   startWorkspaceSetup: (workspaceId: string, operation: WorkspaceSetupOperation) => void;
@@ -517,7 +523,20 @@ export async function handleWorkspaceSetupRunRequest(
     const consent = await dependencies.clearAutomationBlock(request.workspaceId);
     const finishIssued = !consent && dependencies.canFinishIssuedTaskSetup?.(workspace) === true;
     const started = consent || finishIssued || dependencies.canRetryTaskSetup?.(workspace) === true;
-    if (finishIssued) {
+    // An empty bootstrap cannot repair a failed dependency claim. The dependency
+    // runtime owns admission and progress, so do not start another setup around it.
+    if (
+      started &&
+      !consent &&
+      !workspace.managedDependencyPreparation &&
+      persistedAutonomousDependencyFailure(workspace)
+    ) {
+      if (!dependencies.recheckTaskDependencies)
+        throw new Error("Task dependency recheck is unavailable");
+      const result = await dependencies.recheckTaskDependencies(workspace);
+      await dependencies.emitWorkspaceUpdateForWorkspaceId(request.workspaceId);
+      if (result.status === "blocked") throw new Error(result.error);
+    } else if (finishIssued) {
       dependencies.startWorkspaceSetup(request.workspaceId, (signal) =>
         finishIssuedTaskSetup(dependencies, workspace, signal),
       );

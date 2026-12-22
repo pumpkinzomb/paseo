@@ -578,6 +578,8 @@ setup module before a writer was issued. Changes to the project's recipe
 also allow a fresh check of project mismatches and missing recipes. After
 repairing a pre-install problem on the same host, call `ensure_task_dependencies`
 with `recheck: true` once. Concurrent requests join the running attempt.
+Manual workspace setup retries the same dependency phase for these failed tasks.
+An empty bootstrap cannot mark a failed dependency check complete.
 Interrupted claims, unconfirmed writers, existing trees and receipts stay
 protected.
 

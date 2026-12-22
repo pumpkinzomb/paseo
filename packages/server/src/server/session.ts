@@ -13751,25 +13751,12 @@ export class Session {
     signal?: AbortSignal,
     recheck?: boolean,
   ) {
-    // Signed desktop builds can replace the packaged scripts without changing semver.
-    // Use the physical bundle metadata outside Electron's virtual asar filesystem.
-    const bundle = fileURLToPath(import.meta.url).match(
-      /^(.+\.app\/Contents)\/Resources\/app\.asar\//,
-    );
-    const build = bundle ? await stat(join(bundle[1], "Info.plist")).catch(() => null) : null;
-    const setupVersion = build
-      ? `${this.taskDaemonVersion}:${build.ino}:${build.mtimeMs}`
-      : this.taskDaemonVersion;
     // After restart a registered worker may have no provider runtime. Resolve the
     // target without waking it, and refresh its binding outside registry locks.
     let storedTarget: Awaited<ReturnType<AgentStorage["get"]>> = null;
     return ensureAutonomousTaskDependencies({
-      serverId: this.serverId ?? "",
-      registry: this.workspaceRegistry,
-      runtime: this.workspaceSetupRuntime,
-      setupVersion,
+      ...(await this.taskDependencyOptions()),
       recheck,
-      recipeAuthority: (record) => this.taskRecipeAuthority(record, true),
       signal,
       refreshScope: async () => {
         const live = this.agentManager.getAgent(targetAgentId);
@@ -13785,6 +13772,27 @@ export class Session {
           return null;
         return { workspaceId: target.workspaceId, cwd: target.cwd };
       },
+    });
+  }
+
+  private async taskDependencyOptions(): Promise<
+    Omit<Parameters<typeof ensureAutonomousTaskDependencies>[0], "scope">
+  > {
+    // Signed desktop builds can replace the packaged scripts without changing semver.
+    // Use the physical bundle metadata outside Electron's virtual asar filesystem.
+    const bundle = fileURLToPath(import.meta.url).match(
+      /^(.+\.app\/Contents)\/Resources\/app\.asar\//,
+    );
+    const build = bundle ? await stat(join(bundle[1], "Info.plist")).catch(() => null) : null;
+    const setupVersion = build
+      ? `${this.taskDaemonVersion}:${build.ino}:${build.mtimeMs}`
+      : this.taskDaemonVersion;
+    return {
+      serverId: this.serverId ?? "",
+      registry: this.workspaceRegistry,
+      runtime: this.workspaceSetupRuntime,
+      setupVersion,
+      recipeAuthority: (record) => this.taskRecipeAuthority(record, true),
       admit: (workspaceId) =>
         this.agentManager.taskFinalizationGate.admitAutonomousSetup(workspaceId),
       prepare: (workspaceId, setupSignal, validateScope) =>
@@ -13814,7 +13822,7 @@ export class Session {
       },
       log: (error) =>
         this.sessionLogger.warn({ err: error }, "Managed task dependency recovery did not finish"),
-    });
+    };
   }
 
   private taskMayUseAutomaticDonor(
@@ -14037,6 +14045,12 @@ export class Session {
             return clearWorkspaceAutomationBlock(this.workspaceRegistry, workspaceId, {
               checkoutPath,
             });
+          }),
+        recheckTaskDependencies: async ({ workspaceId, cwd }) =>
+          ensureAutonomousTaskDependencies({
+            ...(await this.taskDependencyOptions()),
+            scope: () => ({ workspaceId, cwd }),
+            recheck: true,
           }),
         canFinishIssuedTaskSetup: (workspace) =>
           canFinishIssuedNativeTaskSetup({

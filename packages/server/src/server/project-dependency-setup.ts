@@ -682,8 +682,11 @@ export function canRetryNativeTaskSetup(options: {
 }) {
   const { workspace, serverId, status, running } = options;
   if (!serverId || !isRegisteredInternalTaskDependencyScope(workspace, serverId)) return false;
-  if (!status || !["failed", "blocked"].includes(status)) return false;
   const preparation = workspace.managedDependencyPreparation;
+  // A completed bootstrap from an older request can mask an unresolved setup failure.
+  const staleCompletion =
+    status === "completed" && !preparation && workspace.autonomousDependencyRecovery?.failure;
+  if (!staleCompletion && status !== "failed" && status !== "blocked") return false;
   if (running || (preparation && preparation.writerState !== "closed"))
     throw new Error("Task setup is still running or dependency writer closure is unconfirmed");
   if (

@@ -1,3 +1,6 @@
+import { handleWorkspaceSetupRunRequest } from "./worktree-session.js";
+import { canRetryNativeTaskSetup } from "./project-dependency-setup.js";
+import { createTestProjectConfigStore } from "../test-utils/project-config-store.js";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
@@ -543,4 +546,66 @@ it("preserves interrupted and writer-owned attempts even with explicit recheck",
     code: "autonomous_retry_interrupted",
   });
   expect(f.options.prepare).not.toHaveBeenCalled();
+});
+
+it("manual setup retries the failed dependency phase until verified, without empty bootstrap success", async () => {
+  const f = await fixture();
+  const { workspaceId, options } = f;
+  for (let n = 0; n < 3; n++) options.prepare.mockRejectedValueOnce(new Error("missing module"));
+  expect(await ensureAutonomousTaskDependencies(options)).toMatchObject({
+    code: "setup_unavailable",
+  });
+  const progress: string[] = [];
+  const responses: { started: boolean; error?: string | null }[] = [];
+  const startWorkspaceSetup = vi.fn();
+  const retry = () =>
+    handleWorkspaceSetupRunRequest(
+      {
+        getWorkspace: (id) => f.registry.get(id),
+        clearAutomationBlock: async () => false,
+        canRetryTaskSetup: (workspace) =>
+          canRetryNativeTaskSetup({
+            workspace,
+            serverId: "host",
+            running: f.runtime.isRunning(workspaceId),
+            status: progress.at(-1) ?? "completed",
+          }),
+        recheckTaskDependencies: async (workspace) =>
+          ensureAutonomousTaskDependencies({
+            ...options,
+            scope: () => workspace,
+            recheck: true,
+            report: (_, status) => progress.push(status),
+          }),
+        startWorkspaceSetup,
+        emitWorkspaceUpdateForWorkspaceId: async () => {},
+        cacheWorkspaceSetupSnapshot: (_, snapshot) => progress.push(snapshot.status),
+        emit: (message) => {
+          if (message.type === "workspace.setup.run.response") responses.push(message.payload);
+        },
+        sessionLogger: createTestLogger(),
+        terminalManager: null,
+        scriptRuntimeStore: null,
+        projectConfigStore: createTestProjectConfigStore(),
+        getDaemonTcpPort: null,
+        getDaemonTcpHost: null,
+        onScriptsChanged: null,
+        lifecycle: null,
+      },
+      { type: "workspace.setup.run.request", workspaceId, requestId: randomUUID() },
+    );
+  await retry();
+  await retry();
+  expect(progress).toEqual(["running", "failed", "running", "failed"]);
+  expect(responses).toEqual([
+    expect.objectContaining({ started: false, error: expect.any(String) }),
+    expect.objectContaining({ started: false, error: expect.any(String) }),
+  ]);
+  expect(options.verifyReady).not.toHaveBeenCalled();
+  await retry();
+  expect(options.prepare).toHaveBeenCalledTimes(4);
+  expect(options.verifyReady).toHaveBeenCalled();
+  expect(progress.slice(-2)).toEqual(["running", "completed"]);
+  expect(responses.at(-1)).toMatchObject({ started: true, error: null });
+  expect(startWorkspaceSetup).not.toHaveBeenCalled();
 });
