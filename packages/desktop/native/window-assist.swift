@@ -118,6 +118,26 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access
     parent.deletingLastPathComponent().deletingLastPathComponent() == executable.deletingLastPathComponent().deletingLastPathComponent()
   else { end("Invalid desktop parent") }
   let action = CommandLine.arguments[2]
+  if action == "duet" {
+    var result = "access"
+    if prefs.bool(forKey:pausedKey) { result = "paused" }
+    else if trusted && (prefs.string(forKey:desktopKey) != nil || prefs.string(forKey:claudeKey) != nil) {
+      result = "missing"
+      // Only inspect the official Claude app. Never launch, focus, or select a chat.
+      for program in NSRunningApplication.runningApplications(withBundleIdentifier:"com.anthropic.claudefordesktop") {
+        let target = AXUIElementCreateApplication(program.processIdentifier)
+        AXUIElementSetMessagingTimeout(target, 0.2)
+        _ = AXUIElementSetAttributeValue(target, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        for win in attr(target, kAXWindowsAttribute) as? [AXUIElement] ?? [] where chatAddress(win) == duetHome {
+          if attr(win,kAXMinimizedAttribute) as? Bool == true {
+            if result != "ready" { result = "minimized" }
+          } else { result = "ready" }
+        }
+      }
+    }
+    send(["duet":result])
+    exit(0)
+  }
   if action == "allow" || action == "cancel" {
     guard let req = pending(), CommandLine.arguments.count == 4,
       req["id"] == CommandLine.arguments[3] else { end("Request changed") }

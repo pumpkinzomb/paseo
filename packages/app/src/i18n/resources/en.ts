@@ -4,7 +4,16 @@ import { pluginGallery } from "./plugin-gallery";
 
 export const en = {
   dotLink: {
-    title: "Dot connection",
+    title: "External agents",
+    access: "Check Mac control access. Ask your coordinator to connect Duet once.",
+    ready: "Personal Duet window found · No message sent",
+    minimized: "Minimized Duet found · Read only",
+    missing: "Open your personal Duet in Claude and check again.",
+    paused: "Paused · Ask your coordinator to reconnect Duet.",
+    check: "Check connection",
+    close: "Collapse",
+    onlyMac: "Native Duet is available on macOS.",
+    unavailable: "Could not check Claude.",
     off: "This device · Not connected",
     starting: "Setting up…",
     online: "Tunnel ready · Waiting for Dot",

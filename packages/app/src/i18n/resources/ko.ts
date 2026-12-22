@@ -5,7 +5,16 @@ import { pluginSettings } from "./plugin-settings";
 
 export const ko: TranslationResources = {
   dotLink: {
-    title: "닷 연결",
+    title: "외부 에이전트",
+    access: "Mac 제어 권한을 확인하고 코디네이터에게 듀엣 연결을 요청하세요.",
+    ready: "개인 듀엣 창 확인됨 · 메시지 전송 전",
+    minimized: "최소화된 듀엣 창 확인됨 · 읽기 전용",
+    missing: "Claude에서 개인 듀엣을 연 뒤 다시 확인하세요.",
+    paused: "연결 중지됨 · 코디네이터에게 듀엣 재연결을 요청하세요.",
+    check: "연결 확인",
+    close: "접기",
+    onlyMac: "듀엣 앱 연결은 macOS에서 지원해요.",
+    unavailable: "Claude 상태를 확인하지 못했어요.",
     off: "이 기기 · 연결 안 됨",
     starting: "연결 준비 중…",
     online: "터널 연결됨 · 닷 구독 대기 중",

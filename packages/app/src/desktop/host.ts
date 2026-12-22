@@ -359,6 +359,7 @@ export interface DesktopLocalUpdateBridge {
   cancel?(): Promise<boolean>;
 }
 export interface MacAccessState {
+  duet?: "ready" | "minimized" | "missing" | "paused" | "access";
   screen: boolean;
   captureAvailable: boolean;
   accessibility: boolean;
@@ -374,7 +375,7 @@ export interface DesktopHostBridge {
       | { action: "status" | "disconnect" | "retry" | "pair" | "tunnels" | "keys" | "plugins" },
   ) => Promise<"starting" | "offline" | "online" | "paired" | "off" | "error">;
   macControl?: (
-    action: "status" | "open" | "screen" | "drag" | "allow" | "cancel" | "revoke",
+    action: "status" | "duet" | "open" | "screen" | "drag" | "allow" | "cancel" | "revoke",
     requestId?: string,
   ) => Promise<MacAccessState | undefined>;
   googleCalendar?: (

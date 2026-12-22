@@ -1556,7 +1556,13 @@ async function bootstrap(): Promise<void> {
       if (isTrustedAppFrame(event)) event.sender.startDrag({ file, icon });
       return;
     }
-    if (action !== "status" && action !== "revoke" && action !== "allow" && action !== "cancel")
+    if (
+      action !== "duet" &&
+      action !== "status" &&
+      action !== "revoke" &&
+      action !== "allow" &&
+      action !== "cancel"
+    )
       throw Error("Invalid access operation");
     const args = ["--mac-access", action];
     if (action === "allow" || action === "cancel") {
