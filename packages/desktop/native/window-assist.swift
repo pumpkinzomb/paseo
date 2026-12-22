@@ -404,14 +404,14 @@ if directDot {
   if claudeApp {
     if !resumeClaude { prefs.removeObject(forKey: pausedKey) }
     let bundle = "com.anthropic.claudefordesktop"
-    if NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty,
+    if !directDuet && !resumeClaude && NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty,
        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
       let options = NSWorkspace.OpenConfiguration()
       options.activates = false
       options.hides = true
       NSWorkspace.shared.openApplication(at: url, configuration: options, completionHandler: nil)
     }
-    for _ in 0..<60 {
+    for _ in 0..<(directDuet || resumeClaude ? 1 : 60) {
       let candidates = windowList()
       let duet = directDuet ? candidates.first(where: { chatAddress($0.0) == duetHome }) : nil
       if let candidate = duet ?? candidates.first(where: { chatAddress($0.0)?.hasPrefix("https://claude.ai/") == true }) {
@@ -559,6 +559,18 @@ func valid() -> Bool {
     && (conversationOnly || !minimized(window))
     && ((attr(window, "AXSheets") as? [AXUIElement]) ?? []).isEmpty
 }
+func personalInputInBackground(_ win: AXUIElement) -> Bool {
+  if minimized(win) { return true }
+  var pid: pid_t = 0
+  guard AXUIElementGetPid(win, &pid) == .success,
+        let front = NSWorkspace.shared.frontmostApplication else { return false }
+  return front.processIdentifier != pid
+}
+func supportsPress(_ node: AXUIElement) -> Bool {
+  var names: CFArray?
+  return AXUIElementCopyActionNames(node, &names) == .success &&
+    (names as? [String])?.contains(kAXPressAction) == true
+}
 // A minimized electron window can omit geometry. The AX control and its
 // containing window must still match. A zero rect is never used for a click.
 func conversationRect(background: Bool, sameWindow: Bool, hidden: Bool,
@@ -647,8 +659,12 @@ var refs = [String: Item]()
     if personalDuet {items.reverse()}
     return items
   }
+  static var personal: Bool {
+    conversationOnly && (boundChat == duetHome || dotURL(boundChat) != nil)
+  }
   static func pressable(_ item: Item) -> Bool {
     canPress
+      && (!personal || item.role != "AXButton" || supportsPress(item.node))
       && [
         "AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuButton", "AXPopUpButton",
         "AXRow",
@@ -658,6 +674,7 @@ var refs = [String: Item]()
   static var snapshotMinimized = false
   static var draftMinimized = false
   static func canOperateChat() -> Bool {
+    if personal && !personalInputInBackground(window) { return false }
     if directDot && (!authorized() || !AXIsProcessTrusted()) { return false }
     let hidden = minimized(window)
     return hidden == snapshotMinimized && (!hidden || (canPress && conversationOnly &&
@@ -671,7 +688,15 @@ var refs = [String: Item]()
       send(["title":"Duet","controls":[],"controlAllowed":false,"dialog":true,"address":duetHome])
       return
     }
-    let list: [[String: Any]] = collect().map { item in
+    let controls = collect()
+    // A visible, enabled send button without AXPress can acknowledge a click
+    // without sending. Do not create a draft when this is already known.
+    let unavailable = personal && controls.contains { item in
+      item.role == "AXButton" &&
+        ["Send", "Send message", "Send Message", "메시지 보내기", "보내기"].contains(item.text) &&
+        attr(item.node,kAXEnabledAttribute) as? Bool == true && !supportsPress(item.node)
+    }
+    let list: [[String: Any]] = controls.map { item in
       let id = UUID().uuidString
       refs[id] = item
       var row: [String: Any] = [
@@ -684,10 +709,10 @@ var refs = [String: Item]()
       return row
     }
     guard valid() else { end("대화가 변경되었습니다.") }
-    let background = snapshotMinimized && canOperateChat() &&
+    let background = !unavailable && snapshotMinimized && canOperateChat() &&
       (draft != nil || list.filter { $0["canFill"] as? Bool == true }.count == 1)
     send([
-      "title": snapshotTitle, "controls": list, "controlAllowed": canPress && (!snapshotMinimized || background),
+      "title": snapshotTitle, "controls": list, "controlAllowed": canPress && !unavailable && (!conversationOnly || canOperateChat()) && (!snapshotMinimized || background),
       "minimized":snapshotMinimized,"backgroundInput":background,
       "address": boundChat ?? "",
     ])
@@ -838,18 +863,17 @@ var refs = [String: Item]()
   static func indexDuet() {
     refs.removeAll()
     draft = nil
-    if let target = uniqueDuetWindow() { window = target }
-    guard let address = chatAddress(window) else { end("Claude window unavailable") }
-    boundChat = address
-    let link = address == duetHome ? nil : sidebar(duetOnly:true).first?.0
-    guard address == duetHome || link != nil else {
-      if minimized(window) { end("Claude does not expose Duet while minimized. Restore the window once.") }
+    // Discovery must never switch a running Claude window or follow a sidebar link.
+    guard let target = uniqueDuetWindow(), chatAddress(target) == duetHome else {
+      chats = chats.filter { $0.value.0 != duetHome }
       send(["chats":[]]); return
     }
+    window = target
+    boundChat = duetHome
     let ref = chats.first(where: { $0.value.0 == duetHome })?.key ?? UUID().uuidString
-    chats[ref] = (duetHome,"Duet",link)
+    chats[ref] = (duetHome,"Duet",nil)
     let hidden = minimized(window)
-    let background = hidden && address == duetHome && !hasDuetDialog(window) &&
+    let background = hidden && !hasDuetDialog(window) &&
       collect().filter { $0.role == "AXTextArea" }.count == 1
     send(["minimized":hidden,"backgroundInput":background,"chats":[["ref":ref,"address":duetHome,"title":"Duet"]]])
   }
@@ -888,14 +912,13 @@ var refs = [String: Item]()
     guard let (address, _, _) = chats[ref] else { end("Claude 목록을 새로 고쳐 주세요.") }
     refs.removeAll()
     draft = nil
-    if address == duetHome, let target = uniqueDuetWindow(), !CFEqual(target, window) {
-      end("Duet window changed. Refresh the conversation.")
+    if address == duetHome {
+      guard let target = uniqueDuetWindow(), CFEqual(target, window), chatAddress(window) == duetHome
+        else { end("Duet is not open in the selected window. No navigation performed.") }
     }
     if chatAddress(window) != address {
       if minimized(window) { end("Open the requested chat before minimizing Claude.") }
-      if address == duetHome && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.anthropic.claudefordesktop" {
-        end("Claude is in use. Leave the current conversation open and try again later.")
-      }
+      guard address != duetHome else { end("Duet window changed.") }
       if chatAddress(window) == duetHome, let back = sidebar().first(where: { $0.1 == "back" }) {
         navigate(back.0, to: "back")
       }
@@ -958,7 +981,6 @@ var refs = [String: Item]()
           dotURL(boundChat) == nil || dotEditor(field),
           let parent = attr(field, kAXWindowAttribute), CFEqual(parent, window)
         else { end("작성된 메시지가 달라졌습니다.") }
-        draft = nil
       }
       if action == "press"
         && !(item.role == "AXButton"
@@ -1012,6 +1034,21 @@ var refs = [String: Item]()
       AXUIElementPerformAction(item.node, kAXPressAction as CFString) == .success
     {
       refs.removeAll()
+      let pendingDraft = draft
+      draft = nil
+      if personal, let (field, expected) = pendingDraft {
+        // Electron can acknowledge an AX action without consuming the draft.
+        // Observe only; never repeat a press or bring the window forward.
+        for _ in 0..<12 {
+          guard canOperateChat(), let value = attr(field,kAXValueAttribute) as? String else { break }
+          if value.isEmpty {
+            send(["pressed":ref,"refreshRequired":true]); return
+          }
+          if value != expected { break }
+          Thread.sleep(forTimeInterval:0.1)
+        }
+        send(["unconfirmed":true,"refreshRequired":true]); return
+      }
       send(["pressed": ref, "refreshRequired": true])
     } else {
       end("허용되지 않거나 사용할 수 없는 동작입니다.")

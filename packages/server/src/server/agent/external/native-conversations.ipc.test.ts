@@ -57,8 +57,29 @@ describe.skipIf(process.platform !== "darwin")("minimized personal chat IPC", ()
   for (const provider of ["dot", "duet"] as const) {
     const cases =
       provider === "dot"
-        ? ["normal", "delayed", "timeout", "draft", "foreign", "restored", "changed"]
-        : ["normal", "delayed", "timeout", "draft", "foreign", "restored"];
+        ? [
+            "normal",
+            "delayed",
+            "timeout",
+            "foreground",
+            "ignored",
+            "noPress",
+            "draft",
+            "foreign",
+            "restored",
+            "changed",
+          ]
+        : [
+            "normal",
+            "delayed",
+            "timeout",
+            "foreground",
+            "ignored",
+            "noPress",
+            "draft",
+            "foreign",
+            "restored",
+          ];
     test.each(cases)(provider + " %s", async (scenario) => {
       let child: ChildProcessWithoutNullStreams | undefined;
       const open = () =>
@@ -80,7 +101,9 @@ describe.skipIf(process.platform !== "darwin")("minimized personal chat IPC", ()
         expect(await native.list(provider)).toHaveLength(1);
         const sent = native.act(address, active, "FIXTURE");
         if (scenario === "changed") await expect(sent).rejects.toThrow(/changed|변경/);
-        else if (scenario === "restored") {
+        else if (scenario === "ignored")
+          await expect(sent).resolves.toMatchObject({ state: "unknown" });
+        else if (scenario === "restored" || (scenario === "noPress" && provider === "duet")) {
           await expect(sent).resolves.toMatchObject({ state: "check_draft" });
         } else if (["normal", "delayed", "timeout"].includes(scenario)) {
           expect(await sent).toMatchObject({ state: "clicked" });

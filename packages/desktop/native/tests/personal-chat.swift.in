@@ -23,6 +23,8 @@ func minimized(_ n:AXUIElement)->Bool{isMinimized}
 func bounds(_ n:AXUIElement)->CGRect?{nil}
 func AXIsProcessTrusted()->Bool{true}
 func authorized()->Bool{true}
+func personalInputInBackground(_ w:AXUIElement)->Bool{scenario != "foreground"}
+func supportsPress(_ n:AXUIElement)->Bool{scenario != "noPress"}
 func webDocument(_ win:AXUIElement)->String?{"app://local/index.html"}
 let directDot=CommandLine.arguments[1]=="dot"
 let scenario=CommandLine.arguments[2]
@@ -57,8 +59,8 @@ func AXUIElementSetAttributeValue(_ n:AXUIElement,_ key:CFString,_ val:CFString)
 var clicks=0
 var draftSnapshots=0
 func AXUIElementPerformAction(_ n:AXUIElement,_ key:CFString)->AXError{
- precondition(n===button && (key as String)=="AXPress" && ["normal","delayed","timeout"].contains(scenario) && clicks==0 && isMinimized && (directDot || draftSnapshots >= 2))
- clicks+=1;field.attrs["AXValue"]="";reply.attrs["AXValue"]="synthetic reply";return .success
+ precondition(n===button && (key as String)=="AXPress" && ["normal","delayed","timeout","ignored"].contains(scenario) && clicks==0 && isMinimized && (directDot || draftSnapshots >= 2))
+ clicks+=1;if scenario=="ignored" {return .success};field.attrs["AXValue"]="";reply.attrs["AXValue"]="synthetic reply";return .success
 }
 
 // PART 0
