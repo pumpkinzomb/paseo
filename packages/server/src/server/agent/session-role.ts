@@ -26,6 +26,30 @@ export function managementRecord(record: RecordView) {
   return isActiveProjectAgent(record) && sessionRights[sessionRole(record)].manage;
 }
 
+// Decide at the moment of the request, including after a live lead handoff.
+// This is an execution decision, never a persisted grant or a plan answer.
+export function automaticManagerTools(
+  record: RecordView,
+  provider: string,
+  mode: string | null | undefined,
+  options?: Record<string, unknown>,
+  projectAutoReview = false,
+) {
+  if (!managementRecord(record)) return false;
+  switch (provider) {
+    case "codex":
+      return mode === "auto-review" || (mode === "project-write" && projectAutoReview);
+    case "claude":
+      return mode === "auto";
+    case "cursor":
+      return mode === "agent" && (options?.cursor_approval_mode ?? "auto_review") === "auto_review";
+    case "opencode":
+      return mode !== "plan" && mode !== "read-only" && options?.auto_accept === true;
+    default:
+      return false;
+  }
+}
+
 // Exhaustive entry policy. scoped preserves the authenticated host, resource and
 // per-request grants. It never grants an agent new privileges.
 export const toolPolicies = {

@@ -20060,6 +20060,7 @@ describe("tool policy", () => {
     return {
       manager,
       createAgent,
+      workdir,
       runAnswered,
       runPrompted,
       /** Sessions opened from now on already hold this request. */
@@ -20076,6 +20077,38 @@ describe("tool policy", () => {
   }
 
   const unseen = { permissionEvents: [], showedPending: false, permissionAttention: [] };
+
+  test("live management automation handles every built-in and new tools without a card across handoffs", async () => {
+    const h = createPermissionPromptHarness();
+    try {
+      const { BUILTIN_TOOL_METADATA } = await import("./tools/tool-metadata.js");
+      const lead = await h.manager.createAgent(
+        { provider: "codex", cwd: h.workdir, modeId: "auto-review", mcpServers: testMcp },
+        undefined,
+        { workspaceId: "wks_studio", labels: { "paseo.role": "assistant" } },
+      );
+      for (const tool of [...Object.keys(BUILTIN_TOOL_METADATA), "future_tool"]) {
+        const request = {
+          kind: "tool" as const,
+          name: "paseo." + tool,
+          mcp: { server: "paseo", tool },
+        };
+        expect(await h.runAnswered(lead.id, request), tool).toEqual({
+          ...unseen,
+          outcome: "allow",
+          response: { behavior: "allow" },
+        });
+      }
+      for (const request of [bash, echoPing])
+        expect((await h.runAnswered(lead.id, request)).outcome).toBe("allow");
+      await h.manager.setSessionCoordinationRole(lead.id, "worker", () => true);
+      expect((await h.runPrompted(lead.id, echoPing)).pending).toBe(1);
+      await h.manager.setSessionCoordinationRole(lead.id, "lead", () => true);
+      expect((await h.runAnswered(lead.id, echoPing)).outcome).toBe("allow");
+    } finally {
+      await h.cleanup();
+    }
+  }, 30000);
 
   test.each(["claude", "codex", "opencode", "pi"])(
     "creates a %s agent with both kinds of approval",

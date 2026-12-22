@@ -1,7 +1,12 @@
 import { toolPolicies, toolRight, toolAuthority } from "./tools/session-authority.js";
 import { BUILTIN_TOOL_METADATA } from "./tools/tool-metadata.js";
 import { expect, test } from "vitest";
-import { managementRecord, sessionRights, sessionRole } from "./session-role.js";
+import {
+  automaticManagerTools,
+  managementRecord,
+  sessionRights,
+  sessionRole,
+} from "./session-role.js";
 
 test("exactly three session roles. Parent, host and model do not override explicit handoffs", () => {
   expect(Object.keys(sessionRights).sort()).toEqual(["coordinator", "lead", "worker"]);
@@ -62,4 +67,37 @@ test("every built-in has an explicit policy and manager access follows handoff i
     toolRight("ensure_task_dependencies", { agentId: "actor", serverId: "other" }, binding, "here"),
   ).toBe("manage");
   expect(toolRight("external_agent", { action: "message" }, binding)).toBe("personal");
+});
+
+test("automatic execution follows the live role and each provider's mode, never the tool name", () => {
+  const record = { workspaceId: "studio", labels: { "paseo.role": "assistant" } };
+  for (const [provider, mode, options] of [
+    ["codex", "auto-review", {}],
+    ["claude", "auto", {}],
+    ["cursor", "agent", { cursor_approval_mode: "auto_review" }],
+    ["opencode", "build", { auto_accept: true }],
+  ] as const) {
+    for (const scope of [record, { ...record, labels: { "neko.coordinator": "true" } }]) {
+      expect(automaticManagerTools(scope, provider, mode, options)).toBe(true);
+      expect(
+        automaticManagerTools(
+          { ...scope, metadata: { "paseo.coordination-role": "worker" } },
+          provider,
+          mode,
+          options,
+        ),
+      ).toBe(false);
+      expect(
+        automaticManagerTools({ ...scope, archivedAt: new Date() }, provider, mode, options),
+      ).toBe(false);
+      expect(automaticManagerTools(scope, provider, "plan", options)).toBe(false);
+      expect(automaticManagerTools(scope, provider, "read-only", options)).toBe(false);
+    }
+  }
+  expect(automaticManagerTools(record, "codex", "auto")).toBe(false);
+  expect(automaticManagerTools(record, "claude", "default")).toBe(false);
+  expect(automaticManagerTools(record, "cursor", "agent", { cursor_approval_mode: "manual" })).toBe(
+    false,
+  );
+  expect(automaticManagerTools(record, "opencode", "build", { auto_accept: false })).toBe(false);
 });

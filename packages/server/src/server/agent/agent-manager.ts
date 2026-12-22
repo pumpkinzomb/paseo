@@ -1,4 +1,4 @@
-import { managementRecord } from "./session-role.js";
+import { managementRecord, automaticManagerTools } from "./session-role.js";
 import { defaultAssistantSelection } from "../default-assistant/index.js";
 import { isNotificationOnlyPrompt } from "./agent-messages/envelope.js";
 import { promptAddressingAudience } from "./agent-messages/envelope.js";
@@ -12584,11 +12584,39 @@ export class AgentManager {
    * Answers a request the agent's tool policy covers, before it becomes pending. Returns false when
    * a person has to decide, including when the provider rejects the policy's answer.
    */
+  private managerToolResponse(
+    agent: ActiveManagedAgent,
+    request: AgentPermissionRequest,
+  ): AgentPermissionResponse | null {
+    if (
+      request.kind !== "tool" ||
+      request.provider !== agent.provider ||
+      this.agents.get(agent.id) !== agent
+    )
+      return null;
+    // An MCP form with no tool identity may be asking for user input.
+    if (request.provider === "codex" && !request.mcp && request.name === "CodexMcpElicitation")
+      return null;
+    if (
+      !automaticManagerTools(
+        agent,
+        agent.provider,
+        agent.currentModeId ?? agent.config.modeId,
+        agent.effectiveOptions ?? agent.config.providerOptions,
+        agent.labels["paseo.project-auto-review"] === "true",
+      )
+    )
+      return null;
+    return { behavior: "allow" };
+  }
+
   private async answerWithToolPolicy(
     agent: ActiveManagedAgent,
     request: AgentPermissionRequest,
   ): Promise<boolean> {
-    const response = answerFromToolPolicy(agent.config.toolPolicy, request);
+    const response =
+      answerFromToolPolicy(agent.config.toolPolicy, request) ??
+      this.managerToolResponse(agent, request);
     if (!response) return false;
     const details = {
       agentId: agent.id,
@@ -13892,6 +13920,17 @@ export class AgentManager {
       agentId,
       ...imageContext(),
       ...reviewContext(opening),
+      managerAutoTools: (mode) => {
+        const live = this.agents.get(agentId);
+        if (!live || purpose !== "interactive") return false;
+        return automaticManagerTools(
+          live,
+          live.provider,
+          mode,
+          live.effectiveOptions ?? live.config.providerOptions,
+          live.labels["paseo.project-auto-review"] === "true",
+        );
+      },
       projectGitRoots: async (root) =>
         opening?.workspaceId && !opening.internal && root === cwd && this.projectGitRoots
           ? this.projectGitRoots(opening.workspaceId, root)

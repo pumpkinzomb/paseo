@@ -179,6 +179,7 @@ function createSession(
   options: {
     goalsEnabled?: boolean;
     autoReviewEnabled?: boolean;
+    managerAutoTools?: AgentLaunchContext["managerAutoTools"];
     projectGitRoots?: AgentLaunchContext["projectGitRoots"];
     images?: AgentLaunchContext["images"];
   } = {},
@@ -190,7 +191,11 @@ function createSession(
     () => {
       throw new Error("Test session cannot spawn Codex app-server");
     },
-    { images: options.images, projectGitRoots: options.projectGitRoots },
+    {
+      images: options.images,
+      managerAutoTools: options.managerAutoTools,
+      projectGitRoots: options.projectGitRoots,
+    },
     false,
     options.goalsEnabled === true,
     options.autoReviewEnabled === true,
@@ -2713,6 +2718,26 @@ describe("Codex app-server provider", () => {
     },
   );
 
+  test.each([true, false])(
+    "Codex delegates automatic tools to Neko only when management is active: %s",
+    async (manage) => {
+      const session = createSession(
+        { modeId: "auto-review" },
+        { autoReviewEnabled: true, managerAutoTools: () => manage },
+      );
+      const request = vi.fn(async (method: string, _params?: unknown) =>
+        method === "thread/loaded/list" ? { data: ["test-thread"] } : {},
+      );
+      session.activeForegroundTurnId = null;
+      session.client = createStub<CodexClientLike>({ request });
+      await session.startTurn("check list");
+      expect(request.mock.calls.find(([m]) => m === "turn/start")?.[1]).toMatchObject({
+        approvalPolicy: "on-request",
+        approvalsReviewer: manage ? "user" : "auto_review",
+        sandboxPolicy: { type: "workspaceWrite" },
+      });
+    },
+  );
   test("turn/start forwards approvalsReviewer while in auto-review mode", async () => {
     const session = createSession({ modeId: "auto-review" }, { autoReviewEnabled: true });
     const request = vi.fn(async (method: string) => {

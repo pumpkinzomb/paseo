@@ -406,6 +406,7 @@ interface CodexAppServerProcessPort {
 }
 
 interface CodexAppServerAgentDeps {
+  managerAutoTools?: AgentLaunchContext["managerAutoTools"];
   projectGitRoots?: AgentLaunchContext["projectGitRoots"];
   openManagedLead?: (config: AgentSessionConfig) => Promise<CodexAppServerAgentSession>;
   images?: AgentLaunchContext["images"];
@@ -4311,6 +4312,14 @@ export class CodexAppServerAgentSession implements AgentSession {
     const existing = Array.isArray(policy.writableRoots) ? policy.writableRoots : [];
     return { ...policy, writableRoots: [...new Set([...existing, ...this.projectWriteRoots])] };
   }
+  // Send tool requests to the live daemon policy instead of a second model
+  // that can reject the action before Neko sees it. Retain the sandbox.
+  private reviewer(preset: CodexModePreset) {
+    const reviewer = this.useProjectReviewer ? "auto_review" : preset.approvalsReviewer;
+    return reviewer === "auto_review" && this.deps.managerAutoTools?.(this.currentMode)
+      ? "user"
+      : reviewer;
+  }
   private get useProjectReviewer() {
     return (
       this.currentMode === "project-write" &&
@@ -5510,7 +5519,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       params.sandboxPolicy = this.withTaskGitRoots(this.resolvedSandboxPolicy);
     }
     if (this.hasWorkflowModeOverride) {
-      params.approvalsReviewer = this.useProjectReviewer ? "auto_review" : preset.approvalsReviewer;
+      params.approvalsReviewer = this.reviewer(preset);
     }
     return { approvalPolicy, sandboxPolicyType };
   }
@@ -7225,7 +7234,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       ...(this.ephemeral ? { ephemeral: true } : {}),
     };
     if (this.hasWorkflowModeOverride) {
-      params.approvalsReviewer = this.useProjectReviewer ? "auto_review" : preset.approvalsReviewer;
+      params.approvalsReviewer = this.reviewer(preset);
     }
     return { params, approvalPolicy, sandbox };
   }
@@ -7282,7 +7291,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       innerConfig.sandbox_mode =
         this.currentMode === "project-write" ? "workspace-write" : "read-only";
       innerConfig.approval_policy = "on-request";
-      innerConfig.approvals_reviewer = this.useProjectReviewer ? "auto_review" : "user";
+      innerConfig.approvals_reviewer = this.reviewer(MODE_PRESETS[this.currentMode]);
       delete innerConfig.sandbox_workspace_write;
       for (const key of Object.keys(innerConfig)) {
         if (key.startsWith("sandbox_workspace_write.")) delete innerConfig[key];
@@ -10144,6 +10153,7 @@ export class CodexAppServerAgentClient implements AgentClient {
       async () => spawn(),
       {
         ...this.sessionDeps(environment),
+        managerAutoTools: launchContext?.managerAutoTools,
         projectGitRoots: launchContext?.projectGitRoots,
         images: launchContext?.images,
         ...(scope.runtime?.accountProfile !== undefined ? { openAvatarReaction: undefined } : {}),
@@ -10230,6 +10240,7 @@ export class CodexAppServerAgentClient implements AgentClient {
                 this.createSession(config, launchContext),
             }
           : {}),
+        managerAutoTools: launchContext?.managerAutoTools,
         projectGitRoots: launchContext?.projectGitRoots,
         images: launchContext?.images,
         ...(namedAccount ? { openAvatarReaction: undefined } : {}),

@@ -133,6 +133,22 @@ const result = spawnSync(
 );
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;
+if (result.status === 0) {
+  const role = spawnSync(
+    process.execPath,
+    [
+      vitest,
+      "run",
+      "src/server/agent/agent-manager.test.ts",
+      "-t",
+      "live management automation",
+      "--passWithNoTests=false",
+    ],
+    { cwd: server, env, stdio: "inherit" },
+  );
+  if (role.error) throw role.error;
+  if (role.status !== 0) process.exit(role.status ?? 1);
+}
 if (result.status === 0 && env.NEKO_TEST_CODEX_SANDBOX === "1") {
   const live = spawnSync(
     process.execPath,
