@@ -167,7 +167,7 @@ export class OwnerDelegatedOperationControl<OwnerSource, AgentBinding> {
 
   async pinManagedWorkspace(
     scope: DelegatedOperationScope,
-    action: "workspace.files.edit" | "workspace.script.start",
+    action: "workspace.files.edit" | "workspace.script.start" | "workspace.task.observe",
   ) {
     if (
       scope.action !== action ||

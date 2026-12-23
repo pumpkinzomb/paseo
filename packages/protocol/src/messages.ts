@@ -2701,7 +2701,7 @@ export const RemoteWorkspaceTaskProofRequestSchema = z.strictObject({
   type: z.literal("workspace.task.observe.prove.request"),
   requestId: z.string().min(1).max(256),
   scope: DelegatedOperationScopeSchema,
-  credential: delegatedOperationCredential,
+  credential: workspaceAuthority,
   bindingId: z.string().regex(/^[a-f0-9-]{32,64}$/u),
   leadAgentId: z.uuid(),
 });
@@ -2894,6 +2894,7 @@ export const DelegatedWorkspaceFilesRequestSchema = z.strictObject({
 });
 export const LinkedWorkspaceFilesRequestSchema = z.strictObject({
   type: z.literal("workspace.linked.files.request"),
+  managedSession: z.literal(true).optional(),
   requestId: z.string().min(1).max(256),
   projectId: delegatedOperationAtom,
   workspaceId: delegatedOperationAtom,
@@ -6599,6 +6600,8 @@ export const ServerInfoStatusPayloadSchema = z
         roleIndependentWorkspaceRead: z.boolean().optional(),
         projectWorkspaceEdit: z.boolean().optional(),
         projectWorkspaceCommand: z.boolean().optional(),
+        managedWorkspaceReads: z.boolean().optional(),
+        managedTaskObservation: z.boolean().optional(),
         managedWorkspaceWrites: z.boolean().optional(),
         managedWorkspaceOperations: z.boolean().optional(),
         agentWorkRole: z.boolean().optional(),

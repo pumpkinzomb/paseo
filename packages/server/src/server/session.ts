@@ -5176,7 +5176,7 @@ export class Session {
     );
   }
 
-  private managedWorkspaceAllowed(source: object | undefined, projectId: string) {
+  managedWorkspaceAllowed(source: object | undefined, projectId: string) {
     return (
       !!source &&
       !this.isCleanedUp &&
@@ -5247,6 +5247,7 @@ export class Session {
         : undefined;
     const result = await editDelegatedWorkspaceFile(
       {
+        managed: typeof credential !== "string",
         projectRegistry: this.projectRegistry,
         workspaceRegistry: this.workspaceRegistry,
         signal: AbortSignal.timeout(15_000),

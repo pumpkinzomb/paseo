@@ -4356,6 +4356,7 @@ export const es: TranslationResources = {
     coordinator: "Coordinador",
     coordinatorHint:
       "Crea un coordinador o fija un líder existente en este dispositivo. La conversación se guarda en un host y puedes vincular líderes de otros hosts.",
+    openCoordinatorChat: "Chatear con {{name}}",
     coordinatorName: "Nombre del coordinador",
     existingLead: "Elegir un líder existente",
     title: "Agente principal",

@@ -1,16 +1,6 @@
 import { spawnSync } from "node:child_process";
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { lstat, mkdir, readFile, realpath, rename, symlink, writeFile } from "node:fs/promises";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { expect, test } from "vitest";
@@ -23,7 +13,7 @@ import {
 test.skipIf(process.platform !== "darwin")(
   "project commands write inside but cannot read/write sibling files or escape via symlink",
   async () => {
-    const home = await mkdtemp(join(tmpdir(), "neko-review-fixture-"));
+    const home = await createTempDir("neko-review-fixture-");
     const root = join(home, "project");
     const outside = join(home, "outside");
     try {
@@ -65,7 +55,7 @@ test.skipIf(process.platform !== "darwin")(
       expect(await readFile(join(root, "inside"), "utf8")).toBe("ok");
       expect(await readFile(join(outside, "check"), "utf8")).toBe("unchanged");
     } finally {
-      await rm(home, { recursive: true, force: true });
+      await removeTempDir(home);
     }
   },
 );
@@ -73,7 +63,7 @@ test.skipIf(process.platform !== "darwin")(
 test.skipIf(process.platform !== "darwin")(
   "project commands cannot reach a service without separate network permission",
   async () => {
-    const home = await mkdtemp(join(tmpdir(), "neko-review-network-"));
+    const home = await createTempDir("neko-review-network-");
     const project = join(home, "project");
     await mkdir(project);
     const server = createServer((socket) => socket.end());
@@ -101,7 +91,7 @@ test.skipIf(process.platform !== "darwin")(
       expect(guarded.status).toBe(1);
     } finally {
       server.close();
-      await rm(home, { recursive: true, force: true });
+      await removeTempDir(home);
     }
   },
 );
@@ -109,7 +99,7 @@ test.skipIf(process.platform !== "darwin")(
 test.skipIf(process.platform !== "darwin")(
   "a selected project replaced since the owner request is not modified",
   async () => {
-    const home = await realpath(await mkdtemp(join(tmpdir(), "neko-project-identity-")));
+    const home = await realpath(await createTempDir("neko-project-identity-"));
     const root = join(home, "target");
     try {
       await mkdir(root);
@@ -118,6 +108,7 @@ test.skipIf(process.platform !== "darwin")(
       await mkdir(root);
       await expect(
         runReviewedMacWorkspaceCommand({
+          canManage: async () => false,
           workspaceRoot: root,
           cwd: root,
           expectedProjectIdentity: { dev, ino },
@@ -129,7 +120,7 @@ test.skipIf(process.platform !== "darwin")(
         code: "ENOENT",
       });
     } finally {
-      await rm(home, { recursive: true, force: true });
+      await removeTempDir(home);
     }
   },
 );
@@ -137,12 +128,13 @@ test.skipIf(process.platform !== "darwin")(
 test.skipIf(process.platform !== "darwin")(
   "reviewed workspace execution runs an ordinary Bash script without a command-name exception",
   async () => {
-    const temp = await mkdtemp(join(tmpdir(), "paseo-reviewed-bash-"));
+    const temp = await createTempDir("paseo-reviewed-bash-");
     try {
       const project = join(await realpath(temp), "docs");
       await mkdir(project);
       await writeFile(join(project, "check.sh"), "printf '%s\n' 'docs checked' > check.txt\n");
       const result = await runReviewedMacWorkspaceCommand({
+        canManage: async () => false,
         workspaceRoot: project,
         cwd: project,
         command: "/bin/bash ./check.sh",
@@ -151,7 +143,43 @@ test.skipIf(process.platform !== "darwin")(
       expect(result).toMatchObject({ exitCode: 0, boundary: "workspace" });
       expect(await readFile(join(project, "check.txt"), "utf8")).toBe("docs checked\n");
     } finally {
-      await rm(temp, { recursive: true, force: true });
+      await removeTempDir(temp);
     }
   },
+);
+
+test.skipIf(process.platform !== "darwin")(
+  "live management follows role changes for real Git writes without opening hooks or config",
+  async () => {
+    const root = await realpath(await createTempDir("neko-reviewed-git-"));
+    try {
+      const init = spawnSync("git", ["init", "-q", root]);
+      expect(init.status).toBe(0);
+      await writeFile(join(root, "change"), "first");
+      let managed = false;
+      const run = (command: string) =>
+        runReviewedMacWorkspaceCommand({
+          workspaceRoot: root,
+          cwd: root,
+          command,
+          ownerAuthorizedWorkspace: () => true,
+          canManage: async () => managed,
+        });
+      expect((await run("git add change")).exitCode).not.toBe(0);
+      managed = true;
+      const result = await run(
+        "git add change && git diff --cached --check && git -c user.name=Test -c user.email=test@example.invalid commit -m first && git show HEAD:change",
+      );
+      expect(result.exitCode, result.output).toBe(0);
+      expect(result.output).toContain("first");
+      expect((await run("git config --local core.hooksPath unsafe")).exitCode).not.toBe(0);
+      expect((await run("touch .git/hooks/pre-commit")).exitCode).not.toBe(0);
+      managed = false;
+      await writeFile(join(root, "change"), "second");
+      expect((await run("git add change")).exitCode).not.toBe(0);
+    } finally {
+      await removeTempDir(root);
+    }
+  },
+  30000,
 );

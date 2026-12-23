@@ -23,6 +23,7 @@ import {
 import {
   isRuntimePaseoApprovalTool,
   hasRegisteredRuntimeMcpGrant,
+  bindManagerReview,
   markLinkedLeadToolReview,
 } from "../runtime-mcp-config.js";
 import { applyProviderOptionsPatch } from "../option-controls.js";
@@ -3777,6 +3778,17 @@ export class ACPAgentSession implements AgentSession, ACPClient {
     }
 
     this.markObservedCursorMcpReview(params, request, startedTurn, isChooser);
+    if (
+      !isChooser &&
+      startedTurn &&
+      this.activeForegroundTurnId === startedTurn &&
+      params.sessionId === this.sessionId
+    ) {
+      bindManagerReview(request, {
+        allow: params.options.find((option) => option.kind === "allow_once")?.optionId,
+        deny: params.options.find((option) => option.kind === "reject_once")?.optionId,
+      });
+    }
     const promise = new Promise<RequestPermissionResponse>((resolve, reject) => {
       this.pendingPermissions.set(requestId, {
         request,

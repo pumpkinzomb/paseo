@@ -361,7 +361,13 @@ test(
         (await call(bound, read, { projectId: otherTarget.projectId, workspaceId: other.id }))
           .isError,
       ).toBe(true);
-      expect((await call(bound, { kind: "read", relativePath: ".env" })).isError).toBe(true);
+      for (const relativePath of [".env", "secret.key"]) {
+        const explicit = { kind: "read" as const, relativePath };
+        expect((await call(bound, explicit)).structuredContent).toMatchObject({
+          result: { text: "do not disclose" },
+        });
+        expect((await call(workerMcp, explicit)).isError).toBe(true);
+      }
       expect((await call(bound, { kind: "read", relativePath: "outside.txt" })).isError).toBe(true);
       const directRead = {
         projectId: target.projectId,

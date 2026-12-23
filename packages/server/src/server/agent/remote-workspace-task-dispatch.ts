@@ -13,7 +13,9 @@ import {
 } from "./remote-assignment-receipts.js";
 import { remoteLeadReportBinding } from "./project-lead-reports.js";
 
+import { withRemoteTaskAuthority } from "./tools/session-authority.js";
 interface OriginDispatchOptions {
+  authority: { managed: boolean; assertCurrent(): Promise<void> };
   originServerId: string;
   agentStorage: Pick<AgentStorage, "get">;
   control: OwnerDelegatedOperationControl<() => boolean, string>;
@@ -59,6 +61,7 @@ export async function dispatchTrackedRemoteWorkspaceTask(
       const bindingId = remoteLeadReportBinding(task.managerId, link);
       const assertLink = async () => {
         deps.signal?.throwIfAborted();
+        await deps.authority.assertCurrent();
         const current = await getLink();
         if (
           !current ||
@@ -68,12 +71,13 @@ export async function dispatchTrackedRemoteWorkspaceTask(
           throw Error("The owner-linked remote Lead changed.");
       };
       const projectId = workspace.projectId;
-      return deps.control.runForBoundAgent(
+      return withRemoteTaskAuthority(
+        deps.control,
+        deps.originServerId,
         task.managerId,
-        {
-          action: "workspace.task.observe",
-          target: { destinationServerId: task.serverId, projectId, workspaceId: link.workspaceId },
-        },
+        { destinationServerId: task.serverId, projectId, workspaceId: link.workspaceId },
+        deps.authority.managed,
+        client.getLastServerInfoMessage()?.features?.managedTaskObservation,
         async (credential, scope) => {
           await assertLink();
           const journal = originRemoteAssignmentReceipts(deps.paseoHome);

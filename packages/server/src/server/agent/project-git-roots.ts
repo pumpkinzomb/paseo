@@ -1,7 +1,7 @@
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, dirname, basename, resolve } from "node:path";
 import type { WorkspaceRegistry } from "../workspace-registry.js";
-import { allowsProjectWorker } from "./project-worker-delegation.js";
+import { permitsWorkspaceWrite } from "./project-worker-delegation.js";
 
 // Only derive paths from a daemon-owned checkout. Never accept Git paths supplied
 // by a model, a saved provider profile or a worktree's .git pointer alone.
@@ -58,6 +58,7 @@ export async function projectGitRoots(
   cwd: string,
   grants: Readonly<Record<string, boolean>> | undefined,
   active: (id: string) => Promise<boolean>,
+  managed = false,
 ): Promise<string[]> {
   try {
     const w = await registry.get(workspaceId);
@@ -78,7 +79,8 @@ export async function projectGitRoots(
       !/^task-[a-f0-9-]{36}$/.test(w.branch)
     )
       return [];
-    if (!allowsProjectWorker(grants, w.projectId) || !(await active(w.projectId))) return [];
+    if (!permitsWorkspaceWrite(grants, w.projectId, managed) || !(await active(w.projectId)))
+      return [];
     return await checkoutRoots(cwd, w.mainRepoRoot, w.branch);
   } catch {
     return [];

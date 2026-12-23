@@ -978,10 +978,23 @@ describe("Codex file-change approvals", () => {
           filePath: "alpha.txt",
           unifiedDiff: "@@ -1 +1 @@\n-blue\n+green\n",
         },
-        metadata: { itemId: "file-alpha", threadId: "thread-1", turnId: "native-A" },
+        metadata: {
+          nekoToolReview: "manager_once",
+          itemId: "file-alpha",
+          threadId: "thread-1",
+          turnId: "native-A",
+        },
       });
 
-      await session.respondToPermission("permission-file-alpha", { behavior: "allow" });
+      const decision = delegatedToolDecision(
+        (await permission).request,
+        "auto-review",
+        "allow",
+        undefined,
+        true,
+      );
+      expect(decision?.behavior).toBe("allow");
+      await session.respondToPermission("permission-file-alpha", decision!);
       await expect(appServer.waitForApprovalDecision("file-alpha")).resolves.toEqual({
         decision: "accept",
       });
@@ -4434,7 +4447,15 @@ describe("Codex app-server provider", () => {
             text: 'Working directory: "/workspace/project"\nWrite: /tmp/report.md\nRead: /tmp/report.md',
           },
         });
-        await session.respondToPermission(event.request.id, { behavior });
+        const response = delegatedToolDecision(
+          event.request,
+          "auto-review",
+          behavior,
+          undefined,
+          true,
+        );
+        expect(response?.behavior).toBe(behavior);
+        await session.respondToPermission(event.request.id, response!);
         await expect(appServer.waitForApprovalDecision(behavior)).resolves.toEqual({
           scope: "turn",
           permissions: behavior === "allow" ? { fileSystem } : {},
@@ -4454,7 +4475,15 @@ describe("Codex app-server provider", () => {
           title: "Allow Codex network access for this turn?",
           description: "Read public release metadata",
         });
-        await session.respondToPermission(event.request.id, { behavior });
+        const response = delegatedToolDecision(
+          event.request,
+          "auto-review",
+          behavior,
+          undefined,
+          true,
+        );
+        expect(response?.behavior).toBe(behavior);
+        await session.respondToPermission(event.request.id, response!);
         await expect(appServer.waitForApprovalDecision(itemId)).resolves.toEqual({
           scope: "turn",
           permissions: behavior === "allow" ? { network: { enabled: true } } : {},

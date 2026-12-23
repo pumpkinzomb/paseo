@@ -3188,6 +3188,8 @@ export class VoiceAssistantWebSocketServer {
         projectWorkspaceEdit: process.platform === "darwin",
         projectWorkspaceCommand: process.platform === "darwin",
         managedWorkspaceOperations: true,
+        managedWorkspaceReads: true,
+        managedTaskObservation: true,
         managedWorkspaceWrites: process.platform === "darwin",
         agentWorkRole: true,
         delegatedWorkspaceEdit: process.platform === "darwin",
@@ -4355,6 +4357,7 @@ export class VoiceAssistantWebSocketServer {
               cwd: root,
               expectedProjectIdentity: identity,
               command: request.command,
+              canManage: async () => request.managedSession === true,
               ownerAuthorizedWorkspace: () => {
                 try {
                   assertProjectWrite();
@@ -4376,6 +4379,7 @@ export class VoiceAssistantWebSocketServer {
             const result = await applyProjectFileAction(
               {
                 ...regs,
+                managed: request.managedSession === true,
                 signal,
                 assertGrant: () => {
                   assertProjectWrite();
@@ -4394,6 +4398,7 @@ export class VoiceAssistantWebSocketServer {
           const result = await inspectDelegatedWorkspaceFiles(
             {
               ...regs,
+              managed: request.managedSession === true,
               signal,
               assertGrant: () => {
                 assertRoute();
@@ -4450,6 +4455,10 @@ export class VoiceAssistantWebSocketServer {
           assertProtectedRouteCurrent();
           const control = this.delegatedOperationControl;
           if (!control) throw Error("Task proof service unavailable");
+          // Hold only the admitted workspace identity in memory. A queued turn
+          // outlives its short dispatch socket, but must still match that pin
+          // and the current reporting link. Never restore proof from disk.
+          let admittedPin: string | undefined;
           const verify = (guard: () => void) =>
             verifyRemoteWorkspaceTaskProof(
               {
@@ -4458,6 +4467,18 @@ export class VoiceAssistantWebSocketServer {
                 assertProtectedRouteCurrent: guard,
                 reports: this.projectLeadReports,
                 verifyRemoteWorkspaceTask: (...args) => control.verifyRemoteWorkspaceTask(...args),
+                verifyManagedTask: async (scope) => {
+                  if (guard === assertProtectedRouteCurrent) {
+                    if (!session.managedWorkspaceAllowed(ws, scope.target.projectId)) return false;
+                  } else if (!admittedPin) return false;
+                  const current = await control.pinManagedWorkspace(
+                    scope,
+                    "workspace.task.observe",
+                  );
+                  guard();
+                  admittedPin ??= current;
+                  return admittedPin === current;
+                },
               },
               request,
             );

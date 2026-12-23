@@ -162,12 +162,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows a text-only coordinator title and keeps the brief and settings icons", async () => {
+it("puts the coordinator icon after the name inside one button and keeps the brief and settings separate", async () => {
   state.scheduleList.mockResolvedValueOnce({ schedules: [] });
   mount();
   await screen.findByText("Nova");
   const icon = '[data-testid="sidebar-icon"]';
-  expect(screen.getByTestId("sidebar-coordinator").querySelector(icon)).toBeNull();
+  const button = screen.getByTestId("sidebar-coordinator");
+  expect(button.querySelectorAll(icon)).toHaveLength(1);
+  expect(
+    screen.getByText("Nova").compareDocumentPosition(button.querySelector(icon)!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   expect(screen.getByTestId("coordinator-brief-button").querySelector(icon)).not.toBeNull();
   expect(screen.getByTestId("coordinator-settings").querySelector(icon)).not.toBeNull();
 });

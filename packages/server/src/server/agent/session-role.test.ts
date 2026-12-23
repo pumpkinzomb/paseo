@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { automationProviders } from "@getpaseo/protocol/session-automation";
 import { toolPolicies, toolRight, toolAuthority } from "./tools/session-authority.js";
 import { BUILTIN_TOOL_METADATA } from "./tools/tool-metadata.js";
@@ -144,5 +147,54 @@ test("automatic provider defaults honor project review and never guess an unknow
   for (const provider of ["unregistered", "constructor", "__proto__"]) {
     expect(automaticManagerTools(lead, provider, "auto", {}, true)).toBe(false);
     expect(automaticSwitchDefaults(lead, "claude", "auto", {}, provider)).toBeUndefined();
+  }
+});
+
+test("tool handlers cannot open a second owner credential path outside session authority", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const consumers = readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+    .flatMap((name) =>
+      Array.from(
+        readFileSync(join(root, name), "utf8").matchAll(
+          /\.\s*(runForBoundAgent|runWithCredential)\b/g,
+        ),
+        (match) => name.replaceAll("\\", "/") + "#" + match[1],
+      ),
+    )
+    .sort();
+  // Long-lived remote dispatch and outcome subscriptions prove the same
+  // exact reporting relationship independently of an interactive MCP call.
+  expect(consumers).toEqual([
+    "agent/owner-delegated-operation-control.ts#runWithCredential",
+    "agent/tools/session-authority.ts#runForBoundAgent",
+  ]);
+});
+
+test("provider and role handoffs refresh operation authority on the same connection", async () => {
+  const actor = {
+    session: {},
+    provider: "",
+    workspaceId: "ws",
+    labels: {},
+    metadata: { "paseo.coordination-role": "worker" },
+  };
+  const auth = toolAuthority(
+    { agentManager: { getAgent: () => actor } } as unknown as Parameters<typeof toolAuthority>[0],
+    { id: "actor", bound: true },
+  );
+  for (const provider of automationProviders) {
+    actor.provider = provider;
+    const worker = await auth.operation();
+    expect(worker.managed).toBe(false);
+    actor.metadata["paseo.coordination-role"] = "lead";
+    await expect(worker.assertCurrent()).rejects.toThrow("role changed");
+    const lead = await auth.operation();
+    expect(lead.managed).toBe(true);
+    expect(lead).not.toHaveProperty("withGrant");
+    actor.session = {};
+    await expect(lead.assertCurrent()).rejects.toThrow("role changed");
+    expect((await auth.operation()).managed).toBe(true);
+    actor.metadata["paseo.coordination-role"] = "worker";
   }
 });

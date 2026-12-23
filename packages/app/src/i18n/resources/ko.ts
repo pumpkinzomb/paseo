@@ -4954,6 +4954,7 @@ export const ko: TranslationResources = {
     },
     coordinatorHint:
       "이 기기에 고정할 코디네이터를 새로 만들거나 기존 리드를 선택하세요. 대화는 한 호스트에 저장되며 다른 호스트의 리드도 연결해 함께 관리할 수 있어요.",
+    openCoordinatorChat: "{{name}}와 대화하기",
     coordinatorName: "코디네이터 이름",
     existingLead: "기존 리드 선택",
     managedLoginRequired:

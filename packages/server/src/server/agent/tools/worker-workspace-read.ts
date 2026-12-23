@@ -1,8 +1,9 @@
 /** A direct, daemon-bound worker may borrow one exact local read from its Lead.
- * This record is not a grant: every read rechecks the owner's live grant and
+ * This record is not a grant: each read rechecks the live management role or exact grant and
  * the worker/Lead identities before and after inspecting the workspace.
  */
 export interface WorkerWorkspaceReadBinding {
+  readonly managedReadPin?: string;
   readonly workerId: string;
   readonly workerWorkspaceId: string;
   readonly leadId: string;
@@ -24,8 +25,12 @@ export class WorkerWorkspaceReads {
     for (const [id, entry] of this.bindings) {
       if (entry.expiresAt <= now) this.bindings.delete(id);
     }
-    if (binding.workerId === binding.leadId || this.bindings.has(binding.workerId) ||
-        this.bindings.size >= maxBindings) throw Error("Cannot bind this worker to project read access.");
+    if (
+      binding.workerId === binding.leadId ||
+      this.bindings.has(binding.workerId) ||
+      this.bindings.size >= maxBindings
+    )
+      throw Error("Cannot bind this worker to project read access.");
     this.bindings.set(binding.workerId, { ...binding, expiresAt: now + ttlMs });
   }
 
@@ -40,7 +45,9 @@ export class WorkerWorkspaceReads {
       this.bindings.delete(workerId);
       return null;
     }
-    return entry.projectId === target.projectId && entry.workspaceId === target.workspaceId ? entry : null;
+    return entry.projectId === target.projectId && entry.workspaceId === target.workspaceId
+      ? entry
+      : null;
   }
 }
 

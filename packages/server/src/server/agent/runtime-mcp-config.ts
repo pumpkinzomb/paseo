@@ -198,7 +198,18 @@ const managerToolReviews = new WeakMap<
   AgentPermissionRequest,
   Partial<Record<"allow" | "deny", string>>
 >();
-// Live adapters with explicit MCP identity. Never infer a tool from display text.
+// Only live adapter callbacks can bind a decision. Never authorize from display
+// text, serialized metadata or a previous session's copy of a request.
+export function bindManagerReview(
+  request: AgentPermissionRequest,
+  once: Partial<Record<"allow" | "deny", string>>,
+) {
+  if (request.kind !== "tool" || !once.allow) return;
+  managerToolReviews.set(request, Object.freeze({ ...once }));
+  request.metadata = { ...request.metadata, nekoToolReview: "manager_once" };
+}
+// Native prompts and configured MCP servers support the same one-shot review.
+
 export function markManagerMcpReview(
   request: AgentPermissionRequest,
   config: AgentSessionConfig,
@@ -207,13 +218,11 @@ export function markManagerMcpReview(
 ) {
   const identity = request.mcp;
   if (
-    request.kind !== "tool" ||
-    !identity ||
+    identity?.server === PASEO_MCP_SERVER_NAME &&
     !authenticatedBuiltin(config, identity.server, identity.tool)
   )
     return;
-  managerToolReviews.set(request, Object.freeze({ allow, deny }));
-  request.metadata = { ...request.metadata, nekoToolReview: "manager_once" };
+  bindManagerReview(request, { allow, deny });
 }
 export function markLinkedLeadToolReview(
   request: AgentPermissionRequest,
@@ -227,8 +236,7 @@ export function markLinkedLeadToolReview(
   if (request.kind !== "tool" || !(once.allow || once.deny)) return;
   const actions = Object.freeze({ ...once });
   if (registeredServers.includes(server) && authenticatedBuiltin(config, server, tool)) {
-    managerToolReviews.set(request, actions);
-    if (actions.allow) request.metadata = { ...request.metadata, nekoToolReview: "manager_once" };
+    bindManagerReview(request, actions);
   }
   if (isOwnerLinkedToolReviewable(config, registeredServers, server, tool, modeId)) {
     linkedLeadToolReviews.set(request, actions);

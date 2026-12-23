@@ -9,6 +9,7 @@ import {
   isOwnerLinkedToolReviewable,
   isRuntimePaseoDelegablePermission,
   isRuntimePaseoDiscoveryTool,
+  bindManagerReview,
   markLinkedLeadToolReview,
   linkedLeadToolReview,
   markBoundedCodexProjectPlan,
@@ -544,3 +545,27 @@ test("native Claude grants require a daemon-bound catalog and only cover present
   ).toEqual([]);
   expect(runtimePaseoApprovalTools(BASE_CONFIG, "agent", { ...catalog })).toEqual([]);
 });
+
+test.each(["claude", "opencode", "cursor", "codex"] as const)(
+  "live one-time review for %s follows management, mode and request identity",
+  (provider) => {
+    const request: AgentPermissionRequest = {
+      id: "active",
+      provider,
+      name: "native",
+      kind: "tool",
+    };
+    bindManagerReview(request, { allow: "once", deny: "reject" });
+    const review = (mode: string, managed = true, req = request) =>
+      delegatedToolDecision(req, mode, "allow", undefined, managed);
+    expect(review("agent")).toEqual({ behavior: "allow", selectedActionId: "once" });
+    expect(review("agent", false)).toBeUndefined();
+    expect(review("agent", true, { ...request })).toBeUndefined();
+    for (const mode of ["plan", "ask", "read-only"]) expect(review(mode)).toBeUndefined();
+    for (const kind of ["question", "plan"] as const) {
+      const other = { ...request, kind };
+      bindManagerReview(other, { allow: "once" });
+      expect(review("agent", true, other)).toBeUndefined();
+    }
+  },
+);

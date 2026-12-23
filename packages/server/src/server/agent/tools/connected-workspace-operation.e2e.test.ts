@@ -110,6 +110,22 @@ test.skipIf(process.platform !== "darwin")(
       const reply = await command(bound);
       expect(reply.structuredContent, JSON.stringify(reply)).toMatchObject({ ...ids, exitCode: 0 });
       expect(await readFile(join(repo, "check.txt"), "utf8")).toBe("updated");
+      execFileSync("git", ["init", "-q", repo]);
+      const commit = await bound.callTool({
+        name: "run_reviewed_workspace_command",
+        arguments: {
+          ...ids,
+          command:
+            "git add check.txt && git -c user.name=Test -c user.email=test@example.invalid commit -m fixture",
+        },
+      });
+      expect(commit.structuredContent, JSON.stringify(commit)).toMatchObject({
+        ...ids,
+        exitCode: 0,
+      });
+      expect(
+        execFileSync("git", ["-C", repo, "show", "HEAD:check.txt"], { encoding: "utf8" }),
+      ).toBe("updated");
       const read = await bound.callTool({
         name: "run_reviewed_workspace_command",
         arguments: { ...ids, fileAction: { action: "read", path: "check.txt" } },
@@ -129,8 +145,46 @@ test.skipIf(process.platform !== "darwin")(
       expect(changed.isError, JSON.stringify(changed)).not.toBe(true);
       expect((await replace()).isError).toBe(true);
       await destination.patchDaemonConfig({ projectWorkerDelegation: { [ids.projectId!]: false } });
-      expect((await command(bound)).isError).toBe(true);
+      expect((await command(workerMcp)).isError).toBe(true);
       expect(await readFile(join(repo, "check.txt"), "utf8")).toBe("edited");
+      expect((await command(bound)).structuredContent).toMatchObject({ exitCode: 0 });
+      const file = (client: Client, fileAction: Record<string, string>, expectedSha256?: string) =>
+        client.callTool({
+          name: "run_reviewed_workspace_command",
+          arguments: { ...ids, fileAction, expectedSha256 },
+        });
+      await mkdir(join(repo, ".fixtures"));
+      const path = ".fixtures/.gitignore";
+      const create = { action: "create", path, text: "cache/" };
+      expect((await file(workerMcp, create)).isError).toBe(true);
+      const created = await file(bound, create);
+      expect(created.isError, JSON.stringify(created)).not.toBe(true);
+      expect((await file(workerMcp, { action: "read", path })).isError).toBe(true);
+      const inspected = await bound.callTool({
+        name: "inspect_workspace_files",
+        arguments: { ...ids, query: { kind: "read", relativePath: path } },
+      });
+      expect(inspected.structuredContent, JSON.stringify(inspected)).toMatchObject({
+        result: { text: "cache/" },
+      });
+      const readHidden = await file(bound, { action: "read", path });
+      expect(readHidden.structuredContent, JSON.stringify(readHidden)).toMatchObject({
+        result: { text: "cache/" },
+      });
+      const hash = (readHidden.structuredContent as { result: { sha256: string } }).result.sha256;
+      const copied = ".fixtures/.second";
+      expect(
+        (await file(bound, { action: "copy", path, destination: copied }, hash)).isError,
+      ).not.toBe(true);
+      expect((await file(bound, { action: "replace", path, text: "out/" }, hash)).isError).not.toBe(
+        true,
+      );
+      expect(await readFile(join(repo, path), "utf8")).toBe("out/");
+      expect((await file(bound, { action: "delete", path: copied }, hash)).isError).not.toBe(true);
+      await expect(readFile(join(repo, copied))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(
+        (await file(bound, { action: "create", path: "../outside", text: "bad" })).isError,
+      ).toBe(true);
       await expect(readFile(join(leadDir, "check.txt"))).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await Promise.allSettled(mcpClients.map((client) => client.close()));

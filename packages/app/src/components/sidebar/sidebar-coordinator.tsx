@@ -3,13 +3,13 @@ import { watchSummary, type HostWatch } from "@/schedules/aggregated-schedules";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import UserRoundCog from "lucide-react-native/icons/user-round-cog";
 import Newspaper from "lucide-react-native/icons/newspaper";
 import {
   SIDEBAR_MIN_HEIGHT,
   SIDEBAR_ACTION_END,
   SIDEBAR_LIST_INSET,
   SIDEBAR_ROW_START,
-  SIDEBAR_TITLE_GAP,
 } from "./sidebar-metrics";
 import { ExternalAgents } from "./external-agents";
 import { CoordinatorBrief } from "./coordinator-brief";
@@ -456,7 +456,8 @@ const styles = StyleSheet.create((theme) => ({
   main: {
     flexDirection: "row",
     alignItems: "center",
-    gap: SIDEBAR_TITLE_GAP,
+    gap: 6,
+    backgroundColor: theme.colors.surfaceSidebarHover,
     flex: 1,
     minWidth: 0,
     paddingLeft: SIDEBAR_ROW_START,
@@ -472,8 +473,10 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
   },
   hover: { backgroundColor: theme.colors.surfaceSidebarHover },
+  mainHover: { backgroundColor: theme.colors.surfaceSidebarSelected },
   name: {
-    flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
     color: theme.colors.foreground,
     fontSize: theme.fontSize.xl,
     fontWeight: theme.fontWeight.semibold,
@@ -572,12 +575,16 @@ function CoordinatorRow({
             accessibilityLabel={name}
             disabled={open.isPending || (!error && pin === undefined)}
             onPress={enter}
+            accessibilityHint={
+              pin ? t("defaultAssistant.openCoordinatorChat", { name }) : undefined
+            }
             style={styles.main}
-            highlightStyle={styles.hover}
+            highlightStyle={styles.mainHover}
           >
             <Text numberOfLines={1} style={styles.name}>
               {error ? t("common.actions.retry") : name}
             </Text>
+            {pin && !error && <DensityIcon icon={UserRoundCog} size="sm" color="foregroundMuted" />}
             {pin && !connected && (
               <Text numberOfLines={1} style={styles.detail}>
                 {t("projectLeads.disconnected")}
@@ -586,7 +593,10 @@ function CoordinatorRow({
           </PressHighlight>
         </TooltipTrigger>
         <TooltipContent side="bottom" align="start" offset={4}>
-          <Text style={styles.tooltipText}>{hostName}</Text>
+          <Text style={styles.tooltipText}>
+            {t("defaultAssistant.openCoordinatorChat", { name })}
+          </Text>
+          <Text style={styles.hint}>{hostName}</Text>
         </TooltipContent>
       </Tooltip>
       {pin && (

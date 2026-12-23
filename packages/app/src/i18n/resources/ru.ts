@@ -4415,6 +4415,7 @@ export const ru: TranslationResources = {
     coordinator: "Координатор",
     coordinatorHint:
       "Создайте координатора или закрепите существующего руководителя на этом устройстве. Беседа хранится на одном хосте. Можно подключить руководителей с других хостов.",
+    openCoordinatorChat: "Открыть чат с {{name}}",
     coordinatorName: "Имя координатора",
     existingLead: "Выбрать руководителя",
     title: "Ведущий агент",

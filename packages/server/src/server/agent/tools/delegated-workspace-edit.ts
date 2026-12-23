@@ -1,3 +1,4 @@
+import { workspaceEntryAllowed, containsBinaryControls } from "./workspace-entry-policy.js";
 import { spawn } from "node:child_process";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -27,8 +28,6 @@ type NativeEditor = (
 ) => Promise<string>;
 
 const sha = /^[a-f0-9]{64}$/u;
-const blockedName =
-  /^(?:\.|[A-Za-z]:|node_modules$|paseo\.json$|id_(?:ed25519|rsa|dsa|ecdsa)(?:[._-]|$)|credentials?(?:[._-]|$)|secrets?(?:[._-]|$))|\.(?:pem|key|pfx|p12|jks|kdbx|sqlite|sqlite3|db)$|[\\\x00-\x1f\x7f]/iu;
 const editInFlight = new Set<string>();
 
 /** Resolve against the outer native bundle, never the nested Electron Helper's Contents. */
@@ -94,7 +93,7 @@ export function nativeWorkspaceFileEditor(executable?: string): NativeEditor {
             signal.throwIfAborted();
             if (failure) throw failure;
             phase = "commit";
-            child.stdin.end("commit\n");
+            return child.stdin.end("commit\n");
           })
           .catch(stop);
       });
@@ -131,24 +130,32 @@ export async function applyProjectFileAction(
   const pin = deps.assertGrant();
   const verify = async () => {
     deps.signal.throwIfAborted();
-    if (await captureDelegatedWorkspaceReadPin(deps, scope) !== pin || deps.assertGrant() !== pin)
+    if ((await captureDelegatedWorkspaceReadPin(deps, scope)) !== pin || deps.assertGrant() !== pin)
       throw Error("The destination project changed.");
   };
   await verify();
   const [, root, dev, ino] = JSON.parse(pin) as [string, string, number, number];
-  const parts = (path: string) => {
-    const names = path.split("/");
-    if (names.length > 48 || names.some(name => !name || blockedName.test(name)))
+  const parts = (relativePath: string) => {
+    const names = relativePath.split("/");
+    if (names.length > 48 || names.some((name) => !workspaceEntryAllowed(name, deps.managed, true)))
       throw Error("Use an ordinary project-relative file.");
     return names;
   };
-  const sha256 = await (deps.nativeEdit ?? nativeWorkspaceFileEditor())({
-    root, rootDev: String(dev), rootIno: String(ino),
-    action: query.action, parts: parts(query.path),
-    destination: query.action === "copy" ? parts(query.destination) : undefined,
-    expectedSha256: query.action === "create" ? "0".repeat(64) : query.expectedSha256,
-    before: "", after: "text" in query ? query.text : "",
-  }, verify, deps.signal);
+  const sha256 = await (deps.nativeEdit ?? nativeWorkspaceFileEditor())(
+    {
+      root,
+      rootDev: String(dev),
+      rootIno: String(ino),
+      action: query.action,
+      parts: parts(query.path),
+      destination: query.action === "copy" ? parts(query.destination) : undefined,
+      expectedSha256: query.action === "create" ? "0".repeat(64) : query.expectedSha256,
+      before: "",
+      after: "text" in query ? query.text : "",
+    },
+    verify,
+    deps.signal,
+  );
   return { action: query.action, path: query.path, sha256 };
 }
 
@@ -156,6 +163,7 @@ export async function editDelegatedWorkspaceFile(
   deps: PinnedWorkspace[0] & {
     assertGrant: () => string;
     signal: AbortSignal;
+    managed?: boolean;
     nativeEdit?: NativeEditor;
     assertCallerCurrent?: () => Promise<boolean>;
   },
@@ -166,14 +174,14 @@ export async function editDelegatedWorkspaceFile(
   if (
     Buffer.byteLength(query.relativePath) > 512 ||
     parts.length > 48 ||
-    parts.some((part) => !part || Buffer.byteLength(part) > 255 || blockedName.test(part)) ||
+    parts.some((part) => !workspaceEntryAllowed(part, deps.managed, true)) ||
     !sha.test(query.expectedSha256) ||
     !query.before ||
     query.before === query.after ||
     [query.before, query.after].some(
       (text) =>
         Buffer.byteLength(text) > 4096 ||
-        /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(text) ||
+        containsBinaryControls(text) ||
         Buffer.from(text).toString() !== text,
     )
   )

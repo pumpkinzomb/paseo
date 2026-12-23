@@ -38,11 +38,11 @@ export function inheritsProjectReview(
   );
 }
 
-/** A trusted management session inherits host access unless the project opted out. */
+/** The project worker grant controls workers only. Host permissions still apply. */
 export function permitsWorkspaceWrite(
   grants: Readonly<Record<string, boolean>> | undefined,
   projectId: string,
   managedSession: boolean,
 ) {
-  return managedSession ? grants?.[projectId] !== false : allowsProjectWorker(grants, projectId);
+  return managedSession || allowsProjectWorker(grants, projectId);
 }

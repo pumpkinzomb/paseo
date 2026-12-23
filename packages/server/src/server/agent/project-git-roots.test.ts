@@ -37,8 +37,8 @@ async function fixture() {
     cwd,
     branch,
   } as PersistedWorkspaceRecord;
-  const roots = (grant = true) =>
-    projectGitRoots({ get: async () => record }, "w", cwd, { p: grant }, async () => true);
+  const roots = (grant = true, managed = false) =>
+    projectGitRoots({ get: async () => record }, "w", cwd, { p: grant }, async () => true, managed);
   return { cwd, repo, root, git, record, roots, branch };
 }
 it("grants only registered linked Git paths and revalidates the active branch and grant", async () => {
@@ -54,7 +54,9 @@ it("grants only registered linked Git paths and revalidates the active branch an
     join(common, "packed-refs.lock"),
   ]);
   expect(await roots(false)).toEqual([]);
+  expect(await roots(false, true)).toEqual(await roots());
   record.archivedAt = new Date().toISOString();
+  expect(await roots(false, true)).toEqual([]);
   expect(await roots()).toEqual([]);
   record.archivedAt = null;
   git("-C", cwd, "switch", "--detach");

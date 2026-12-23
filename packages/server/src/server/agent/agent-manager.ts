@@ -854,7 +854,7 @@ export interface AgentManagerOptions {
   idFactory?: () => string;
   registry?: AgentStorage;
   codexManagerFullAccess?: (workspaceId: string, cwd: string) => Promise<boolean>;
-  projectGitRoots?: (workspaceId: string, cwd: string) => Promise<string[]>;
+  projectGitRoots?: (workspaceId: string, cwd: string, managed: boolean) => Promise<string[]>;
   workspaceIsActive?: (workspaceId: string) => Promise<boolean>;
   leadAccountRouting?: {
     resolvePolicy(workspaceId: string, provider: AgentProvider): Promise<AccountRoutePolicy | null>;
@@ -14359,10 +14359,25 @@ export class AgentManager {
       ...reviewContext(opening),
       managerAutoTools,
       ...accessContext(),
-      projectGitRoots: async (root) =>
-        opening?.workspaceId && !opening.internal && root === cwd && this.projectGitRoots
-          ? this.projectGitRoots(opening.workspaceId, root)
-          : [],
+      projectGitRoots: async (root) => {
+        if (!opening?.workspaceId || opening.internal || root !== cwd || !this.projectGitRoots)
+          return [];
+        const id = opening.workspaceId;
+        const isManager = () =>
+          purpose === "interactive" &&
+          !!registered &&
+          this.agents.get(agentId) === registered &&
+          registered.workspaceId === id &&
+          managementRecord(registered);
+        const managed = isManager();
+        const roots = await this.projectGitRoots(id, root, managed);
+        if (
+          registered &&
+          (this.agents.get(agentId) !== registered || registered.workspaceId !== id)
+        )
+          return [];
+        return managed && !isManager() ? [] : roots;
+      },
       wrap,
       ...pluginPromptContext(appendSystemPrompt),
       mcpServers,

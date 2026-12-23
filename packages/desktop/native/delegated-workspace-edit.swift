@@ -36,8 +36,8 @@ func sameContentStamp(_ a: stat, _ b: stat) -> Bool {
 }
 func valid(_ part: String) -> Bool {
   !part.isEmpty && part.utf8.count <= 255 && !part.contains("/") && !part.contains("\\") &&
-  part.range(of: #"^(?:\.|[A-Za-z]:|node_modules$|paseo\.json$|id_(?:ed25519|rsa|dsa|ecdsa)(?:[._-]|$)|credentials?(?:[._-]|$)|secrets?(?:[._-]|$))|\.(?:pem|key|pfx|p12|jks|kdbx|sqlite|sqlite3|db)$|[\x00-\x1f\x7f]"#,
-             options: [.regularExpression, .caseInsensitive]) == nil
+  part != "." && part != ".." &&
+  part.range(of: #"^[A-Za-z]:|[\x00-\x1f\x7f]"#, options: .regularExpression) == nil
 }
 func text(_ bytes: Data) -> Bool {
   String(data: bytes, encoding: .utf8) != nil && !bytes.contains { $0 < 32 && ![9, 10, 13].contains($0) || $0 == 127 }

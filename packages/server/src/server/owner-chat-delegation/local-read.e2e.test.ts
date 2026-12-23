@@ -104,6 +104,34 @@ test(
           },
         });
       expect((await call()).isError).not.toBe(true);
+      const delegated = { projectId: target.projectId, workspaceId: target.workspaceId };
+      const review = await client.callTool({
+        name: "create_agent",
+        arguments: {
+          workspaceId: target.workspaceId,
+          readWorkspace: delegated,
+          provider: "claude/claude-opus-5-6",
+          taskKind: "read-only",
+          title: "Independent review",
+          notifyOnFinish: true,
+          initialPrompt: "Inspect main.ts.",
+        },
+      });
+      expect(review.isError, JSON.stringify(review)).not.toBe(true);
+      const reviewer = await openMcp((review.structuredContent as { agentId: string }).agentId);
+      const inspect = (ws = target) =>
+        reviewer.callTool({
+          name: "inspect_workspace_files",
+          arguments: {
+            projectId: ws.projectId,
+            workspaceId: ws.workspaceId,
+            query: { kind: "read", relativePath: "main.ts" },
+          },
+        });
+      expect((await inspect()).structuredContent).toMatchObject({
+        result: { text: 'export const name = "TargetLocalProject";\n' },
+      });
+      expect((await inspect(other)).isError).toBe(true);
       const instruction = `이 리드에게 "이 호스트"의 "${target.name}" 프로젝트 안의 "${target.workspaceId}" 파일 읽기를 맡겨줘.`;
       await expect(source.sendAgentMessage(lead.id, instruction)).rejects.toThrow("소유자");
       await owner.sendAgentMessage(lead.id, instruction, { sourceAgentId: anotherLead.id });
@@ -143,6 +171,16 @@ test(
           "paseo.coordination-role": designation,
         });
         expect(updated["paseo.coordination-role"]).toBe(designation);
+        expect(Boolean((await inspect()).isError)).toBe(designation === "worker");
+        if (designation === "worker") {
+          const reviewerId = (review.structuredContent as { agentId: string }).agentId;
+          await owner.setAgentMetadata(reviewerId, { "paseo.coordination-role": "lead" });
+          expect((await inspect()).structuredContent).toMatchObject({
+            workspaceId: target.workspaceId,
+          });
+          await owner.setAgentMetadata(reviewerId, { "paseo.coordination-role": "worker" });
+          expect((await inspect()).isError).toBe(true);
+        }
         await checkHistory("assistant");
         expect((await call()).structuredContent).toEqual(read.structuredContent);
       }

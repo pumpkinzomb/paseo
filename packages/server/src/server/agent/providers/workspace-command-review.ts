@@ -58,7 +58,7 @@ export async function resolveProjectCommandBoundary(input: {
 
 // The child receives this profile, not the network-connected ACP harness.
 // Writes may run in a registered project, but this mode never expands access.
-export function macWorkspaceCommandProfile(workspaceRoot: string): string {
+export function macWorkspaceCommandProfile(workspaceRoot: string, managed = false): string {
   if (
     !isAbsolute(workspaceRoot) ||
     BLACKLISTED_ROOTS.has(workspaceRoot) ||
@@ -66,6 +66,18 @@ export function macWorkspaceCommandProfile(workspaceRoot: string): string {
     Array.from(workspaceRoot).some((char) => char.charCodeAt(0) < 32)
   )
     throw Error("Invalid workspace authorization boundary");
+  // The live session policy decides who may manage the registered repository.
+  // Keep executable hooks, configuration and other checkouts outside the grant.
+  const protectedPaths = managed
+    ? [
+        ".git/config",
+        ".git/config.lock",
+        ".git/config.worktree",
+        ".git/hooks",
+        ".git/worktrees",
+        ".git/modules",
+      ]
+    : [".git"];
   const path = (p: string) => `(subpath ${JSON.stringify(p)})`;
   return [
     "(version 1)",
@@ -75,21 +87,21 @@ export function macWorkspaceCommandProfile(workspaceRoot: string): string {
     `(allow file-read-data ${path(workspaceRoot)})`,
     "(deny file-write*)",
     `(allow file-write* ${path(workspaceRoot)} (literal "/dev/null"))`,
-    // A shell command must not turn an owner-only dotenv file into a normal workspace read.
-    '(deny file-read-data file-write* (regex #"/[.][Ee][Nn][Vv]([./]|$)"))',
-    `(deny file-write* ${[".git", ".cursor", ".paseo", ".ssh"].map((name) => path(workspaceRoot + "/" + name)).join(" ")})`,
+    ...(managed ? [] : ['(deny file-read-data file-write* (regex #"/[.][Ee][Nn][Vv]([./]|$)"))']),
+    `(deny file-write* ${[...protectedPaths, ".cursor", ".paseo", ".ssh"].map((name) => path(workspaceRoot + "/" + name)).join(" ")})`,
   ].join("\n");
 }
 
 export function buildReviewedMacWorkspaceCommand(input: {
   workspaceRoot: string;
+  managed?: boolean;
   program: string;
   args: readonly string[];
 }) {
   return [
     "/usr/bin/sandbox-exec",
     "-p",
-    macWorkspaceCommandProfile(input.workspaceRoot),
+    macWorkspaceCommandProfile(input.workspaceRoot, input.managed),
     input.program,
     ...input.args,
   ] as const;
@@ -106,6 +118,7 @@ export async function runReviewedMacWorkspaceCommand(input: {
   workspaceRoot: string;
   cwd: string;
   command: string;
+  canManage: () => Promise<boolean>;
   ownerAuthorizedWorkspace: () => boolean;
   signal?: AbortSignal;
   maxOutputBytes?: number;
@@ -129,10 +142,12 @@ export async function runReviewedMacWorkspaceCommand(input: {
       throw Error("The owner-selected project directory changed.");
   }
   const { spawn } = await import("node:child_process");
+  const managed = await input.canManage();
   input.signal?.throwIfAborted();
   if (!input.ownerAuthorizedWorkspace()) throw Error("Workspace execution authorization changed");
   const [program, ...args] = buildReviewedMacWorkspaceCommand({
     workspaceRoot: boundary.workspaceRoot,
+    managed,
     program: "/bin/sh",
     args: ["-c", input.command],
   });

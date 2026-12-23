@@ -5050,6 +5050,7 @@ export const en = {
     },
     coordinatorHint:
       "Create a coordinator or choose an existing lead to pin on this device. The conversation lives on one host and can include linked leads from other hosts.",
+    openCoordinatorChat: "Chat with {{name}}",
     coordinatorName: "Coordinator name",
     existingLead: "Choose an existing lead",
     managedLoginRequired:

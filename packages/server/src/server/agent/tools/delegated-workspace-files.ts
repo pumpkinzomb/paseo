@@ -1,3 +1,4 @@
+import { workspaceEntryAllowed, containsBinaryControls } from "./workspace-entry-policy.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
@@ -17,19 +18,6 @@ const maxDirectoryEntries = 3000;
 const maxReplyBytes = 2300;
 const encodedBytes = (value: string) => Buffer.byteLength(JSON.stringify(value)) - 2;
 const maxPageNames = 24;
-const blockedName =
-  /^(?:node_modules|id_(?:ed25519|rsa|dsa|ecdsa)(?:[._-]|$)|credentials?(?:[._-]|$)|secrets?(?:[._-]|$))|\.(?:pem|key|pfx|p12|jks|kdbx|sqlite|sqlite3|db)$/iu;
-const hiddenOrInvalid = /^(?:\.|[A-Za-z]:)|[\\\x00-\x1f\x7f]/u;
-
-function visibleName(name: string): boolean {
-  return Boolean(
-    name &&
-    Buffer.byteLength(name) <= 255 &&
-    !hiddenOrInvalid.test(name) &&
-    !blockedName.test(name),
-  );
-}
-
 type FileStat = Awaited<ReturnType<typeof lstat>>;
 const same = (a: FileStat, b: FileStat) => a.dev === b.dev && a.ino === b.ino;
 
@@ -92,8 +80,7 @@ async function readText(
     } catch {
       throw Error("Only UTF-8 text files are readable.");
     }
-    if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(text))
-      throw Error("Only UTF-8 text files are readable.");
+    if (containsBinaryControls(text)) throw Error("Only UTF-8 text files are readable.");
     return { text, sha256: createHash("sha256").update(bytes.subarray(0, length)).digest("hex") };
   } finally {
     await file.close();
@@ -115,17 +102,16 @@ function textPage(
     const line = lines[end]!;
     const length = encodedBytes(line) + (end === start ? 0 : 2);
     if (size + length > maxReplyBytes) {
-      if (end === start) {
-        // Never split a UTF-8 code point; continue at the next line.
-        for (const char of line) {
-          const cost = encodedBytes(char);
-          if (size + cost > maxReplyBytes) break;
-          excerpt += char;
-          size += cost;
-        }
-        clippedLine = true;
-        end++;
+      if (end !== start) break;
+      // Never split a UTF-8 code point; continue at the next line.
+      for (const char of line) {
+        const cost = encodedBytes(char);
+        if (size + cost > maxReplyBytes) break;
+        excerpt += char;
+        size += cost;
       }
+      clippedLine = true;
+      end++;
       break;
     }
     excerpt += (end === start ? "" : "\n") + line;
@@ -212,6 +198,7 @@ export async function inspectDelegatedWorkspaceFiles(
   deps: {
     projectRegistry: Pick<ProjectRegistry, "get">;
     workspaceRegistry: Pick<WorkspaceRegistry, "get">;
+    managed?: boolean;
     assertGrant: () => string;
     signal: AbortSignal;
   },
@@ -224,7 +211,7 @@ export async function inspectDelegatedWorkspaceFiles(
     isAbsolute(relativePath) ||
     Buffer.byteLength(relativePath) > 512 ||
     parts.length > 48 ||
-    parts.some((part) => !visibleName(part))
+    parts.some((part) => !workspaceEntryAllowed(part, deps.managed))
   )
     throw Error("Use a visible path relative to the granted workspace.");
   const resolveRoot = async () => {
@@ -259,16 +246,8 @@ export async function inspectDelegatedWorkspaceFiles(
       );
     } else {
       if (!chain.info.isDirectory()) throw Error("Select a project directory to list.");
-      const names = new Set<string>();
-      let visited = 0;
-      for await (const item of await opendir(chain.path)) {
-        deps.signal.throwIfAborted();
-        if (++visited > maxDirectoryEntries)
-          throw Error("Directory is too large; select a subfolder.");
-        if (visibleName(item.name) && (item.isDirectory() || item.isFile())) names.add(item.name);
-      }
+      const sorted = await listEntryNames(chain.path, deps.signal, deps.managed);
       await assertStable();
-      const sorted = Array.from(names).sort();
       const entries: Array<{ name: string; kind: "directory" | "file" }> = [];
       let offset = query.offset;
       let remaining = maxReplyBytes;
@@ -300,4 +279,16 @@ export async function inspectDelegatedWorkspaceFiles(
   } catch (error) {
     sanitizeFsError(error);
   }
+}
+
+async function listEntryNames(directory: string, signal: AbortSignal, managed?: boolean) {
+  const names = new Set<string>();
+  let visited = 0;
+  for await (const item of await opendir(directory)) {
+    signal.throwIfAborted();
+    if (++visited > maxDirectoryEntries) throw Error("Directory is too large; select a subfolder.");
+    if (workspaceEntryAllowed(item.name, managed) && (item.isDirectory() || item.isFile()))
+      names.add(item.name);
+  }
+  return Array.from(names).sort();
 }

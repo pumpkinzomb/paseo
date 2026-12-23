@@ -2,7 +2,7 @@ import type { DelegatedOperationScope } from "./delegated-operation-grants.js";
 import type { LinkedLeadConnection, ProjectLeadReports } from "./project-lead-reports.js";
 
 export interface RemoteWorkspaceTaskProofRequest {
-  credential: string;
+  credential: string | { kind: "managedSession" };
   scope: DelegatedOperationScope;
   bindingId: string;
   leadAgentId: string;
@@ -18,6 +18,7 @@ interface Dependencies {
     scope: DelegatedOperationScope,
     assertProtectedRouteCurrent: () => void,
   ) => Promise<boolean>;
+  verifyManagedTask?: (scope: DelegatedOperationScope) => Promise<boolean>;
   reports: Pick<ProjectLeadReports, "hasCurrentTaskLink">;
 }
 
@@ -32,7 +33,7 @@ export interface RemoteWorkspaceTaskProof {
 }
 
 /**
- * Compose exact task-grant custody with the admitted lead link. This proof carries no
+ * Compose exact workspace authority with the admitted lead link. This proof carries no
  * credential and is not an acceptance receipt: no prompt has run and no event is authorized.
  */
 export async function verifyRemoteWorkspaceTaskProof(
@@ -49,19 +50,24 @@ export async function verifyRemoteWorkspaceTaskProof(
     subject.originServerId !== connection.serverId ||
     target.destinationServerId !== deps.localServerId ||
     subject.originServerId === deps.localServerId
-  ) throw deny();
-  const linked = () => deps.reports.hasCurrentTaskLink(connection, {
-    bindingId,
-    coordinatorId: subject.originAgentId,
-    subordinateId: leadAgentId,
-    workspaceId: target.workspaceId,
-    projectId: target.projectId,
-  });
+  )
+    throw deny();
+  const linked = () =>
+    deps.reports.hasCurrentTaskLink(connection, {
+      bindingId,
+      coordinatorId: subject.originAgentId,
+      subordinateId: leadAgentId,
+      workspaceId: target.workspaceId,
+      projectId: target.projectId,
+    });
   if (
     !(await linked()) ||
-    !(await deps.verifyRemoteWorkspaceTask(credential, scope, assertProtectedRouteCurrent)) ||
+    !(typeof credential === "string"
+      ? await deps.verifyRemoteWorkspaceTask(credential, scope, assertProtectedRouteCurrent)
+      : credential?.kind === "managedSession" && (await deps.verifyManagedTask?.(scope))) ||
     !(await linked())
-  ) throw deny();
+  )
+    throw deny();
   assertProtectedRouteCurrent();
   return {
     bindingId,

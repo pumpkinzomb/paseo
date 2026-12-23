@@ -639,14 +639,15 @@ test.skipIf(process.platform !== "darwin")(
     }
     await writeFile(join(root, "dest", ".env"), "test-only");
     expect((await invoke({ command: "cat .env" })).structuredContent).toMatchObject({
-      exitCode: 1,
+      exitCode: 0,
+      output: "test-only",
     });
     const command = "pwd";
     await expect(invoke({ command, projectId: "source" })).rejects.toThrow();
     await expect(invoke({ command, serverId: "missing" })).rejects.toThrow();
     await expect(action({ action: "create", path: ".env", text: "x" })).rejects.toThrow();
     grants.dest = false;
-    await expect(invoke({ command })).rejects.toThrow();
+    expect((await invoke({ command })).structuredContent).toMatchObject({ exitCode: 0 });
     grants.dest = true;
     agent.provider = "codex";
     for (const mode of ["plan", "read-only", "ask"]) {
@@ -701,7 +702,9 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
   }));
   const fetchAgent = vi.fn(async () => ({ agent: remote }));
   const listProviderModels = vi.fn(async () => ({ models: [{ id: "new" }] }));
+  const respondToPermissionAndWait = vi.fn(async () => undefined);
   const client = {
+    respondToPermissionAndWait,
     switchAgentProvider,
     fetchAgent,
     listProviderModels,
@@ -721,7 +724,10 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
       callerAgentId: actor.id,
       agentCallerBound: true,
       serverId: "book",
-      hosts: (() => ({ useConfidential })) as unknown as PaseoToolHostDependencies["hosts"],
+      hosts: (() => ({
+        useConfidential,
+        use: useConfidential,
+      })) as unknown as PaseoToolHostDependencies["hosts"],
       workspaceRegistry: {
         get: async () => ({ archivedAt: null, projectId: "source", cwd: actor.cwd }),
       } as unknown as WorkspaceRegistry,
@@ -775,10 +781,26 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
     expect(await isLiveCoordinator(agentManager, storage, home, actor.id)).toBe(expected);
     expect(await isLiveSessionManager(agentManager, storage, home, actor.id)).toBe(expected);
   };
+  const review = async (requestId: string) => {
+    await catalog.executeTool("review_remote_permission", {
+      serverId: "mini",
+      agentId: remote.id,
+      requestId,
+      decision: "allow",
+    });
+    expect(respondToPermissionAndWait).toHaveBeenLastCalledWith(
+      remote.id,
+      requestId,
+      { behavior: "allow" },
+      5000,
+      { leadId: actor.id, serverId: "book", management: true },
+    );
+  };
   for (const provider of ["codex", "claude", "cursor", "opencode"]) {
     actor.provider = provider;
     actor.session = {};
     await check(true);
+    await review("coordinator-" + provider);
     actor.metadata["paseo.coordination-role"] = "worker";
     await check(false);
     actor.metadata["paseo.coordination-role"] = "lead";
@@ -794,6 +816,12 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
   }
   actor.provider = "codex";
   actor.labels["neko.coordinator"] = "false";
+  for (const provider of ["codex", "claude", "cursor", "opencode"]) {
+    actor.provider = provider;
+    actor.session = {};
+    await review("lead-" + provider);
+  }
+  actor.provider = "codex";
   await invoke();
   expect(runLinkedWorkspaceCommand).toHaveBeenLastCalledWith({
     ...target,
@@ -821,9 +849,10 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
   expect(runLinkedWorkspaceCommand).toHaveBeenCalledTimes(4);
 });
 
-test("only management inherits host write permission and explicit denials always win", () => {
+test("management inherits host writes independently of worker delegation", () => {
   expect(permitsWorkspaceWrite(undefined, "a", true)).toBe(true);
-  expect(permitsWorkspaceWrite({ a: false }, "a", true)).toBe(false);
+  expect(permitsWorkspaceWrite({ a: false }, "a", true)).toBe(true);
+  expect(permitsWorkspaceWrite({ a: false }, "a", false)).toBe(false);
   expect(permitsWorkspaceWrite({ a: true }, "a", false)).toBe(true);
   expect(permitsWorkspaceWrite({ b: true }, "a", false)).toBe(false);
 });

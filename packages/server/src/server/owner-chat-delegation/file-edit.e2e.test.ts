@@ -371,11 +371,14 @@ describe.skipIf(process.platform !== "darwin")("owner delegated bounded source e
           await target.patchDaemonConfig({
             projectWorkerDelegation: { [fixture.projectId]: false },
           });
-          expect((await running).isError).toBe(true);
-          expect((await shell("pwd")).isError).toBe(true);
-          await expect(readFile(exact(fixture.directory, "after-revoke"))).rejects.toMatchObject({
-            code: "ENOENT",
+          // Revoking worker delegation cannot interrupt an independent Lead.
+          expect((await running).structuredContent).toMatchObject({ exitCode: 0 });
+          expect((await shell("pwd")).structuredContent).toMatchObject({ exitCode: 0 });
+          expect(await readFile(exact(fixture.directory, "after-revoke"), "utf8")).toBe("late");
+          await source.updateAgent(lead.id, {
+            workRole: { kind: "worker", parentAgentId: localParent.id },
           });
+          expect((await shell("pwd")).isError).toBe(true);
           expect((await file("delete", path, {}, digest(updated))).isError).toBe(true);
           expect(await readFile(exact(fixture.directory, path), "utf8")).toBe(updated);
         }

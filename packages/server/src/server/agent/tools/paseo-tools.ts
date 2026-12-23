@@ -56,7 +56,12 @@ import { LeadReportKindSchema } from "@getpaseo/protocol/project-lead-reports";
 import type { ProjectLeadReports } from "../project-lead-reports.js";
 import { isActiveProjectAgent } from "@getpaseo/protocol/project-lead-links";
 import { serializeProjectLeadCreation } from "../project-lead-links.js";
-import { toolAuthority, ownerOnlySummary, managerMacPin } from "./session-authority.js";
+import {
+  toolAuthority,
+  ownerOnlySummary,
+  managerMacPin,
+  isLiveSessionManager,
+} from "./session-authority.js";
 import { synthesisInput, type Decision } from "../memory-consolidation.js";
 
 import { registerPaseoProductGapTool, pendingProductGaps } from "./paseo-product-gap.js";
@@ -1205,11 +1210,11 @@ function createToolCatalog(
         "A delegated remote model change requires a bound project session and confidential host route.",
       );
     }
-    const managed = await canManageSessions();
+    const route = await sessionAuthority.operation();
+    const managed = route.managed;
     const assertManager = async () => {
       context.signal?.throwIfAborted();
-      if (!(await canManageSessions()))
-        throw new PaseoToolInputError("Session management role changed.");
+      await route.assertCurrent();
     };
     const changed = await host.useConfidential(
       destination,
@@ -1250,7 +1255,7 @@ function createToolCatalog(
         const workspace = await client.findWorkspace(agent.workspaceId);
         if (!workspace?.projectId)
           throw new PaseoToolInputError("The remote workspace is no longer registered.");
-        return control.runForBoundAgent(
+        return route.withGrant(
           callerAgentId,
           {
             action: provider ? "agent.provider.switch" : "agent.model.update",
@@ -1407,6 +1412,7 @@ function createToolCatalog(
             const { receipt, status } = await dispatchTrackedRemoteWorkspaceTask(
               {
                 originServerId: options.serverId,
+                authority: await sessionAuthority.operation(),
                 agentStorage,
                 control,
                 hosts: transport,
@@ -2102,7 +2108,7 @@ function createToolCatalog(
     })
     .optional()
     .describe(
-      "Direct read-only worker only: the exact local original workspace the Lead already has owner-granted read access to. The worker reads via inspect_workspace_files without changing its cwd or receiving any write grant.",
+      "Direct read-only worker only: the exact local original workspace accessible to the live Lead or coordinator, or covered by an exact owner read grant. The worker reads via inspect_workspace_files without changing its cwd or receiving any write grant.",
     );
   const agentToAgentInputSchema = {
     coordinationRole: z
@@ -2187,7 +2193,7 @@ function createToolCatalog(
       .literal(true)
       .optional()
       .describe(
-        "Track this exact assignment for a linked independent Lead; begins only when a new turn is admitted. A remote Lead requires prior owner approval for the exact workspace and remoteAssignmentRequestId.",
+        "Track this exact assignment for a linked independent Lead; begins only when a new turn is admitted. For a linked remote Lead use a stable remoteAssignmentRequestId. Current leads and coordinators use connected host management access on supported hosts.",
       ),
     remoteAssignmentRequestId: z
       .uuid()
@@ -2765,6 +2771,7 @@ function createToolCatalog(
           const { projectRegistry, workspaceRegistry } = options;
           if (!projectRegistry || !workspaceRegistry)
             throw new PaseoToolInputError("Missing workspace registry.");
+          const managed = await canManageSessions();
           const result = await runLocalWorkspaceOperation(
             { projectRegistry, workspaceRegistry },
             input,
@@ -2782,10 +2789,11 @@ function createToolCatalog(
                     permitsWorkspaceWrite(
                       daemonConfigStore?.get().projectWorkerDelegation,
                       projectId,
-                      true,
+                      managed,
                     ))),
               );
             },
+            canManageSessions,
             context.signal,
           );
           return { content: [], structuredContent: ensureValidJson(result) };
@@ -2815,6 +2823,7 @@ function createToolCatalog(
         const result = await runReviewedMacWorkspaceCommand({
           workspaceRoot,
           cwd: commandScope?.root ?? lead.cwd,
+          canManage: canManageSessions,
           ...(commandScope ? { expectedProjectIdentity: commandScope.identity } : {}),
           command: fileAction ? compileWorkspaceFileAction(fileAction) : command!,
           signal: context.signal,
@@ -3468,10 +3477,6 @@ function createToolCatalog(
     },
   );
 
-  async function hasLocalReadAccess(workspaceId: string) {
-    return resolveCallerAgent()?.workspaceId === workspaceId || (await canManageSessions());
-  }
-
   function captureLocalReader() {
     const reader = resolveCallerAgent();
     const session = reader?.session;
@@ -3520,12 +3525,15 @@ function createToolCatalog(
           "An authenticated agent and project read access are required.",
         );
       const readTarget = { projectId, workspaceId };
+      const route = await sessionAuthority.operation();
       const inherited =
-        destination === options.serverId && access.bound && !options.voiceOnly
+        !route.managed && destination === options.serverId && access.bound && !options.voiceOnly
           ? workerWorkspaceReads(agentManager).find(callerAgentId, readTarget)
           : null;
-      const readerIsCurrent = async () =>
-        inherited ? workerReadBindingCurrent(inherited) : access.isCurrent();
+      const readerIsCurrent = async () => {
+        await route.assertCurrent();
+        return inherited ? workerReadBindingCurrent(inherited) : access.isCurrent();
+      };
       if (!(await readerIsCurrent()))
         throw new PaseoToolInputError("No current read scope for this agent.");
       const principal = inherited?.leadId ?? callerAgentId;
@@ -3565,7 +3573,10 @@ function createToolCatalog(
             async (client) => {
               if (!client.getLastServerInfoMessage()?.features?.roleIndependentWorkspaceRead)
                 return undefined;
+              const managed =
+                client.getLastServerInfoMessage()?.features?.managedWorkspaceReads && route.managed;
               const { requestId: _requestId, ...value } = await client.inspectLinkedWorkspaceFiles({
+                ...(managed ? { managedSession: true as const } : {}),
                 projectId,
                 workspaceId,
                 query,
@@ -3618,23 +3629,29 @@ function createToolCatalog(
       };
       const connected = await readConnected();
       if (connected) return connected;
-      if (
-        destination === options.serverId &&
-        !inherited &&
-        projectRegistry &&
-        workspaceRegistry &&
-        (await hasLocalReadAccess(workspaceId))
-      ) {
+      const readLocal = async () => {
+        if (destination !== options.serverId || !projectRegistry || !workspaceRegistry) return;
+        if (
+          inherited
+            ? !inherited.managedReadPin
+            : !route.managed && resolveCallerAgent()?.workspaceId !== workspaceId
+        )
+          return;
         const verifyReader = captureLocalReader();
         const registries = { projectRegistry, workspaceRegistry };
-        const pin = await captureDelegatedWorkspaceReadPin(registries, readTarget);
+        const pin =
+          inherited?.managedReadPin ??
+          (await captureDelegatedWorkspaceReadPin(registries, readTarget));
         const deadline = AbortSignal.timeout(10_000);
         const result = await inspectDelegatedWorkspaceFiles(
           {
             ...registries,
+            managed: route.managed,
             signal: context.signal ? AbortSignal.any([context.signal, deadline]) : deadline,
             assertGrant: () => {
               verifyReader();
+              if (inherited && !workerReadBindingLive(inherited))
+                throw new PaseoToolInputError("Worker assignment changed during inspection.");
               return pin;
             },
           },
@@ -3642,67 +3659,69 @@ function createToolCatalog(
           query,
         );
         return ensureReply({ ...readTarget, result });
-      }
+      };
+      const local = await readLocal();
+      if (local) return local;
 
       // Older destination hosts and explicit exact grants keep their existing path.
-      const reply = await control.runForBoundAgent(
-        principal,
-        {
-          action: "workspace.files.read",
-          target: { destinationServerId: destination, projectId, workspaceId },
-        },
-        async (credential, granted) => {
-          if (destination === options.serverId) {
-            if (!projectRegistry || !workspaceRegistry)
-              throw new PaseoToolInputError(
-                "Registered workspace files are unavailable on this host.",
-              );
-            const deadline = AbortSignal.timeout(10_000);
-            const signal = context.signal ? AbortSignal.any([context.signal, deadline]) : deadline;
-            const result = await inspectDelegatedWorkspaceFiles(
-              {
-                projectRegistry,
-                workspaceRegistry,
-                signal,
-                assertGrant: () => {
-                  if (inherited && !workerReadBindingLive(inherited))
-                    throw new PaseoToolInputError(
-                      "The worker's read assignment is no longer active.",
-                    );
-                  const pin = control.workspaceGrantPin(
-                    credential,
-                    granted,
-                    "workspace.files.read",
-                  );
-                  if (!pin)
-                    throw new PaseoToolInputError("A current exact owner read grant is required.");
-                  return pin;
-                },
-              },
-              { projectId, workspaceId },
-              query,
+      const target = { destinationServerId: destination, projectId, workspaceId };
+      const readWithGrant = async (credential: string, granted: DelegatedOperationScope) => {
+        if (destination === options.serverId) {
+          if (!projectRegistry || !workspaceRegistry)
+            throw new PaseoToolInputError(
+              "Registered workspace files are unavailable on this host.",
             );
-            return { projectId, workspaceId, result };
-          }
-          const connectedHosts = options.hosts?.();
-          if (!connectedHosts?.useConfidential)
-            throw new PaseoToolInputError("Protected connected host access is unavailable.");
-          return connectedHosts.useConfidential(
-            destination,
-            async (client) => {
-              const { requestId: _requestId, ...value } =
-                await client.inspectDelegatedWorkspaceFiles({
-                  scope: granted,
-                  credential,
-                  query,
-                });
-              return value;
+          const deadline = AbortSignal.timeout(10_000);
+          const signal = context.signal ? AbortSignal.any([context.signal, deadline]) : deadline;
+          const result = await inspectDelegatedWorkspaceFiles(
+            {
+              projectRegistry,
+              workspaceRegistry,
+              signal,
+              assertGrant: () => {
+                if (inherited && !workerReadBindingLive(inherited))
+                  throw new PaseoToolInputError(
+                    "The worker's read assignment is no longer active.",
+                  );
+                const pin = control.workspaceGrantPin(credential, granted, "workspace.files.read");
+                if (!pin)
+                  throw new PaseoToolInputError("A current exact owner read grant is required.");
+                return pin;
+              },
             },
-            context.signal,
-            ["workspace.read"],
+            { projectId, workspaceId },
+            query,
           );
-        },
-      );
+          return { projectId, workspaceId, result };
+        }
+        const connectedHosts = options.hosts?.();
+        if (!connectedHosts?.useConfidential)
+          throw new PaseoToolInputError("Protected connected host access is unavailable.");
+        return connectedHosts.useConfidential(
+          destination,
+          async (client) => {
+            const { requestId: _requestId, ...value } = await client.inspectDelegatedWorkspaceFiles(
+              {
+                scope: granted,
+                credential,
+                query,
+              },
+            );
+            return value;
+          },
+          context.signal,
+          ["workspace.read"],
+        );
+      };
+      if (route.managed && destination === options.serverId)
+        throw new PaseoToolInputError("Registered workspace files are unavailable on this host.");
+      const reply = route.managed
+        ? await route.legacyRead(target, readWithGrant)
+        : await route.withGrant(
+            principal,
+            { action: "workspace.files.read", target },
+            readWithGrant,
+          );
       return ensureReply(reply);
     },
   );
@@ -3720,8 +3739,9 @@ function createToolCatalog(
       pin?: string,
     ) => Promise<T>,
   ): Promise<T> {
-    if (!(await canManageSessions()))
-      return control.runForBoundAgent(id, operation, (credential, granted) =>
+    const route = await sessionAuthority.operation();
+    if (!route.managed)
+      return route.withGrant(id, operation, (credential, granted) =>
         run(credential, granted, () => control.permits(credential, granted)),
       );
     const originServerId = options.serverId;
@@ -3756,7 +3776,8 @@ function createToolCatalog(
       (operation.action === "workspace.files.edit" || operation.action === "workspace.script.start")
         ? await control.pinManagedWorkspace(granted, operation.action)
         : undefined;
-    if (!current() || !(await canManageSessions()))
+    await route.assertCurrent();
+    if (!current())
       throw new PaseoToolInputError("Session or workspace management access changed.");
     return run({ kind: "managedSession" }, granted, current, pin);
   }
@@ -3942,6 +3963,7 @@ function createToolCatalog(
               workspaceId,
               result: await editDelegatedWorkspaceFile(
                 {
+                  managed: typeof credential !== "string",
                   projectRegistry,
                   workspaceRegistry,
                   signal,
@@ -4608,6 +4630,13 @@ function createToolCatalog(
     return Boolean(
       !savedLead?.archivedAt &&
       !savedWorker?.archivedAt &&
+      (!binding.managedReadPin ||
+        (await isLiveSessionManager(
+          agentManager,
+          agentStorage,
+          options.paseoHome,
+          binding.leadId,
+        ))) &&
       leadWorkspace &&
       leadWorkspace.archivedAt === null &&
       !leadWorkspace.untrustedSource &&
@@ -4901,6 +4930,7 @@ function createToolCatalog(
     const leadId = callerAgentId;
     const localServerId = options.serverId;
     const control = options.delegatedOperationControl;
+    let managedReadPin: string | undefined;
     const validateReadGrant = async () => {
       if (!readWorkspace) return;
       if (
@@ -4915,7 +4945,26 @@ function createToolCatalog(
         throw new PaseoToolInputError(
           "Assign existing workspace reads only to a directly owned read-only worker.",
         );
-      await control.runForBoundAgent(
+      const route = await sessionAuthority.operation();
+      if (route.managed) {
+        const { workspaceRegistry, projectRegistry } = options;
+        if (!workspaceRegistry || !projectRegistry)
+          throw new PaseoToolInputError("Missing workspace registry.");
+        const pin = await captureDelegatedWorkspaceReadPin(
+          { workspaceRegistry, projectRegistry },
+          readWorkspace,
+        );
+        await route.assertCurrent();
+        if ((managedReadPin && managedReadPin !== pin) || !(await access.isCurrent()))
+          throw new PaseoToolInputError(
+            "The management role or read workspace changed during creation.",
+          );
+        managedReadPin = pin;
+        return;
+      }
+      if (managedReadPin)
+        throw new PaseoToolInputError("The management role changed during creation.");
+      await route.withGrant(
         leadId,
         {
           action: "workspace.files.read",
@@ -5039,6 +5088,7 @@ function createToolCatalog(
               throw new PaseoToolInputError("The exact worker workspace is unavailable.");
             workerWorkspaceReads(agentManager).bind({
               ...readWorkspace,
+              managedReadPin,
               leadId,
               workerId: createdAgentId,
               leadWorkspaceId,
@@ -9272,7 +9322,7 @@ function createToolCatalog(
     {
       title: "List pending permissions",
       description:
-        "Leads and the coordinator also see connected hosts. Check unavailableHosts before claiming the queue is empty. manager_once means the Lead can decide each new verified shell or built-in tool request independently. For every remote request inspect get_agent_status first and pass the exact serverId to review_remote_permission. Other callers see eligible assigned and delegated requests. Codex requests marked owner_only are visible for tracking but must be resolved on the owner card.",
+        "Leads and the coordinator also see connected hosts. Check unavailableHosts before claiming the queue is empty. manager_once means the Lead can decide each new verified shell or built-in tool request independently. For every remote request inspect get_agent_status first and pass the exact serverId to review_remote_permission. Other callers see eligible assigned and delegated requests. Requests without a verified one-time decision remain visible as owner_only.",
       inputSchema: {},
       outputSchema: {
         unavailableHosts: z.array(z.string()).optional(),
@@ -9416,7 +9466,7 @@ function createToolCatalog(
     {
       title: "Review a delegated permission request",
       description:
-        "Leads and coordinators can review eligible authenticated MCP requests including ensure_task_dependencies and verified live Codex shell commands across projects. Inspect the exact request before deciding. Additional permission grants stay owner-only. Other callers require an existing delegation. Use list_pending_permissions for exact IDs. Omit serverId for this host. Never changes mode or input.",
+        "Leads and coordinators can review eligible authenticated MCP requests including ensure_task_dependencies and verified live Codex shell commands across projects. Inspect the exact request before deciding. Review live provider tool requests individually. Codex additional grants last for the current turn only. Other callers require an existing delegation. Use list_pending_permissions for exact IDs. Omit serverId for this host. Never changes mode or input.",
       inputSchema: z
         .object({
           serverId: z.string().min(1).optional(),

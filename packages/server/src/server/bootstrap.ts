@@ -28,6 +28,7 @@ import {
   readOriginRemoteAssignment,
 } from "./agent/remote-assignment-receipts.js";
 import { RemoteManagementOutcomes } from "./agent/finish-subscriptions/internal/remote-management-outcomes.js";
+import { managementRecord } from "./agent/session-role.js";
 import { subscribeRemoteManagementOutcomes } from "./agent/finish-subscriptions/internal/remote-outcome-transport.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -1432,13 +1433,14 @@ async function assemblePaseoDaemon({
         daemonConfigStore.get().codexManagerFullAccess,
       );
     },
-    projectGitRoots: (id, cwd) =>
+    projectGitRoots: (id, cwd, managed) =>
       projectGitRoots(
         workspaceRegistry,
         id,
         cwd,
         daemonConfigStore.get().projectWorkerDelegation,
         async (projectId) => (await projectRegistry.get(projectId))?.archivedAt === null,
+        managed,
       ),
     workspaceIsActive: async (workspaceId) => {
       const workspace = await workspaceRegistry.get(workspaceId);
@@ -2150,8 +2152,16 @@ async function assemblePaseoDaemon({
       return subscribeRemoteManagementOutcomes(
         {
           hosts: wsServer.toolHosts(OWNER_PERMISSIONS),
-          withCredential: (managerId, target, use) =>
-            delegatedOperationControl.runForBoundAgent(managerId, target, use),
+          control: delegatedOperationControl,
+          canManage: async () => {
+            const id = receipt.proof.managerAgentId;
+            const stored = await agentStorage.get(id);
+            return (
+              !!stored &&
+              managementRecord(stored) &&
+              managementRecord(agentManager.getAgent(id) ?? stored)
+            );
+          },
         },
         receipt,
         handler,
@@ -2376,8 +2386,9 @@ async function assemblePaseoDaemon({
     serverId,
     verifiedOwner: (source) => source(),
     boundAgentId: (id) => id || null,
-    allowsManagement: (projectId) =>
-      daemonConfigStore.get().projectWorkerDelegation?.[projectId] !== false,
+    // Registration, live management and host permissions are checked at the
+    // route. A worker delegation flag does not revoke a manager's access.
+    allowsManagement: () => true,
     registeredTarget: async (target) => {
       const targetWorkspace = await workspaceRegistry?.get(target.workspaceId);
       if (

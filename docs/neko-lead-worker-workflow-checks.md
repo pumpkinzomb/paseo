@@ -36,8 +36,17 @@ roots, then fast-forward, stage and commit using the generated roots.
 Check that main and local config writes still fail. The object store and
 packed-refs lock are shared, so enable this only for trusted project workers.
 Check `list_pending_permissions` as the bound parent and linked supervisor.
-An owner-only Codex card must appear without raw command arguments and
-remain ineligible for delegated approval.
+Live provider tools with a verified one-time decision must reach both the
+coordinator and independent Leads. Codex additional permissions expire at
+turn end. Check that copied requests and user input forms cannot grant access.
+A tool without verified decision provenance must remain visible without raw
+arguments. Verify management after changing role and provider.
+
+Disable worker delegation on the destination and repeat the management test
+through both workspace file tools, including dotfiles. Check the native editor,
+Git commit and registered script paths. A worker must not inherit management
+access. Keep host permissions, active session checks, read-only and plan modes,
+path containment, file identity and stale hash checks in place.
 
 Verify the same registered task checkout with explicit auto, auto-review,
 and inherited workspace-write settings. A Lead and a Worker in that checkout

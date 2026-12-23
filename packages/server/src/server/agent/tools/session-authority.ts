@@ -1,3 +1,4 @@
+import type { DelegatedOperationScope } from "../delegated-operation-grants.js";
 import { createHash } from "node:crypto";
 import { isNativeCommand } from "./project-git-review.js";
 import type { AgentPermissionRequest, AgentPermissionResponse } from "../agent-sdk-types.js";
@@ -102,6 +103,33 @@ export async function managerMacPin(
     .digest("hex");
 }
 
+type Control = NonNullable<PaseoToolHostDependencies["delegatedOperationControl"]>;
+function scopedOperation(control: Control): Control["runForBoundAgent"] {
+  return (id, target, send) => control.runForBoundAgent(id, target, send);
+}
+
+// Both first dispatch and reconnect use the authenticated origin's role.
+// A legacy peer only receives its exact credential. Never retry a failed send.
+export async function withRemoteTaskAuthority<T>(
+  control: Control,
+  originServerId: string,
+  managerId: string,
+  target: DelegatedOperationScope["target"],
+  managed: boolean,
+  supported: boolean | undefined,
+  execute: (
+    credential: string | { kind: "managedSession" },
+    scope: DelegatedOperationScope,
+  ) => Promise<T>,
+): Promise<T> {
+  const operation = { action: "workspace.task.observe" as const, target };
+  if (!managed || !supported) return scopedOperation(control)(managerId, operation, execute);
+  return execute(
+    { kind: "managedSession" },
+    { ...operation, subject: { originServerId, originAgentId: managerId } },
+  );
+}
+
 export function toolAuthority(options: PaseoToolHostDependencies, binding: Binding) {
   async function allows(right: keyof typeof sessionRights.lead) {
     if (!isBoundActor(binding) || !binding.id) return false;
@@ -113,7 +141,43 @@ export function toolAuthority(options: PaseoToolHostDependencies, binding: Bindi
     );
     return role !== null && sessionRights[role][right];
   }
+  // Resolve once per operation, never per MCP connection. A manager cannot
+  // silently fall through to worker custody if the live role changes mid-call.
+  async function operation() {
+    const actor = binding.id ? options.agentManager.getAgent(binding.id) : undefined;
+    const session = actor?.session;
+    const managed = await allows("manage");
+    const assertCurrent = async () => {
+      if (
+        (await allows("manage")) !== managed ||
+        !binding.id ||
+        options.agentManager.getAgent(binding.id)?.session !== session
+      )
+        throw new PaseoToolInputError("Session management role changed.");
+    };
+
+    const withGrant: Control["runForBoundAgent"] = async (id, target, send) => {
+      const control = options.delegatedOperationControl;
+      if (!control) throw new PaseoToolInputError("Scoped delegation is unavailable.");
+      await assertCurrent();
+      return scopedOperation(control)(id, target, send);
+    };
+    if (managed) {
+      await assertCurrent();
+      return {
+        managed: true,
+        assertCurrent,
+        // Only older destination daemons lack the connected read protocol.
+        legacyRead: <T>(
+          target: Parameters<Control["runForBoundAgent"]>[1]["target"],
+          send: (credential: string, scope: DelegatedOperationScope) => Promise<T>,
+        ) => withGrant(binding.id!, { action: "workspace.files.read", target }, send),
+      } as const;
+    }
+    return { managed: false, assertCurrent, withGrant } as const;
+  }
   return {
+    operation,
     allows,
     async canReadOwnAccount() {
       const actor = binding.id ? options.agentManager.getAgent(binding.id) : undefined;
@@ -143,7 +207,7 @@ export function connectedReviewScope(
     (provider === "codex" &&
       name === "CodexBash" &&
       metadata?.nekoCommandReview === "manager_once");
-  return known && mode !== "read-only" && mode !== "plan"
+  return known && mode !== "read-only" && mode !== "plan" && mode !== "ask"
     ? ("manager_once" as const)
     : ("check_on_host" as const);
 }
@@ -160,9 +224,9 @@ export function delegatedToolDecision(
     (request.kind !== "tool" && !(request.kind === "plan" && mode === PROJECT_WORKER_MODE))
   )
     return;
+  if (behavior === "allow" && (mode === "read-only" || mode === "plan" || mode === "ask")) return;
   const actions = linkedLeadToolReview(request, management);
   if (actions) {
-    if (behavior === "allow" && (mode === "read-only" || mode === "plan")) return;
     const selectedActionId = actions[behavior];
     return selectedActionId ? { behavior, selectedActionId } : undefined;
   }
@@ -181,7 +245,7 @@ export function ownerOnlySummary(
   status: import("@getpaseo/protocol/messages").AgentSnapshotPayload["status"],
 ) {
   const live = target.pendingPermissions.get(id);
-  if (live?.provider !== "codex" || target.provider !== "codex" || live.kind !== "tool") return [];
+  if (!live || live.provider !== target.provider || live.kind !== "tool") return [];
   return [
     {
       agentId: target.id,
@@ -189,9 +253,9 @@ export function ownerOnlySummary(
       reviewScope: "owner_only",
       request: {
         id: live.id,
-        provider: "codex",
+        provider: live.provider,
         kind: "tool",
-        name: live.name,
+        name: live.provider === "codex" ? live.name : "Tool",
         title: "Owner approval required. This request is outside delegated review.",
       },
     },

@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 const server = fileURLToPath(new URL("../packages/server/", import.meta.url));
 const tests = [
   "agent/agent-docker-path",
+  "agent/providers/workspace-command-review",
+  "agent/providers/workspace-file-actions",
   "browser-tools/tools",
   "browser-tools/broker",
   "agent/mcp-inline-read-pages",
@@ -84,6 +86,9 @@ const tests = [
   "agent/finish-subscriptions/finish-subscriptions",
   "agent/finish-subscriptions/internal/json-store",
   "agent/finish-subscriptions/internal/remote-management-outcomes",
+  "agent/remote-workspace-task-proof",
+  "daemon-e2e/remote-workspace-task-proof.e2e",
+  "daemon-e2e/remote-workspace-task-outcome-feed.e2e",
   "agent/project-lead-links",
   "agent/project-git-roots",
   "agent/agent-run-state",

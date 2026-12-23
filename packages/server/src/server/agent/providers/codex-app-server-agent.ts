@@ -200,6 +200,7 @@ import {
 } from "./codex/options.js";
 import {
   markBoundedCodexProjectPlan,
+  bindManagerReview,
   markLinkedLeadToolReview,
   PASEO_MCP_SERVER_NAME,
   runtimePaseoApprovalTools,
@@ -9912,6 +9913,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       detail: { type: "plain_text", text: details },
       metadata: { itemId, threadId, turnId },
     };
+    bindManagerReview(request, { allow: "allow_once", deny: "deny" });
     return await new Promise((resolve) => {
       this.pendingPermissions.set(requestId, request);
       this.pendingPermissionHandlers.set(requestId, {
@@ -9974,6 +9976,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         turnId: parsed.turnId,
       },
     };
+    bindManagerReview(request, { allow: "allow_once", deny: "deny" });
     this.pendingPermissions.set(requestId, request);
     this.emitEvent({
       type: "permission_requested",

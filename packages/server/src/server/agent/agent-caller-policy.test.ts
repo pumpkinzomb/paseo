@@ -886,7 +886,14 @@ describe("agent MCP caller authorization policy", () => {
         decision: "allow",
       });
 
-    const visible = { permissions: [{ agentId: target.id, request: { id: requestId } }] };
+    const hiddenInput = {
+      agentId: target.id,
+      reviewScope: "owner_only",
+      request: { id: "same-title-without-proof" },
+    };
+    const visible = {
+      permissions: [{ agentId: target.id, request: { id: requestId } }, hiddenInput],
+    };
     expect(await list(manager.id)).toMatchObject(visible);
     await link(true, "native_owner");
     expect(await list(unrelated.id)).toMatchObject(visible);
@@ -896,7 +903,7 @@ describe("agent MCP caller authorization policy", () => {
     await expect(resolve(manager.id, "same-title-without-proof")).rejects.toThrow();
 
     expect(await list(manager.id)).toMatchObject({
-      permissions: [{ agentId: target.id, request: { id: requestId } }],
+      permissions: [{ agentId: target.id, request: { id: requestId } }, hiddenInput],
     });
     await link(false, "native_owner");
     expect(await list(manager.id)).toMatchObject(visible);
@@ -904,7 +911,7 @@ describe("agent MCP caller authorization policy", () => {
     expect(targetSession!.responded).toEqual([
       { requestId, response: { behavior: "allow", selectedActionId: "once" } },
     ]);
-    expect(await list(manager.id)).toEqual({ permissions: [] });
+    expect(await list(manager.id)).toMatchObject({ permissions: [hiddenInput] });
     await expect(resolve(manager.id)).rejects.toThrow();
     h.mcpTokens.revoke(target.id);
     expect(await resolveCaller()).toEqual({ kind: "unauthorized" });
@@ -974,7 +981,7 @@ describe("agent MCP caller authorization policy", () => {
         "native_owner",
       );
 
-    const expectedIds = [worker.id, nested.id, other.id].sort();
+    const expectedIds = [worker.id, worker.id, nested.id, other.id].sort();
     const listedIds = async (id: string) =>
       ((await list(id)) as { permissions: { agentId: string }[] }).permissions
         .map((row) => row.agentId)
@@ -1015,7 +1022,7 @@ describe("agent MCP caller authorization policy", () => {
       success: true,
     });
     grants = { other: true };
-    expect(await listedIds(manager.id)).toEqual([worker.id, nested.id].sort());
+    expect(await listedIds(manager.id)).toEqual([worker.id, worker.id, nested.id].sort());
     grants = { delegated: true, other: true };
     await link(false);
     await expect(generic(worker.id, "unproven")).rejects.toThrow();
@@ -1027,7 +1034,14 @@ describe("agent MCP caller authorization policy", () => {
     expect(nestedSession!.responded).toEqual([
       { requestId: "nested", response: { behavior: "allow" } },
     ]);
-    expect(await list()).toEqual({ permissions: [] });
+    const pending = {
+      agentId: worker.id,
+      reviewScope: "owner_only",
+      request: { id: "unproven", provider: "claude" },
+    };
+    const remaining = await list();
+    expect(remaining).toMatchObject({ permissions: [pending] });
+    expect(JSON.stringify(remaining)).not.toContain("echo hi");
     await expect(review(nested.id, "nested")).rejects.toThrow();
     await expect(
       catalog(lead.id).executeTool("review_remote_permission", {
@@ -1047,6 +1061,7 @@ describe("agent MCP caller authorization policy", () => {
       const visible = await list(reviewer);
       expect(visible).toMatchObject({
         permissions: [
+          pending,
           {
             agentId: codex.id,
             reviewScope: "owner_only",
@@ -1059,7 +1074,7 @@ describe("agent MCP caller authorization policy", () => {
     await expect(review(codex.id, "capture")).rejects.toThrow();
     grants = {};
     expect(await list()).toMatchObject({
-      permissions: [{ agentId: codex.id, reviewScope: "owner_only" }],
+      permissions: [pending, { agentId: codex.id, reviewScope: "owner_only" }],
     });
     await expect(review(codex.id, "capture")).rejects.toThrow();
   });

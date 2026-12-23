@@ -58,6 +58,7 @@ export async function runLocalWorkspaceOperation(
   regs: Parameters<typeof resolvePinnedWorkspace>[0],
   input: Operation,
   authorized: (write: boolean) => boolean,
+  canManage: () => Promise<boolean>,
   signal?: AbortSignal,
 ) {
   const operation = prepareOperation(input);
@@ -80,6 +81,7 @@ export async function runLocalWorkspaceOperation(
       expectedProjectIdentity: identity,
       command: operation.command,
       signal,
+      canManage,
       ownerAuthorizedWorkspace: allowed,
     });
     return { serverId, ...scope, ...result };
@@ -87,6 +89,7 @@ export async function runLocalWorkspaceOperation(
   const timeout = AbortSignal.timeout(10_000);
   const deps = {
     ...regs,
+    managed: await canManage(),
     assertGrant,
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   };
@@ -133,9 +136,9 @@ export async function runConnectedWorkspaceOperation(
     serverId,
     async (client) => {
       // Older strict schemas reject unknown fields. Never retry a mutation to probe support.
+      const features = client.getLastServerInfoMessage()?.features;
       const managed =
-        !reading &&
-        client.getLastServerInfoMessage()?.features?.managedWorkspaceWrites &&
+        (reading ? features?.managedWorkspaceReads : features?.managedWorkspaceWrites) &&
         (await canManageSessions());
       const writeTarget = managed ? { ...target, managedSession: true as const } : target;
       await checkCurrent(client.getLastServerInfoMessage()?.serverId);
@@ -146,7 +149,7 @@ export async function runConnectedWorkspaceOperation(
       };
       if (operation.kind === "inspect") {
         const { query } = operation;
-        const result = checked(await client.inspectLinkedWorkspaceFiles({ ...target, query }));
+        const result = checked(await client.inspectLinkedWorkspaceFiles({ ...writeTarget, query }));
         if (result.relativePath !== query.relativePath || result.kind !== query.kind)
           throw new PaseoToolInputError("The returned file changed.");
         return { serverId, ...target, result };
