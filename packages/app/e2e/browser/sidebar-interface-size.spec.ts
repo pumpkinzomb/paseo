@@ -17,6 +17,18 @@ import {
   workspaceRowTestId,
 } from "../support/helpers/sidebar";
 
+// Neko's optional external-connections plugin may ask for a first-run decision.
+// Finish this before opening the display menu so the modal cannot take its focus.
+async function openTestShell(page: Page) {
+  await gotoAppShell(page);
+  const decline = page.getByTestId("plugin-execution-approval-decline");
+  await decline.waitFor({ state: "visible", timeout: 15000 }).catch(() => {});
+  if (await decline.isVisible()) {
+    await decline.click({ timeout: 5000 });
+    await page.getByTestId("plugin-execution-approval").waitFor({ state: "hidden", timeout: 8000 });
+  }
+}
+
 async function expectCentred(title: Locator, other: Locator) {
   await expect(async () => {
     const titleBox = await title.boundingBox();
@@ -52,7 +64,7 @@ test("keeps workspace titles unclipped as interface size grows", async ({ page }
   const repo = await seedRepo("Workspace title");
   try {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await gotoAppShell(page);
+    await openTestShell(page);
     await selectSidebarGrouping(page, "project");
     const { row, title } = workspaceRow(page, repo.workspaceId);
     for (const size of [14, 17, 21]) {
@@ -81,7 +93,7 @@ test("centres project avatars on active workspace titles", async ({ page }) => {
   const repo = await seedRepo("Avatar alignment");
   try {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await gotoAppShell(page);
+    await openTestShell(page);
     await selectSidebarGrouping(page, "none");
     for (const size of [17, 21]) {
       await setInterfaceSize(page, size);
@@ -111,7 +123,7 @@ test("centres diff statistics on the workspace title", async ({ page }) => {
       })
       .toBe(12);
     await page.setViewportSize({ width: 1280, height: 900 });
-    await gotoAppShell(page);
+    await openTestShell(page);
     await openSidebarDisplayPage(page, "sidebar-display-show");
     await page.getByRole("menuitem", { name: "Diff stats", exact: true }).click();
     await closeSidebarDisplayPreferences(page);
@@ -138,7 +150,7 @@ test("centres waiting and heartbeat counts on the workspace title", async ({ pag
   try {
     await addHeartbeat(subject, "Alignment heartbeat");
     await page.setViewportSize({ width: 1280, height: 900 });
-    await gotoAppShell(page);
+    await openTestShell(page);
     for (const size of [17, 21]) {
       await setInterfaceSize(page, size);
       const { row, title, key } = workspaceRow(page, subject.workspaceId);
@@ -162,7 +174,7 @@ test("keeps the title and trailing time centred at enlarged sizes", async ({ pag
       title: "Time agent",
     });
     await page.setViewportSize({ width: 1280, height: 900 });
-    await gotoAppShell(page);
+    await openTestShell(page);
     await page.evaluate(mergeSettings, { sidebarWorkspaceTrailing: "timestamp" });
     const { row, title } = workspaceRow(page, repo.workspaceId);
     for (const size of [17, 21]) {
@@ -184,7 +196,7 @@ test("keeps workspace metadata inside the enlarged row", async ({ page }) => {
       sidebarRowItems: { branch: true },
     });
     await page.setViewportSize({ width: 1280, height: 900 });
-    await gotoAppShell(page);
+    await openTestShell(page);
     await selectSidebarGrouping(page, "project");
     const { row, title } = workspaceRow(page, repo.workspaceId);
     const branch = row.getByTestId("sidebar-workspace-branch");
@@ -210,7 +222,7 @@ test("resizes the docked sidebar with large interface text", async ({ page }) =>
   try {
     await page.addInitScript(mergeSettings, { uiBaseFontSize: 21 });
     await page.setViewportSize({ width: 1280, height: 900 });
-    await gotoAppShell(page);
+    await openTestShell(page);
     await expect(workspaceRow(page, repo.workspaceId).row).toBeVisible({ timeout: 30_000 });
     await resizeSidebarTo(page, 10);
     await expect
@@ -229,7 +241,7 @@ test("grows the ruled Workspaces header when a workspace is pinned above", async
   try {
     await repo.client.setWorkspacePinned(repo.workspaceId, true);
     await page.setViewportSize({ width: 1280, height: 900 });
-    await gotoAppShell(page);
+    await openTestShell(page);
     await selectSidebarGrouping(page, "status");
     const header = page.getByTestId("sidebar-workspaces-section-header");
     let previousHeight = 0;
@@ -253,7 +265,7 @@ for (const hasTouch of [true, false]) {
       const repo = await seedRepo("Menu alignment");
       try {
         await page.setViewportSize({ width: 1280, height: 900 });
-        await gotoAppShell(page);
+        await openTestShell(page);
         await selectSidebarGrouping(page, "none");
         const { row, title, key } = workspaceRow(page, repo.workspaceId);
         for (const size of [14, 17, 21]) {
