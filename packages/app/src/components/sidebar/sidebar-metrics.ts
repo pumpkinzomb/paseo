@@ -52,8 +52,7 @@ const DOCK_EDGE = 1;
 
 /** The glyph that starts every kind of item: a row's avatar, a plugin icon, a project tile. */
 const LEADING_GLYPH = iconSizeFor("md");
-// The coordinator sits outside the scroll view. Both use the same outer inset,
-// leading slot and title gap so expanding the hierarchy never shifts the root rows.
+// Align the text-only coordinator title with the leading edge of workspace tiles.
 export const SIDEBAR_LIST_INSET = SPACING[2];
 export const SIDEBAR_ROW_START = SPACING[2];
 export const SIDEBAR_TITLE_GAP = SPACING[2];

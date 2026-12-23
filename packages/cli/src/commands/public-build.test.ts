@@ -1,3 +1,4 @@
+import { anonymousBuild, officialSources } from "./docker-build-policy.js";
 import { afterEach, expect, test, vi } from "vitest";
 import { chmod, mkdtemp, readFile, writeFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -56,6 +57,97 @@ exit 17
       expect(settings.auths).toEqual({ "https://index.docker.io/v1/": {} });
       expect(settings.credsStore).toBeUndefined();
       await expect(stat(config!)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each([
+  ["FROM node:22 AS build\nFROM nginx:alpine\nCOPY --from=build /out /app", true],
+  ["FROM docker.io/library/alpine:3.21", true],
+  ["FROM alpine\nFROM internal.example/team/private", false],
+  ["FROM team/private", false],
+  ["ARG IMAGE\nFROM $IMAGE", false],
+  ["FROM node\nCOPY --from=team/private /out /app", false],
+  ["# syntax=private/dockerfile\nFROM alpine", false],
+  ["FROM scratch\nRUN --mount=from=private/build echo hi", false],
+])("checks every image source in %s", (source, expected) => {
+  expect(officialSources(source)).toBe(expected);
+});
+
+test("routes only ordinary local builds without explicit registry settings", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "neko-build-"));
+  try {
+    await writeFile(join(dir, "Dockerfile"), "FROM alpine");
+    expect(await anonymousBuild(["build", "-t", "test:latest", dir], {})).toBe(true);
+    for (const flag of [
+      "--push",
+      "--secret=id=key",
+      "--ssh",
+      "--output=type=registry",
+      "--cache-from=private/image",
+      "--builder=x",
+    ]) {
+      expect(await anonymousBuild(["build", flag, dir], {})).toBe(false);
+    }
+    for (const key of [
+      "NEKO_DOCKER_AUTH",
+      "DOCKER_CONTEXT",
+      "DOCKER_CONFIG",
+      "DOCKER_HOST",
+      "BUILDX_BUILDER",
+    ]) {
+      expect(await anonymousBuild(["build", dir], { [key]: "original" })).toBe(false);
+    }
+    expect(await anonymousBuild(["compose", "up", "--build"], {})).toBe(false);
+    expect(await anonymousBuild(["push", dir], {})).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === "win32")(
+  "uses Compose's resolved build context and preserves the original arguments and authentication on fallback",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "neko compose "));
+    try {
+      const docker = join(dir, "docker");
+      const file = join(dir, "Dockerfile");
+      const log = join(dir, "calls");
+      await writeFile(
+        docker,
+        `#!/bin/sh
+if [ "$1" = context ]; then echo unix:///tmp/docker.sock; exit 0; fi
+if [ "$4" = config ]; then printf '%s' "$FIXTURE"; exit 0; fi
+printf '%s|%s\\n' "$DOCKER_CONFIG" "$*" >> "$RESULT"
+`,
+        { mode: 0o700 },
+      );
+      for (const key of Object.keys(process.env))
+        if (/^(DOCKER_|BUILDX_|BUILDKIT_|COMPOSE_|NEKO_DOCKER_)/.test(key))
+          vi.stubEnv(key, undefined);
+      vi.stubEnv("PATH", dir + ":/usr/bin:/bin");
+      vi.stubEnv("RESULT", log);
+      vi.stubEnv(
+        "FIXTURE",
+        JSON.stringify({
+          services: { web: { build: { context: dir } }, db: { image: "team/private" } },
+        }),
+      );
+      const args = ["compose", "-f", "test.yaml", "build", "web"];
+      await writeFile(file, "FROM node:22");
+      expect(await publicBuild(args, false, true)).toBe(0);
+      await writeFile(file, "FROM team/private");
+      expect(await publicBuild(args, false, true)).toBe(0);
+      vi.stubEnv("DOCKER_CONFIG", "original");
+      expect(await publicBuild(["build", "--push", "."], false, true)).toBe(0);
+      const calls = (await readFile(log, "utf8")).trim().split("\n");
+      expect(calls).toEqual([
+        expect.stringMatching(/neko-public-build-.*\|compose -f test.yaml build web$/),
+        "|compose -f test.yaml build web",
+        "original|build --push .",
+      ]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

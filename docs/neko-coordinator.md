@@ -250,3 +250,9 @@ Claude 연결이 켜져 있고 사용자의 `~/.local/bin/claude`가 공식 네�
 각 Mac에서 `paseo daemon config set daemon.codexManagerFullAccess true`로 켜고 같은 명령에 `false`를 주면 끈다. 기본값은 꺼짐이다.
 신뢰하는 활성 워크스페이스의 작업 경로와 역할을 매 턴 확인한다. 자동 모드의 리드와 코디네이터는 프로젝트 밖 파일 쓰기, 명령 실행, 네트워크 사용에 Codex 승인을 요청하지 않는다. macOS 자체 권한은 그대로 적용된다.
 선택한 모드 표시는 유지된다. 워커, 계획 모드, 읽기 전용, 프로젝트 쓰기 전용, 별도 샌드박스나 승인 정책을 지정한 세션에는 적용하지 않는다.
+
+### macOS 에이전트의 Docker 빌드
+
+패키지 앱에서 새로 실행한 에이전트의 PATH에만 Docker 실행 파일을 추가한다. 일반 터미널의 Docker 로그인과 사용자 설정은 수정하지 않는다. 로컬 Docker 소켓에서 공식 Docker Hub 이미지만 쓰는 단순한 `docker build` 및 `docker compose build`는 임시 익명 설정으로 실행한다. 실패해도 인증 빌드를 자동으로 재시도하지 않는다.
+
+조직 이미지, 변수로 지정한 베이스, 별도 빌더·인증 설정, 원격 엔진, 게시 등은 기존 Docker 설정을 따른다. 인증을 명시하려면 `NEKO_DOCKER_AUTH=original docker build .`을 사용한다. 에이전트가 PATH를 재설정하거나 Docker를 절대경로로 실행하면 자동 선택이 적용되지 않는다. 공개 이미지임을 직접 확인했다면 `paseo public-build -- .` 또는 `paseo public-build --compose -- web`도 사용할 수 있다.

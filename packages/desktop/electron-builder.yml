@@ -61,6 +61,8 @@ mac:
   extraResources:
     - from: bin/paseo
       to: bin/paseo
+    - from: bin/agent/docker
+      to: bin/agent/docker
     - from: assets/neko-agent/icon.png
       to: icon.png
   target:

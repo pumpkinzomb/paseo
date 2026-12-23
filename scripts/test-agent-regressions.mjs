@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { availableParallelism, loadavg, tmpdir } from "node:os";
+import { statSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +8,7 @@ import { fileURLToPath } from "node:url";
 // Keep explicit paths. Vitest accepts a partially missing filter list after a merge.
 const server = fileURLToPath(new URL("../packages/server/", import.meta.url));
 const tests = [
+  "agent/agent-docker-path",
   "browser-tools/tools",
   "browser-tools/broker",
   "agent/mcp-inline-read-pages",
@@ -127,9 +129,28 @@ const runtimeTest = spawnSync(
 );
 if (runtimeTest.error) throw runtimeTest.error;
 if (runtimeTest.status !== 0) process.exit(runtimeTest.status ?? 1);
+const cli = fileURLToPath(new URL("../packages/cli/", import.meta.url));
+const cliRequire = createRequire(join(cli, "package.json"));
+const cliVitest = join(dirname(cliRequire.resolve("vitest/package.json")), "vitest.mjs");
+const docker = spawnSync(
+  process.execPath,
+  [cliVitest, "run", "src/commands/public-build.test.ts", "--passWithNoTests=false"],
+  { cwd: cli, env, stdio: "inherit" },
+);
+if (docker.error) throw docker.error;
+if (docker.status !== 0) process.exit(docker.status ?? 1);
+// Real shell startup competes with the other suites on busy macOS build hosts.
+const workers = process.platform === "darwin" && loadavg()[0] >= availableParallelism() ? 2 : 3;
+// Keep the real zsh integration, without sourcing the developer's interactive profile.
+if (process.platform === "darwin") {
+  const profile = mkdtempSync(join(tmpdir(), "neko-test-zsh-"));
+  env.ZDOTDIR = profile;
+  process.on("exit", () => rmSync(profile, { recursive: true, force: true }));
+}
+console.log("Agent regression workers:", workers);
 const result = spawnSync(
   process.execPath,
-  [vitest, "run", "--fileParallelism", "--maxWorkers=3", ...tests],
+  [vitest, "run", "--fileParallelism", "--maxWorkers=" + workers, ...tests],
   { cwd: server, env, stdio: "inherit" },
 );
 if (result.error) throw result.error;

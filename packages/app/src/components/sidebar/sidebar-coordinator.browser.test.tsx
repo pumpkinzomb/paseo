@@ -71,7 +71,9 @@ vi.mock("@/components/ui/form-field", () => ({
 }));
 vi.mock("@/utils/open-external-url", () => ({ openExternalUrl: vi.fn() }));
 vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: vi.fn() }));
-vi.mock("@/components/ui/density-icon", () => ({ DensityIcon: () => null }));
+vi.mock("@/components/ui/density-icon", () => ({
+  DensityIcon: () => <span data-testid="sidebar-icon" />,
+}));
 vi.mock("@/components/ui/button", () => ({
   Button: ({
     children,
@@ -158,6 +160,16 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("shows a text-only coordinator title and keeps the brief and settings icons", async () => {
+  state.scheduleList.mockResolvedValueOnce({ schedules: [] });
+  mount();
+  await screen.findByText("Nova");
+  const icon = '[data-testid="sidebar-icon"]';
+  expect(screen.getByTestId("sidebar-coordinator").querySelector(icon)).toBeNull();
+  expect(screen.getByTestId("coordinator-brief-button").querySelector(icon)).not.toBeNull();
+  expect(screen.getByTestId("coordinator-settings").querySelector(icon)).not.toBeNull();
 });
 
 it("names a new personal lead and reopens the same conversation after restart and provider handoff", async () => {

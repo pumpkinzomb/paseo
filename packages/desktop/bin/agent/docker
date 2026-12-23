@@ -1,0 +1,18 @@
+#!/bin/bash
+# Only on Neko agent PATH. Remove ourselves before launching any Docker client.
+set -eu
+dir=${0%/*}
+path=:${PATH}:
+while [[ "$path" == *":$dir:"* ]]; do path=${path/":$dir:"/:}; done
+path=${path#:}
+export PATH=${path%:}
+if [[ ${NEKO_DOCKER_AUTH:-auto} == auto ]]; then
+  case "${1-}" in
+    build) exec "$dir/../paseo" public-build --auto -- "$@" ;;
+    compose)
+      for arg in "$@"; do
+        if [[ "$arg" == build ]]; then exec "$dir/../paseo" public-build --auto -- "$@"; fi
+      done ;;
+  esac
+fi
+exec docker "$@"

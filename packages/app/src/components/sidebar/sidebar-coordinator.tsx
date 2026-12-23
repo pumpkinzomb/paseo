@@ -13,7 +13,6 @@ import {
 } from "./sidebar-metrics";
 import { ExternalAgents } from "./external-agents";
 import { CoordinatorBrief } from "./coordinator-brief";
-import Orbit from "lucide-react-native/icons/orbit";
 import Settings2 from "lucide-react-native/icons/settings-2";
 import { HostIdentity } from "./sidebar-lead-identity";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -476,8 +475,8 @@ const styles = StyleSheet.create((theme) => ({
   name: {
     flex: 1,
     color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    fontWeight: theme.fontWeight.medium,
+    fontSize: theme.fontSize.xl,
+    fontWeight: theme.fontWeight.semibold,
   },
   alert: { color: theme.colors.destructive, fontWeight: "600" },
   tooltipText: { fontSize: theme.fontSize.base, color: theme.colors.popoverForeground },
@@ -576,7 +575,6 @@ function CoordinatorRow({
             style={styles.main}
             highlightStyle={styles.hover}
           >
-            <DensityIcon icon={Orbit} size="md" color="foreground" />
             <Text numberOfLines={1} style={styles.name}>
               {error ? t("common.actions.retry") : name}
             </Text>

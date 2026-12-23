@@ -40,6 +40,7 @@ import {
   InstalledUpdateBackgroundInventory,
   InstalledUpdateRunDrain,
 } from "./installed-update-run-drain.js";
+import { agentDockerPath } from "./agent-docker-path.js";
 import { PASEO_OPERATION_RECOVERY } from "./operation-recovery.js";
 import { detachedCodexLeadDirectory } from "./providers/codex/lead-runtime.js";
 import { ProjectLeadRequests, type ProjectLeadDirection } from "./project-lead-requests.js";
@@ -14369,6 +14370,7 @@ export class AgentManager {
       ...this.commonMcpContext(toolSupport.capabilities.mcpServers, opening?.internal),
       env: {
         ...env,
+        ...(purpose === "interactive" ? await agentDockerPath(env) : {}),
         ...agentIdentityEnv({ agentId, cwd, opening }),
       },
     };

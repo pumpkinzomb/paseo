@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { anonymousBuild } from "./docker-build-policy.js";
 import { Command } from "commander";
 
 export function publicBuildEnvironment(
@@ -25,7 +26,29 @@ export function publicBuildEnvironment(
   };
 }
 
-export async function publicBuild(args: string[], compose: boolean) {
+async function runDocker(argv: string[], env: NodeJS.ProcessEnv) {
+  const child = spawn("docker", argv, {
+    env,
+    stdio: "inherit",
+  });
+  const onInterrupt = () => child.kill("SIGINT");
+  const onTerminate = () => child.kill("SIGTERM");
+  process.on("SIGINT", onInterrupt);
+  process.on("SIGTERM", onTerminate);
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (code, signal) => resolve(code ?? (signal === "SIGINT" ? 130 : 143)));
+    });
+  } finally {
+    process.off("SIGINT", onInterrupt);
+    process.off("SIGTERM", onTerminate);
+  }
+}
+
+export async function publicBuild(args: string[], compose: boolean, auto = false) {
+  const argv = auto ? args : [...(compose ? ["compose"] : []), "build", ...args];
+  if (auto && !(await anonymousBuild(argv))) return runDocker(argv, process.env);
   if (
     args.some((arg) => /^--(push|config|context|host|builder|secret|ssh|output)(=|$)|^-o/.test(arg))
   )
@@ -40,6 +63,7 @@ export async function publicBuild(args: string[], compose: boolean) {
             { timeout: 5000 },
           )
         ).stdout.trim();
+  if (auto && !endpoint.startsWith("unix:///")) return runDocker(argv, process.env);
   const directory = await mkdtemp(join(tmpdir(), "neko-public-build-"));
   try {
     const env = publicBuildEnvironment(process.env, directory, endpoint);
@@ -52,23 +76,7 @@ export async function publicBuild(args: string[], compose: boolean) {
         : {}),
     };
     await writeFile(join(directory, "config.json"), JSON.stringify(config), { mode: 0o600 });
-    const child = spawn("docker", [...(compose ? ["compose"] : []), "build", ...args], {
-      env,
-      stdio: "inherit",
-    });
-    const onInterrupt = () => child.kill("SIGINT");
-    const onTerminate = () => child.kill("SIGTERM");
-    process.on("SIGINT", onInterrupt);
-    process.on("SIGTERM", onTerminate);
-    try {
-      return await new Promise<number>((resolve, reject) => {
-        child.once("error", reject);
-        child.once("close", (code, signal) => resolve(code ?? (signal === "SIGINT" ? 130 : 143)));
-      });
-    } finally {
-      process.off("SIGINT", onInterrupt);
-      process.off("SIGTERM", onTerminate);
-    }
+    return await runDocker(argv, env);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -76,14 +84,15 @@ export async function publicBuild(args: string[], compose: boolean) {
 export function createPublicBuildCommand() {
   return new Command("public-build")
     .description("Build a local Docker image with anonymous registry access")
+    .option("--auto", "Detect public sources from a full local Docker build command")
     .option("--compose", "Run docker compose build in this project")
     .argument("[args...]", "Docker build arguments after --")
     .addHelpText(
       "after",
       "\nExamples\n  paseo public-build -- -t studio:check .\n  paseo public-build --compose -- web",
     )
-    .action(async (args: string[], opts: { compose?: boolean }, cmd: Command) => {
+    .action(async (args: string[], opts: { compose?: boolean; auto?: boolean }, cmd: Command) => {
       if (cmd.optsWithGlobals().host) throw Error("Run public-build on the local project host");
-      process.exitCode = await publicBuild(args, opts.compose === true);
+      process.exitCode = await publicBuild(args, opts.compose === true, opts.auto === true);
     });
 }
