@@ -1184,6 +1184,8 @@ export interface AgentClientInstallationContext {
 }
 
 export interface AgentClientInstallation {
+  /** Only native installations explicitly supporting unattended updates opt in. */
+  canAutoUpdate?(): Promise<boolean>;
   installUrl?: string;
   updateUrl?: string;
   inspect?(context: AgentClientInstallationContext): Promise<ProviderInspection>;

@@ -4351,7 +4351,14 @@ describe("Codex app-server provider", () => {
       cwd: "/workspace/project",
       reason: "Write the requested report",
     };
-    const fileSystem = { read: null, write: ["/tmp/report.md"] };
+    const fileSystem = {
+      read: null,
+      write: ["/tmp/report.md"],
+      entries: [
+        { access: "write", path: { type: "path", path: "/tmp/report.md" } },
+        { access: "read", path: { type: "path", path: "/tmp/report.md" } },
+      ],
+    };
     try {
       await session.connect();
       appServer.requestAdditionalPermissions({
@@ -4383,7 +4390,10 @@ describe("Codex app-server provider", () => {
           name: "CodexAdditionalPermissions",
           description: params.reason,
           title: "Grant Codex permissions for this turn?",
-          detail: { type: "plain_text", text: expect.stringContaining("Write: /tmp/report.md") },
+          detail: {
+            type: "plain_text",
+            text: 'Working directory: "/workspace/project"\nWrite: /tmp/report.md\nRead: /tmp/report.md',
+          },
         });
         await session.respondToPermission(event.request.id, { behavior });
         await expect(appServer.waitForApprovalDecision(behavior)).resolves.toEqual({

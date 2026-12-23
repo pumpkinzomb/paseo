@@ -877,6 +877,14 @@ interface PaseoDaemonAssembly {
   releaseProcessLauncher: () => Promise<void>;
 }
 
+function packagedClaudeUpdatesEnabled(): boolean {
+  return (
+    process.platform === "darwin" &&
+    import.meta.url.includes("/Contents/Resources/app.asar/") &&
+    process.env.PASEO_CLAUDE_AUTO_UPDATE !== "0"
+  );
+}
+
 async function assemblePaseoDaemon({
   config,
   logger,
@@ -1381,7 +1389,10 @@ async function assemblePaseoDaemon({
       managedProcesses,
       isDev: config.isDev === true,
       extraClients: config.agentClients,
-      backgroundRefresh: { intervalMs: PROVIDER_BACKGROUND_REFRESH_INTERVAL_MS },
+      backgroundRefresh: {
+        intervalMs: PROVIDER_BACKGROUND_REFRESH_INTERVAL_MS,
+        autoUpdateClaude: !config.isDev && packagedClaudeUpdatesEnabled(),
+      },
     },
   });
   const providerSnapshotManager = agentProviderRuntime.snapshotManager;

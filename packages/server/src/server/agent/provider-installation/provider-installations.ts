@@ -1,3 +1,4 @@
+import type { ProviderRefreshTimers } from "../provider-refresh-schedule.js";
 import { randomUUID } from "node:crypto";
 import type { Logger } from "pino";
 import type {
@@ -102,6 +103,8 @@ export class ProviderInstallations {
   private readonly now: () => number;
   private readonly updates = new Map<AgentProvider, ProviderUpdateOperation>();
   private readonly updateListeners = new Map<AgentProvider, Set<ProviderUpdateListener>>();
+  private cancelClaudeTimer?: () => void;
+  private closed = false;
   private readonly runningUpdates = new Set<AbortController>();
   private readonly inspections = new WeakMap<
     AgentClient,
@@ -230,12 +233,50 @@ export class ProviderInstallations {
     };
   }
 
+  /** The installed desktop daemon owns the timer. No user login job is needed. */
+  startClaudeAutoUpdates(enabled: () => boolean, timers: ProviderRefreshTimers): void {
+    if (this.closed || this.cancelClaudeTimer) return;
+    const schedule = (delay: number) => {
+      this.cancelClaudeTimer = timers.schedule(() => {
+        void this.checkClaudeUpdate(enabled)
+          .catch((err: unknown) =>
+            this.logger.warn({ err }, "Claude Code automatic update check failed"),
+          )
+          .finally(() => {
+            if (!this.closed) schedule(6 * 60 * 60_000);
+          });
+      }, delay);
+    };
+    schedule(60_000);
+  }
+
+  private async checkClaudeUpdate(enabled: () => boolean): Promise<void> {
+    const provider = "claude";
+    if (this.closed || !enabled()) return;
+    const client = this.resolveClient(provider);
+    const installation = client?.installation;
+    const previous = this.updates.get(provider);
+    if (previous?.running || !installation?.update || !(await installation.canAutoUpdate?.()))
+      return;
+    const current = () => !this.closed && enabled() && this.resolveClient(provider) === client;
+    if (!current()) return;
+    const check = await this.checkForUpdates(provider, { refresh: true });
+    this.logger.info({ status: check?.status }, "Claude Code automatic update check");
+    if (check?.status !== "available" || !current()) return;
+    if (!(await installation.canAutoUpdate?.()) || !current()) return;
+    const latest = this.updates.get(provider);
+    if (latest && latest !== previous) return;
+    this.update(provider);
+  }
+
   private publishUpdate(provider: AgentProvider, event: ProviderUpdateEvent): void {
     for (const listener of this.updateListeners.get(provider) ?? []) listener(event);
   }
 
   /** Aborts running updates. Each settles as failed with the provider's answer to the abort. */
   close(): void {
+    this.closed = true;
+    this.cancelClaudeTimer?.();
     for (const controller of this.runningUpdates)
       controller.abort(new Error("The daemon is stopping"));
   }

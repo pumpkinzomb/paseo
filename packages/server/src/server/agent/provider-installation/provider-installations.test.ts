@@ -9,7 +9,7 @@ import type {
   ProviderInstallationUpdate,
   ProviderInstallationUpdateProgress,
 } from "@getpaseo/protocol/messages";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import type { AgentClient, AgentClientInstallation } from "../agent-sdk-types.js";
 import { ProviderSnapshotManager } from "../provider-snapshot-manager.js";
@@ -935,4 +935,97 @@ describe("provider updates", () => {
       operation: { status: "failed", message: "stopped: Error: The daemon is stopping" },
     });
   });
+});
+
+describe("desktop Claude Code background updates", () => {
+  function setup() {
+    const check = vi.fn<NonNullable<AgentClientInstallation["checkForUpdates"]>>(async () => ({
+      status: "available" as const,
+      versions: ["2.1.357"],
+    }));
+    const update = vi.fn<NonNullable<AgentClientInstallation["update"]>>(async () => ({
+      status: "succeeded" as const,
+    }));
+    const canAutoUpdate = vi.fn(async () => true);
+    const refreshProvider = vi.fn(async () => {});
+    const client = builtinClient({
+      canAutoUpdate,
+      inspect: async () => ({ status: "installed", version: "2.1.333" }),
+      checkForUpdates: check,
+      update,
+    });
+    const installations = new ProviderInstallations({
+      logger: createTestLogger(),
+      resolveClient: (provider) => (provider === "claude" ? client : null),
+      refreshProvider,
+    });
+    const pending = new Map<number, () => void>();
+    const enabled = vi.fn(() => true);
+    const timers = {
+      now: Date.now,
+      schedule: (run: () => void, ms: number) => {
+        pending.set(ms, run);
+        return () => {
+          pending.delete(ms);
+        };
+      },
+    };
+    const fire = (ms: number) => {
+      const run = pending.get(ms);
+      if (!run) throw Error("No scheduled check");
+      pending.delete(ms);
+      run();
+    };
+    installations.startClaudeAutoUpdates(enabled, timers);
+    return { installations, enabled, fire, pending, canAutoUpdate, check, update, refreshProvider };
+  }
+
+  const sixHours = 6 * 60 * 60_000;
+  test("checks periodically and refreshes models only after a new installation", async () => {
+    const f = setup();
+    f.check.mockResolvedValueOnce({ status: "current" });
+    f.fire(60_000);
+    await vi.waitFor(() => expect(f.pending.has(sixHours)).toBe(true));
+    expect(f.update).not.toHaveBeenCalled();
+    f.fire(sixHours);
+    await vi.waitFor(() => expect(f.refreshProvider).toHaveBeenCalledWith("claude"));
+    expect(f.update).toHaveBeenCalledTimes(1);
+    f.installations.close();
+    expect(f.pending.size).toBe(0);
+  });
+  test("skips disabled providers and non-native installations, then retries after a failed check", async () => {
+    const f = setup();
+    f.enabled.mockReturnValueOnce(false);
+    f.canAutoUpdate.mockResolvedValueOnce(false);
+    f.check.mockRejectedValueOnce(Error("offline"));
+    for (const ms of [60_000, sixHours, sixHours]) {
+      f.fire(ms);
+      await vi.waitFor(() => expect(f.pending.has(sixHours)).toBe(true));
+    }
+    expect(f.check).toHaveBeenCalledTimes(1);
+    expect(f.update).not.toHaveBeenCalled();
+    f.fire(sixHours);
+    await vi.waitFor(() => expect(f.update).toHaveBeenCalledTimes(1));
+    f.installations.close();
+  });
+  test.each(["shutdown", "manual"])(
+    "does not start a second update after %s during a check",
+    async (reason) => {
+      const f = setup();
+      const deferred = Promise.withResolvers<void>();
+      f.check.mockImplementationOnce(async () => {
+        await deferred.promise;
+        return { status: "available", versions: ["2.1.357"] };
+      });
+      f.fire(60_000);
+      await vi.waitFor(() => expect(f.check).toHaveBeenCalledTimes(1));
+      if (reason === "shutdown") f.installations.close();
+      else f.installations.update("claude");
+      deferred.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(f.update).toHaveBeenCalledTimes(reason === "manual" ? 1 : 0);
+      expect(f.pending.size).toBe(reason === "manual" ? 1 : 0);
+      f.installations.close();
+    },
+  );
 });

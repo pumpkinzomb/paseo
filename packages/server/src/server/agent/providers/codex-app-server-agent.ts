@@ -10105,9 +10105,13 @@ function describeAdditionalCodexPermissions(
     ...(network?.enabled === true ? ["Network access (not limited to one host or port)"] : []),
     ...(fileSystem?.read ?? []).map((value) => `Read: ${value}`),
     ...(fileSystem?.write ?? []).map((value) => `Write: ${value}`),
-    ...(fileSystem?.entries ?? []).map(({ access, path: entry }) => `${access}: ${entry.path}`),
+    ...(fileSystem?.entries ?? []).map(
+      ({ access, path: entry }) => `${access === "read" ? "Read" : "Write"}: ${entry.path}`,
+    ),
   ];
-  return { lines, networkOnly };
+  // Codex may send the same grant as a legacy path and as a structured entry.
+  // Deduplicate only the rendered lines. The original request is returned unchanged.
+  return { lines: [...new Set(lines)], networkOnly };
 }
 
 function readCodexVersionLabel(output: string): string | undefined {

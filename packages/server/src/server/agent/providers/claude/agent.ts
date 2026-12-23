@@ -24,6 +24,7 @@ import { assertChangesAreLive, validateProviderOptions } from "../../provider-op
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { homedir } from "node:os";
 import { promises } from "node:fs";
 import path from "node:path";
 import { LRUCache } from "lru-cache";
@@ -1900,6 +1901,19 @@ export class ClaudeAgentClient implements AgentClient {
   readonly capabilities = CLAUDE_CAPABILITIES;
   readonly installation: AgentClientInstallation = {
     installUrl: CLAUDE_INSTALL_URL,
+    canAutoUpdate: async () => {
+      const env = this.buildProviderEnv();
+      if (env.DISABLE_AUTOUPDATER || env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC) return false;
+      const installed = await resolveInstalledClaude(this.runtimeSettings);
+      if (!installed || installed.args.length) return false;
+      const launcher = path.join(homedir(), ".local/bin/claude");
+      if (installed.executable !== launcher) return false;
+      const target = await resolveExecutablePath(launcher);
+      return (
+        path.dirname(target) === path.join(homedir(), ".local/share/claude/versions") &&
+        /^\d+\.\d+\.\d+$/.test(path.basename(target))
+      );
+    },
     updateUrl: CLAUDE_UPDATE_URL,
     inspect: async ({ signal }) => {
       const probe = await readClaudeCodeVersion(this.runtimeSettings, signal);

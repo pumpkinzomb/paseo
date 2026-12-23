@@ -169,6 +169,7 @@ export interface ProviderSnapshotManagerOptions {
 }
 
 export interface ProviderBackgroundRefreshOptions {
+  autoUpdateClaude?: boolean;
   intervalMs: number;
   timers?: ProviderRefreshTimers;
 }
@@ -381,6 +382,12 @@ export class ProviderSnapshotManager {
       },
       refreshProvider: (provider) => this.refreshSettingsSnapshot({ providers: [provider] }),
     });
+    if (options.backgroundRefresh?.autoUpdateClaude) {
+      this.installations.startClaudeAutoUpdates(
+        () => this.generation.definitions.claude?.enabled === true,
+        options.backgroundRefresh.timers ?? systemProviderRefreshTimers,
+      );
+    }
     this.refreshSchedule = options.backgroundRefresh
       ? new ProviderRefreshSchedule({
           intervalMs: options.backgroundRefresh.intervalMs,
