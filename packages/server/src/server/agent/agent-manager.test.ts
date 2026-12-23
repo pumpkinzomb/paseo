@@ -20036,7 +20036,9 @@ describe("tool policy", () => {
 
   type ScriptedRequest = Pick<AgentPermissionRequest, "kind" | "name" | "mcp">;
 
-  function createPermissionPromptHarness() {
+  function createPermissionPromptHarness(
+    codexManagerFullAccess?: (id: string, cwd: string) => Promise<boolean>,
+  ) {
     const workdir = mkdtempSync(join(tmpdir(), "agent-manager-tool-policy-"));
     const storage = new AgentStorage(join(workdir, "agents"), logger);
     const sessions = new Map<string, ScriptedPermissionSession>();
@@ -20132,6 +20134,7 @@ describe("tool policy", () => {
     const launches: {
       automatic: boolean | undefined;
       check: AgentLaunchContext["managerAutoTools"];
+      access?: AgentLaunchContext["managerFullAccess"];
     }[] = [];
     class ScriptedPermissionClient extends TestAgentClient {
       override readonly capabilities = capabilities;
@@ -20149,7 +20152,11 @@ describe("tool policy", () => {
         launchContext?: AgentLaunchContext,
       ): Promise<AgentSession> {
         const check = launchContext?.managerAutoTools;
-        launches.push({ automatic: check?.(config.modeId ?? ""), check });
+        launches.push({
+          automatic: check?.(config.modeId ?? ""),
+          check,
+          access: launchContext?.managerFullAccess,
+        });
         const session = new ScriptedPermissionSession(config);
         if (launchContext?.agentId) sessions.set(launchContext.agentId, session);
         return session;
@@ -20157,6 +20164,7 @@ describe("tool policy", () => {
     }
 
     const manager = new AgentManager({
+      codexManagerFullAccess,
       clients: {
         codex: new ScriptedPermissionClient(),
         claude: new ScriptedPermissionClient("claude"),
@@ -20349,6 +20357,38 @@ describe("tool policy", () => {
       expect((await h.runAnswered(id, echoPing)).outcome).toBe("allow");
       await h.manager.setSessionCoordinationRole(id, "worker", () => true);
       expect(h.launches.at(-1)?.check?.("auto")).toBe(false);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  test("host Codex access follows live managers and is revoked on demotion", async () => {
+    let enabled = true;
+    const h = createPermissionPromptHarness(async (id) => enabled && id === "wks_studio");
+    try {
+      for (const labels of [
+        { "paseo.role": "assistant" },
+        { "neko.coordinator": "true" },
+      ] as Record<string, string>[]) {
+        const lead = await h.manager.createAgent(
+          { provider: "codex", cwd: h.workdir, modeId: "auto" },
+          undefined,
+          { workspaceId: "wks_studio", labels },
+        );
+        const checkAccess = h.launches.at(-1)!.access!;
+        expect(await checkAccess()).toBe(true);
+        enabled = false;
+        expect(await checkAccess()).toBe(false);
+        enabled = true;
+        await h.manager.setSessionCoordinationRole(lead.id, "worker", () => true);
+        expect(await checkAccess()).toBe(false);
+      }
+      await h.manager.createAgent(
+        { provider: "codex", cwd: h.workdir, modeId: "auto" },
+        undefined,
+        { workspaceId: "wks_studio", labels: { "paseo.parent-agent-id": "parent" } },
+      );
+      expect(await h.launches.at(-1)!.access!()).toBe(false);
     } finally {
       await h.cleanup();
     }

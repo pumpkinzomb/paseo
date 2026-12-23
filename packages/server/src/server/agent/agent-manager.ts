@@ -852,6 +852,7 @@ export interface AgentManagerOptions {
   providerDefinitions?: ProviderEnabledMap;
   idFactory?: () => string;
   registry?: AgentStorage;
+  codexManagerFullAccess?: (workspaceId: string, cwd: string) => Promise<boolean>;
   projectGitRoots?: (workspaceId: string, cwd: string) => Promise<string[]>;
   workspaceIsActive?: (workspaceId: string) => Promise<boolean>;
   leadAccountRouting?: {
@@ -1820,6 +1821,7 @@ export class AgentManager {
     | AgentManagerOptions["resolveWorkspaceProjectResourceApproval"]
     | undefined;
   private acceptingAgentRegistrations = true;
+  private readonly codexManagerFullAccess?: AgentManagerOptions["codexManagerFullAccess"];
   private readonly projectGitRoots?: AgentManagerOptions["projectGitRoots"];
   private readonly workspaceIsActive?: AgentManagerOptions["workspaceIsActive"];
   private readonly leadAccountRouting?: AgentManagerOptions["leadAccountRouting"];
@@ -1833,6 +1835,7 @@ export class AgentManager {
       this.projectLeadRequests = new ProjectLeadRequests(
         resolve(this.paseoHome, "project-lead-link-requests.json"),
       );
+    this.codexManagerFullAccess = options.codexManagerFullAccess;
     this.projectGitRoots = options.projectGitRoots;
     this.workspaceIsActive = options.workspaceIsActive;
     this.leadAccountRouting = options.leadAccountRouting;
@@ -14327,11 +14330,34 @@ export class AgentManager {
         record.labels?.["paseo.project-auto-review"] === "true",
       );
     };
+    const accessContext = () =>
+      this.codexManagerFullAccess && purpose === "interactive" && client.provider === "codex"
+        ? {
+            managerFullAccess: async () => {
+              const live = registered;
+              if (
+                !live?.workspaceId ||
+                !managementRecord(live) ||
+                this.agents.get(agentId) !== live
+              )
+                return false;
+              const id = live.workspaceId;
+              const allowed = await this.codexManagerFullAccess?.(id, cwd);
+              return (
+                allowed === true &&
+                this.agents.get(agentId) === live &&
+                live.workspaceId === id &&
+                managementRecord(live)
+              );
+            },
+          }
+        : {};
     const launchContext: AgentLaunchContext = {
       agentId,
       ...imageContext(),
       ...reviewContext(opening),
       managerAutoTools,
+      ...accessContext(),
       projectGitRoots: async (root) =>
         opening?.workspaceId && !opening.internal && root === cwd && this.projectGitRoots
           ? this.projectGitRoots(opening.workspaceId, root)

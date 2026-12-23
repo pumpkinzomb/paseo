@@ -634,6 +634,7 @@ function resolveStaticLoadConfigSettings(
     projectDependencyRecipe: daemon.projectDependencyRecipe,
     projectDependencyRecipes: daemon.projectDependencyRecipes,
     leadAccountPools: daemon.leadAccountPools,
+    codexManagerFullAccess: daemon.codexManagerFullAccess,
     projectWorkerDelegation: daemon.projectWorkerDelegation,
     leadPersona: resolveLeadPersona(daemon.leadPersona),
     maintenanceLeadRoute: daemon.maintenanceLeadRoute,
@@ -675,6 +676,7 @@ export type ResolvedDaemonSettings = Pick<
   | "projectDependencyRecipe"
   | "projectDependencyRecipes"
   | "leadAccountPools"
+  | "codexManagerFullAccess"
   | "projectWorkerDelegation"
   | "leadPersona"
   | "maintenanceLeadRoute"

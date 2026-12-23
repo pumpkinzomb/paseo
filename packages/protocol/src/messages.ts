@@ -422,6 +422,8 @@ export const MutableDaemonConfigSchema = z
     projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
     projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
     leadAccountPools: LeadAccountPoolsSchema.optional(),
+    // Host-local opt-in. Deliberately absent from the remote patch schema.
+    codexManagerFullAccess: z.boolean().optional(),
     projectWorkerDelegation: ProjectWorkerDelegationSchema.optional(),
     leadPersona: z.string().max(12000).optional(),
     maintenanceLeadRoute: MaintenanceLeadRouteSchema.nullable().optional(),

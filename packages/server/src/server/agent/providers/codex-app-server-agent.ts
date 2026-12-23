@@ -408,6 +408,7 @@ interface CodexAppServerProcessPort {
 }
 
 interface CodexAppServerAgentDeps {
+  managerFullAccess?: AgentLaunchContext["managerFullAccess"];
   managerAutoTools?: AgentLaunchContext["managerAutoTools"];
   projectGitRoots?: AgentLaunchContext["projectGitRoots"];
   openManagedLead?: (config: AgentSessionConfig) => Promise<CodexAppServerAgentSession>;
@@ -5688,8 +5689,6 @@ export class CodexAppServerAgentSession implements AgentSession {
       threadId: this.currentThreadId,
       input,
     };
-    const { approvalPolicy, sandboxPolicyType } = this.applyTurnWorkflowPolicy(params, preset);
-
     if (this.config.model) {
       params.model = this.config.model;
     }
@@ -5711,8 +5710,14 @@ export class CodexAppServerAgentSession implements AgentSession {
       params.outputSchema = normalizeCodexOutputSchema(options.outputSchema);
     }
     const developerInstructions = this.threadDeveloperInstructions();
+    const { approvalPolicy, sandboxPolicyType } = await this.applyEffectiveTurnPolicy(
+      params,
+      preset,
+    );
+
     const codexConfig = this.buildCodexInnerConfig();
     if (codexConfig) {
+      if (this.previousManagerGrant) codexConfig["features.request_permissions_tool"] = false;
       params.config = codexConfig;
     }
 
@@ -5725,6 +5730,43 @@ export class CodexAppServerAgentSession implements AgentSession {
       hasDeveloperInstructions: Boolean(developerInstructions),
       hasCodexConfig: Boolean(codexConfig),
     };
+  }
+
+  private previousManagerGrant = false;
+
+  // Owner policy belongs to this turn only. Never persist it into the native
+  // thread, a worker handoff, or the user's selected mode.
+  private async applyEffectiveTurnPolicy(params: Record<string, unknown>, preset: CodexModePreset) {
+    if (
+      this.deps.managerFullAccess &&
+      this.mayUseManagerAccess() &&
+      (await this.deps.managerFullAccess()) &&
+      this.mayUseManagerAccess()
+    ) {
+      this.previousManagerGrant = true;
+      const full = MODE_PRESETS["full-access"];
+      params.approvalPolicy = full.approvalPolicy;
+      params.approvalsReviewer = full.approvalsReviewer;
+      params.sandboxPolicy = toSandboxPolicy(full.sandbox);
+      return { approvalPolicy: full.approvalPolicy, sandboxPolicyType: full.sandbox };
+    }
+    if (this.previousManagerGrant) {
+      // Codex can inherit a previous turn when fields are omitted.
+      this.previousManagerGrant = false;
+      this.hasWorkflowModeOverride = true;
+    }
+    return this.applyTurnWorkflowPolicy(params, preset);
+  }
+
+  private mayUseManagerAccess(): boolean {
+    return (
+      !this.config.internal &&
+      !this.planModeEnabled &&
+      (this.currentMode === "auto" || this.currentMode === "auto-review") &&
+      this.providerOptions.sandbox_mode === undefined &&
+      this.providerOptions.approval_policy === undefined &&
+      !this.deps.customCodexConfig
+    );
   }
 
   private applyTurnWorkflowPolicy(
@@ -10148,6 +10190,15 @@ function isCodexCreateConfigUnattended(input: AgentCreateConfigUnattendedInput):
   );
 }
 
+function sessionLaunchCapabilities(context?: AgentLaunchContext) {
+  return {
+    managerFullAccess: context?.managerFullAccess,
+    managerAutoTools: context?.managerAutoTools,
+    projectGitRoots: context?.projectGitRoots,
+    images: context?.images,
+  };
+}
+
 export class CodexAppServerAgentClient implements AgentClient {
   readonly provider = CODEX_PROVIDER;
   readonly capabilities = CODEX_APP_SERVER_CAPABILITIES;
@@ -10645,9 +10696,7 @@ export class CodexAppServerAgentClient implements AgentClient {
       async () => spawn(),
       {
         ...this.sessionDeps(environment),
-        managerAutoTools: launchContext?.managerAutoTools,
-        projectGitRoots: launchContext?.projectGitRoots,
-        images: launchContext?.images,
+        ...sessionLaunchCapabilities(launchContext),
         ...(scope.runtime?.accountProfile !== undefined ? { openAvatarReaction: undefined } : {}),
         environment,
         leadRuntime: scope.runtime,
@@ -10737,9 +10786,7 @@ export class CodexAppServerAgentClient implements AgentClient {
                 this.createSession(config, launchContext),
             }
           : {}),
-        managerAutoTools: launchContext?.managerAutoTools,
-        projectGitRoots: launchContext?.projectGitRoots,
-        images: launchContext?.images,
+        ...sessionLaunchCapabilities(launchContext),
         ...(namedAccount ? { openAvatarReaction: undefined } : {}),
         environment,
         leadRuntime: scope.runtime,

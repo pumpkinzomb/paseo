@@ -467,6 +467,7 @@ export interface PaseoDaemonConfig {
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
   projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
   leadAccountPools?: MutableDaemonConfig["leadAccountPools"];
+  codexManagerFullAccess?: boolean;
   projectWorkerDelegation?: MutableDaemonConfig["projectWorkerDelegation"];
   leadPersona?: string;
   maintenanceLeadRoute?: MutableDaemonConfig["maintenanceLeadRoute"];
@@ -675,6 +676,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
     projectDependencyRecipe: config.projectDependencyRecipe,
     projectDependencyRecipes: config.projectDependencyRecipes,
     leadAccountPools: config.leadAccountPools,
+    codexManagerFullAccess: config.codexManagerFullAccess,
     projectWorkerDelegation: config.projectWorkerDelegation ?? {},
     leadPersona: config.leadPersona,
     maintenanceLeadRoute: config.maintenanceLeadRoute,
@@ -1419,6 +1421,17 @@ async function assemblePaseoDaemon({
     providerDefinitions: initialAgentManagerState.providerDefinitions,
     registry: agentStorage,
     timeline,
+    codexManagerFullAccess: async (id, cwd) => {
+      if (!daemonConfigStore.get().codexManagerFullAccess) return false;
+      const workspace = await workspaceRegistry.get(id);
+      return Boolean(
+        workspace &&
+        !workspace.archivedAt &&
+        !workspace.untrustedSource &&
+        workspace.cwd === cwd &&
+        daemonConfigStore.get().codexManagerFullAccess,
+      );
+    },
     projectGitRoots: (id, cwd) =>
       projectGitRoots(
         workspaceRegistry,

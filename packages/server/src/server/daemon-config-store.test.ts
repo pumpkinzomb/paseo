@@ -39,6 +39,7 @@ function reloadableConfig(
   const agents = persisted.agents ?? {};
   return {
     relay: relayConfig(persisted, options),
+    codexManagerFullAccess: daemon.codexManagerFullAccess,
     mcp: { enabled: true, injectIntoAgents: false },
     usage: { enabled: usageEnabled(persisted) },
     browserTools: { enabled: daemon.browserTools?.enabled ?? false },
@@ -1787,6 +1788,18 @@ describe("DaemonConfigStore reload", () => {
       appendSystemPrompt: "first",
       browserTools: { enabled: true },
     });
+  });
+
+  test("reloads host manager access on enable and revoke", async () => {
+    const { paseoHome, store, persisted } = createReloadableStore();
+    for (const enabled of [true, false]) {
+      writeConfig(paseoHome, {
+        ...persisted,
+        daemon: { ...persisted.daemon, codexManagerFullAccess: enabled },
+      });
+      expect((await store.reload()).appliedPaths).toContain("daemon.codexManagerFullAccess");
+      expect(store.get().codexManagerFullAccess).toBe(enabled);
+    }
   });
 
   test("applies mutable edits and reports startup-only edits", async () => {

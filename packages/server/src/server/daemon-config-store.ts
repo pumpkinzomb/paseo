@@ -59,6 +59,7 @@ interface SupportedMutableConfigPatch {
   projectDependencyRecipe?: MutableDaemonConfig["projectDependencyRecipe"];
   projectDependencyRecipes?: MutableDaemonConfig["projectDependencyRecipes"];
   leadAccountPools?: MutableDaemonConfig["leadAccountPools"];
+  codexManagerFullAccess?: boolean;
   projectWorkerDelegation?: MutableDaemonConfig["projectWorkerDelegation"];
   leadPersona?: string;
   maintenanceLeadRoute?: MutableDaemonConfig["maintenanceLeadRoute"];
@@ -354,6 +355,7 @@ const RELOADABLE_PATHS = [
   "daemon.projectDependencyRecipe",
   "daemon.projectDependencyRecipes",
   "daemon.leadAccountPools",
+  "daemon.codexManagerFullAccess",
   "daemon.projectWorkerDelegation",
   "daemon.leadPersona",
   "daemon.maintenanceLeadRoute",
@@ -394,6 +396,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["daemon.projectDependencyRecipe", "projectDependencyRecipe"],
   ["daemon.projectDependencyRecipes", "projectDependencyRecipes"],
   ["daemon.leadAccountPools", "leadAccountPools"],
+  ["daemon.codexManagerFullAccess", "codexManagerFullAccess"],
   ["daemon.projectWorkerDelegation", "projectWorkerDelegation"],
   ["daemon.leadPersona", "leadPersona"],
   ["daemon.maintenanceLeadRoute", "maintenanceLeadRoute"],

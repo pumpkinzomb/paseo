@@ -650,6 +650,7 @@ function createSession(
   options: {
     goalsEnabled?: boolean;
     autoReviewEnabled?: boolean;
+    managerFullAccess?: AgentLaunchContext["managerFullAccess"];
     managerAutoTools?: AgentLaunchContext["managerAutoTools"];
     projectGitRoots?: AgentLaunchContext["projectGitRoots"];
     images?: AgentLaunchContext["images"];
@@ -664,6 +665,7 @@ function createSession(
     },
     {
       images: options.images,
+      managerFullAccess: options.managerFullAccess,
       managerAutoTools: options.managerAutoTools,
       projectGitRoots: options.projectGitRoots,
     },
@@ -3125,6 +3127,43 @@ describe("Codex app-server provider", () => {
       approvalsReviewer: "user",
     });
   });
+
+  test.each(["auto", "auto-review", "project-write", "read-only"] as const)(
+    "host manager access for %s stays scoped to live writable turns",
+    async (modeId) => {
+      let granted = true;
+      const session = createSession(
+        { cwd: "/workspace", modeId, thinkingOptionId: "medium" },
+        { autoReviewEnabled: true, managerFullAccess: async () => granted },
+      );
+      const turns: unknown[] = [];
+      session.client = {
+        request: vi.fn(async (method: string, params: unknown) => {
+          if (method === "thread/loaded/list") return { data: ["test-thread"] };
+          if (method === "turn/start") {
+            turns.push(params);
+            return {};
+          }
+          throw Error(method);
+        }),
+      };
+      session.activeForegroundTurnId = null;
+      await session.startTurn("inspect");
+      const writable = modeId === "auto" || modeId === "auto-review";
+      const restricted = modeId === "read-only" ? "readOnly" : "workspaceWrite";
+      expect(turns[0]).toMatchObject({
+        approvalPolicy: writable ? "never" : "on-request",
+        sandboxPolicy: { type: writable ? "dangerFullAccess" : restricted },
+      });
+      granted = false;
+      session.activeForegroundTurnId = null;
+      await session.startTurn("second");
+      expect(turns[1]).toMatchObject({
+        approvalPolicy: "on-request",
+        sandboxPolicy: { type: restricted },
+      });
+    },
+  );
 
   test.each(["auto", "auto-review", undefined] as const)(
     "adds verified task roots for %s without altering thread defaults",

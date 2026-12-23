@@ -419,6 +419,7 @@ export const PersistedConfigSchema = z
         projectDependencyRecipe: ProjectDependencyRecipeSchema.nullable().optional(),
         projectDependencyRecipes: ProjectDependencyRecipesSchema.optional(),
         leadAccountPools: LeadAccountPoolsSchema.optional(),
+        codexManagerFullAccess: z.boolean().optional(),
         projectWorkerDelegation: ProjectWorkerDelegationSchema.optional(),
         leadPersona: z.string().max(12000).optional(),
         maintenanceLeadRoute: MaintenanceLeadRouteSchema.nullable().optional(),
