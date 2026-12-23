@@ -1,3 +1,4 @@
+import { usesAutomaticReview } from "@getpaseo/protocol/session-automation";
 /** Owner grant for a new bounded Codex worker; never a grant to change an existing agent. */
 export const PROJECT_WORKER_MODE = "project-write";
 
@@ -22,20 +23,36 @@ export function allowsProjectWorker(
   return Boolean(roles && Object.hasOwn(roles, projectId) && roles[projectId] === true);
 }
 
-export function inheritsProjectReview(
-  parent?: {
-    provider: string;
-    currentModeId?: string | null;
-    labels?: Record<string, string>;
-  } | null,
-) {
-  if (parent?.provider === "claude") return parent.currentModeId === "auto";
+interface ReviewParent {
+  provider: string;
+  currentModeId?: string | null;
+  labels?: Record<string, string>;
+  effectiveOptions?: Record<string, unknown>;
+  config?: { providerOptions?: Record<string, unknown> };
+}
+export function inheritsProjectReview(parent?: ReviewParent | null) {
   return (
-    parent?.provider === "codex" &&
-    (parent.currentModeId === "auto-review" ||
-      (parent.currentModeId === PROJECT_WORKER_MODE &&
-        parent.labels?.["paseo.project-auto-review"] === "true"))
+    !!parent &&
+    usesAutomaticReview(
+      parent.provider,
+      parent.currentModeId,
+      parent.effectiveOptions ?? parent.config?.providerOptions,
+      parent.labels?.["paseo.project-auto-review"] === "true",
+    )
   );
+}
+export function projectReviewLabels(
+  parent: ReviewParent | null | undefined,
+  mode?: string,
+  requested?: string,
+  bound = true,
+): Record<string, string> {
+  return bound &&
+    mode === PROJECT_WORKER_MODE &&
+    (!requested || requested === PROJECT_WORKER_MODE) &&
+    inheritsProjectReview(parent)
+    ? { "paseo.project-auto-review": "true" }
+    : {};
 }
 
 /** The project worker grant controls workers only. Host permissions still apply. */

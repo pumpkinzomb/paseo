@@ -1,4 +1,5 @@
 import os from "node:os";
+import { withBuildScratch } from "../build-scratch.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -104,8 +105,7 @@ async function main([action, ...args]) {
     const { identity } = policy.preflight();
     const keychain = process.env.CSC_KEYCHAIN;
     // A valid identity listing does not prove that codesign can use its private key.
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "neko-sign-check-"));
-    try {
+    await withBuildScratch("sign-check", async (dir) => {
       const probe = path.join(dir, "probe");
       execFileSync("/usr/bin/clang", ["-x", "c", "-", "-o", probe], {
         input: "int main(void){return 0;}",
@@ -125,9 +125,7 @@ async function main([action, ...args]) {
         ],
         { timeout: 30000, stdio: "pipe" },
       );
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    });
     console.error("Developer ID signing dry run passed");
   }
   await retry(() => call("history"));

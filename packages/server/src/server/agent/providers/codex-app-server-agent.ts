@@ -10090,13 +10090,8 @@ export class CodexAppServerAgentSession implements AgentSession {
         ? { actions: buildCodexMcpElicitationActions(persistOptions) }
         : {}),
     };
-    // Only a live, authenticated built-in tool call can be reviewed, never
-    // a generic elicitation or a persisted permission with the same label.
-    if (
-      mcp?.server === PASEO_MCP_SERVER_NAME &&
-      this.currentMode !== "read-only" &&
-      this.currentMode !== "plan"
-    ) {
+    // The shared policy verifies registration. Generic forms have no tool identity.
+    if (mcp) {
       markLinkedLeadToolReview(
         request,
         this.config,

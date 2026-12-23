@@ -197,6 +197,9 @@ export function toolAuthority(options: PaseoToolHostDependencies, binding: Bindi
     },
   };
 }
+function modeAllowsToolApproval(mode?: string | null) {
+  return mode !== "read-only" && mode !== "plan" && mode !== "ask";
+}
 export function connectedReviewScope(
   request: Pick<AgentPermissionRequest, "provider" | "name" | "metadata">,
   mode?: string | null,
@@ -207,7 +210,7 @@ export function connectedReviewScope(
     (provider === "codex" &&
       name === "CodexBash" &&
       metadata?.nekoCommandReview === "manager_once");
-  return known && mode !== "read-only" && mode !== "plan" && mode !== "ask"
+  return known && modeAllowsToolApproval(mode)
     ? ("manager_once" as const)
     : ("check_on_host" as const);
 }
@@ -224,7 +227,7 @@ export function delegatedToolDecision(
     (request.kind !== "tool" && !(request.kind === "plan" && mode === PROJECT_WORKER_MODE))
   )
     return;
-  if (behavior === "allow" && (mode === "read-only" || mode === "plan" || mode === "ask")) return;
+  if (behavior === "allow" && !modeAllowsToolApproval(mode)) return;
   const actions = linkedLeadToolReview(request, management);
   if (actions) {
     const selectedActionId = actions[behavior];
@@ -232,7 +235,7 @@ export function delegatedToolDecision(
   }
   if (
     behavior === "deny" ||
-    (management && mode !== "read-only" && isNativeCommand(request)) ||
+    (management && isNativeCommand(request)) ||
     (mode === PROJECT_WORKER_MODE && verifiedGit === request) ||
     isRuntimePaseoDelegablePermission(request)
   )

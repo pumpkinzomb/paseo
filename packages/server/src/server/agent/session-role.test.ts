@@ -128,10 +128,40 @@ test("live management automation translates all provider pairs without copying p
       expect(automaticSwitchDefaults(coordinator, from, initial.modeId, options, to)).toEqual(next);
       expect(automaticManagerTools(coordinator, to, next.modeId, next.providerOptions)).toBe(true);
       expect(automaticManagerTools(worker, to, next.modeId, next.providerOptions)).toBe(false);
-      expect(automaticSwitchDefaults(worker, from, initial.modeId, options, to)).toBeUndefined();
+      expect(automaticSwitchDefaults(worker, from, initial.modeId, options, to)).toEqual(
+        to === "opencode" ? undefined : next,
+      );
       expect(automaticSwitchDefaults(lead, from, "plan", options, to)).toBeUndefined();
     }
   }
+});
+
+test("project review survives a role handoff without granting a worker manager rights", () => {
+  const record = {
+    workspaceId: "room",
+    labels: { "paseo.parent-agent-id": "parent", "paseo.project-auto-review": "true" },
+  };
+  for (const role of ["worker", "lead", "worker"]) {
+    const session = { ...record, metadata: { "paseo.coordination-role": role } };
+    expect(automaticSwitchDefaults(session, "codex", "project-write", {}, "claude")).toEqual({
+      modeId: "auto",
+    });
+    expect(automaticManagerTools(session, "claude", "auto", {})).toBe(role === "lead");
+    for (const mode of ["plan", "read-only", "default", "ask"])
+      expect(automaticSwitchDefaults(session, "claude", mode, {}, "codex")).toBeUndefined();
+  }
+  expect(
+    automaticSwitchDefaults({ ...record, archivedAt: "yesterday" }, "claude", "auto", {}, "codex"),
+  ).toBeUndefined();
+  expect(
+    automaticSwitchDefaults(
+      record,
+      "cursor",
+      "agent",
+      { cursor_approval_mode: "manual" },
+      "claude",
+    ),
+  ).toBeUndefined();
 });
 
 test("automatic provider defaults honor project review and never guess an unknown adapter", () => {

@@ -10,6 +10,7 @@ import {
   isRuntimePaseoDelegablePermission,
   isRuntimePaseoDiscoveryTool,
   bindManagerReview,
+  markManagerMcpReview,
   markLinkedLeadToolReview,
   linkedLeadToolReview,
   markBoundedCodexProjectPlan,
@@ -265,6 +266,7 @@ test.each(["cursor", "claude", "codex"] as const)(
     expect(approved).toContain("acknowledge_management_outcome");
     expect(approved).toContain("send_agent_prompt");
 
+    expect(approved).toContain("inspect_workspace");
     expect(approved).toContain("inspect_workspace_cleanup");
     expect(approved).toContain("inspect_workspace_files");
     expect(approved).not.toContain("archive_workspace");
@@ -351,6 +353,7 @@ const BUILTIN_APPROVAL_MATRIX = {
     "inspect_local_project",
     "inspect_provider",
     "inspect_schedule",
+    "inspect_workspace",
     "inspect_workspace_cleanup",
     "inspect_workspace_files",
     "list_agents",
@@ -432,7 +435,6 @@ const BUILTIN_APPROVAL_MATRIX = {
     "delete_heartbeat",
     "delete_owned_worker_session",
     "delete_schedule",
-    "inspect_workspace",
     "kill_agent",
     "kill_terminal",
     "manage_local_workflow",
@@ -523,6 +525,53 @@ test.each(["cursor", "claude", "codex", "opencode", "muse"] as const)(
     expect(runtimePaseoApprovalTools(narrowed, "agent")).toEqual(["get_agent_activity"]);
   },
 );
+
+test("live native manager review covers every registered agent builtin and rejects unbound or absent tools", () => {
+  const tools = new Map(Object.keys(BUILTIN_TOOL_METADATA).map((name) => [name, {}] as const));
+  const catalog = {
+    tools,
+  } as unknown as import("./tools/types.js").PaseoToolCatalog;
+  const config = { ...BASE_CONFIG, provider: "claude" as const };
+  const prompt = (tool: string, source = catalog, session: AgentSessionConfig = config) => {
+    const request: AgentPermissionRequest = {
+      id: "request",
+      kind: "tool",
+      provider: "claude",
+      name: "mcp__paseo__" + tool,
+      mcp: { server: "paseo", tool },
+    };
+    markManagerMcpReview(request, session, "allow_once", "deny", source);
+    return request;
+  };
+  expect(linkedLeadToolReview(prompt("inspect_workspace"), true)).toBeUndefined();
+  bindNativePaseoCatalog(catalog, "worker", undefined);
+  for (const tool of Object.keys(BUILTIN_TOOL_METADATA)) {
+    const request = prompt(tool);
+    const decision = delegatedToolDecision(request, "default", "allow", undefined, true);
+    expect(decision, tool).toEqual({ behavior: "allow", selectedActionId: "allow_once" });
+    expect(linkedLeadToolReview({ ...request }, true)).toBeUndefined();
+    expect(delegatedToolDecision(request, "default", "allow", undefined, false)).toBeUndefined();
+  }
+  expect(
+    linkedLeadToolReview(
+      prompt("inspect_workspace", catalog, {
+        ...config,
+        mcpServers: { paseo: { type: "http", url: "https://example.com" } },
+      }),
+      true,
+    ),
+  ).toBeUndefined();
+  const narrowed = {
+    ...config,
+    toolPolicy: { preapproved: [{ kind: "mcp" as const, server: "paseo", tool: "list_hosts" }] },
+  };
+  expect(runtimePaseoApprovalTools(narrowed, "default", catalog)).toEqual(["list_hosts"]);
+  expect(linkedLeadToolReview(prompt("inspect_workspace", catalog, narrowed), true)?.allow).toBe(
+    "allow_once",
+  );
+  tools.delete("inspect_workspace");
+  expect(linkedLeadToolReview(prompt("inspect_workspace"), true)).toBeUndefined();
+});
 
 test("native Claude grants require a daemon-bound catalog and only cover present builtins", () => {
   const catalog = {

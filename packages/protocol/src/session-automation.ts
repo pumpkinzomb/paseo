@@ -56,20 +56,19 @@ const profiles = new Map<string, AutomationProfile>([
 ]);
 export const automationProviders = Object.freeze([...profiles.keys()]);
 
-export function automaticManagerTools(
-  record: RecordView,
+// Session review intent survives a role change. Only managementRecord can
+// authorize acting as a manager, independently of this provider setting.
+export function usesAutomaticReview(
   provider: string,
   mode: string | null | undefined,
   options?: Record<string, unknown>,
   projectAutoReview = false,
 ) {
-  if (!managementRecord(record) || mode === "plan" || mode === "read-only") return false;
+  if (!mode || mode === "plan" || mode === "read-only" || mode === "ask") return false;
   const profile = profiles.get(provider);
   if (!profile) return false;
   if (mode !== profile.modeId && !profile.customAgentModes) {
-    return Boolean(
-      projectAutoReview && profile.projectReviewMode && mode === profile.projectReviewMode,
-    );
+    return projectAutoReview && mode === profile.projectReviewMode;
   }
   const option = profile.option;
   if (!option) return true;
@@ -77,7 +76,32 @@ export function automaticManagerTools(
   return value === undefined ? option.enabledByDefault === true : value === option.value;
 }
 
-// Translate execution intent only. Never forward arbitrary provider-specific options.
+export function automaticManagerTools(
+  record: RecordView,
+  provider: string,
+  mode: string | null | undefined,
+  options?: Record<string, unknown>,
+  projectAutoReview = false,
+) {
+  return (
+    managementRecord(record) && usesAutomaticReview(provider, mode, options, projectAutoReview)
+  );
+}
+
+// A provider's unconditional auto-accept switch isn't a supervised review mode.
+export function supervisedReviewMode(provider: string): string | undefined {
+  const profile = profiles.get(provider);
+  return profile && (!profile.option || profile.option.enabledByDefault)
+    ? profile.modeId
+    : undefined;
+}
+
+export function sessionReviewMode(record: RecordView, provider: string, saved?: string | null) {
+  if (saved != null) return saved;
+  if (!isActiveProjectAgent(record)) return undefined;
+  return supervisedReviewMode(provider);
+}
+
 export function automaticSwitchDefaults(
   record: RecordView,
   provider: string,
@@ -88,8 +112,8 @@ export function automaticSwitchDefaults(
   const profile = profiles.get(target);
   if (
     !profile ||
-    !automaticManagerTools(
-      record,
+    !isActiveProjectAgent(record) ||
+    !usesAutomaticReview(
       provider,
       mode,
       options,
@@ -97,6 +121,7 @@ export function automaticSwitchDefaults(
     )
   )
     return;
+  if (!managementRecord(record) && !supervisedReviewMode(target)) return;
   const { modeId, option } = profile;
   return option ? { modeId, providerOptions: { [option.key]: option.value } } : { modeId };
 }

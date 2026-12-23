@@ -4951,6 +4951,44 @@ describe("Codex app-server provider", () => {
       await session.close();
     }
   });
+  test("manager can answer a registered external MCP card once without persisting access", async () => {
+    const appServer = createFakeCodexAppServer();
+    const session = new CodexAppServerAgentSession(
+      createConfig({
+        modeId: "project-write",
+        mcpServers: { studio: { type: "http", url: "http://127.0.0.1:3179/mcp" } },
+      }),
+      null,
+      createTestLogger(),
+      async () => appServer.child,
+    );
+    await session.connect();
+    try {
+      const wait = waitForNextPermission(session);
+      appServer.requestMcpElicitation({
+        threadId: "thread-1",
+        turnId: "turn-1",
+        serverName: "studio",
+        message: "Allow?",
+        requestedSchema: { type: "object", properties: {} },
+        _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "inspect" },
+      });
+      const { request } = await wait;
+      expect(delegatedToolDecision(request, "project-write", "allow")).toBeUndefined();
+      expect(delegatedToolDecision(request, "read-only", "allow", undefined, true)).toBeUndefined();
+      const decision = delegatedToolDecision(request, "project-write", "allow", undefined, true);
+      expect(decision).toEqual({ behavior: "allow", selectedActionId: "allow_once" });
+      await session.respondToPermission(request.id, decision!);
+      await expect(appServer.waitForMcpElicitationDecision()).resolves.toEqual({
+        action: "accept",
+        content: {},
+        _meta: null,
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   test("asks to run an MCP tool by its server and tool", async () => {
     const appServer = createFakeCodexAppServer();
     const session = new CodexAppServerAgentSession(
@@ -4976,6 +5014,7 @@ describe("Codex app-server provider", () => {
       });
       const { request } = await permissionRequested;
       expect(request).toMatchObject({ name: "test_mcp.echo_ping", kind: "tool", mcp });
+      expect(delegatedToolDecision(request, "auto", "allow", undefined, true)).toBeUndefined();
 
       await session.respondToPermission(request.id, { behavior: "deny" });
 

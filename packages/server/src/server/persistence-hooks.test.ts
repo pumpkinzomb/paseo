@@ -28,6 +28,20 @@ function createRecord(overrides?: Partial<StoredAgentRecord>): StoredAgentRecord
 }
 
 describe("persistence hooks", () => {
+  test("restore review only for unconfigured live workspaces and keep explicit settings", () => {
+    const base = createRecord({
+      workspaceId: "workspace",
+      labels: { "paseo.parent-agent-id": "leader" },
+      lastModeId: null,
+      config: {},
+    });
+    expect(buildSessionConfig(base)?.modeId).toBe("auto");
+    expect(buildConfigOverrides({ ...base, provider: "codex" }).modeId).toBe("auto-review");
+    for (const modeId of ["default", "plan", "read-only"])
+      expect(buildConfigOverrides({ ...base, config: { modeId } }).modeId).toBe(modeId);
+    for (const override of [{ background: true }, { internal: true }, { archivedAt: "yesterday" }])
+      expect(buildConfigOverrides({ ...base, ...override }).modeId).toBeUndefined();
+  });
   test("buildConfigOverrides prefers the last live mode over the creation-time mode", () => {
     const record = createRecord({
       lastModeId: "bypass",

@@ -1,3 +1,4 @@
+import { withBuildScratch } from "./build-scratch.mjs";
 // Exact isolated worktree preparation; normal git hooks remain enabled.
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
@@ -211,28 +212,19 @@ export async function buildManagedProductionInputs({
   ];
   const build = async (launchEnv) => {
     for (const [program, args, cwd, extraEnv, stage] of steps) {
-      // Fixtures must not inherit the lab Git root. Long paths also exceed
-      // macOS Unix socket limits for the Codex transport contract.
-      const scratch =
-        stage === "agent-regressions" && process.platform === "darwin"
-          ? await fs.mkdtemp("/private/tmp/neko-regression-")
-          : null;
-      try {
-        await command(program, args, {
-          cwd,
-          env: {
-            ...launchEnv,
-            ...extraEnv,
-            ...(scratch && { TMPDIR: scratch, TMP: scratch, TEMP: scratch }),
-          },
-          logFile: path.join(diagnostics ?? logDir, `${stage}.log`),
-        });
-      } finally {
-        if (scratch) await fs.rm(scratch, { recursive: true, force: true });
-      }
+      await command(program, args, {
+        cwd,
+        env: { ...launchEnv, ...extraEnv },
+        logFile: path.join(diagnostics ?? logDir, `${stage}.log`),
+      });
     }
   };
-  if (manager === "pnpm") await withPinnedReleasePnpm({ root, tempDirectory: temp, env }, build);
-  else await build(env);
+  // Keep Metro, compiler and test caches out of long-lived signing receipts.
+  await withBuildScratch("production", async (scratch) => {
+    const cleanEnv = { ...env, TMPDIR: scratch, TMP: scratch, TEMP: scratch };
+    if (manager === "pnpm")
+      await withPinnedReleasePnpm({ root, tempDirectory: temp, env: cleanEnv }, build);
+    else await build(cleanEnv);
+  });
   return { logDir };
 }

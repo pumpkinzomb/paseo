@@ -1,3 +1,4 @@
+import { delegatedToolDecision } from "../../../tools/session-authority.js";
 import { SessionPermissions as NativePermissions } from "./permissions.js";
 import { withRuntimePaseoMcpServer, linkedLeadToolReview } from "../../../runtime-mcp-config.js";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -590,6 +591,9 @@ test("registered OpenCode MCP requests offer managers once, never always", async
   });
   const api = {
     permission: {
+      reply: async (request: unknown) => {
+        seen.push(request);
+      },
       list: async () => [
         { id: "a", sessionID: "session", action: "paseo_ensure_task_dependencies", resources: [] },
       ],
@@ -609,4 +613,8 @@ test("registered OpenCode MCP requests offer managers once, never always", async
   );
   await service.reconcile("session");
   expect(seen).toEqual([{ allow: "once", deny: "reject" }]);
+  const decision = delegatedToolDecision(service.list()[0], "default", "allow", undefined, true);
+  expect(decision).toEqual({ behavior: "allow", selectedActionId: "once" });
+  await service.respondToPermission("a", decision!);
+  expect(seen[1]).toMatchObject({ sessionID: "session", requestID: "a", decision: "once" });
 });

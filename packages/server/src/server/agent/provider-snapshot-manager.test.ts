@@ -544,6 +544,40 @@ describe("ProviderSnapshotManager public surface", () => {
     }
   });
 
+  test("fresh Codex sessions prefer available review, preserving explicit modes", async () => {
+    const manager = new ProviderSnapshotManager({
+      logger: createTestLogger(),
+      extraClients: {
+        codex: createExtraClient("codex", {
+          isAvailable: async () => true,
+          fetchCatalog: async () => ({
+            models: [],
+            modes: [
+              { id: "auto", label: "Default" },
+              { id: "auto-review", label: "Auto-review" },
+              { id: "read-only", label: "Read" },
+            ],
+          }),
+        }),
+      },
+    });
+    try {
+      for (const requestedMode of [undefined, "read-only", "auto"]) {
+        const result = await manager.resolveCreateConfig({
+          provider: "codex",
+          requestedMode,
+          preferReview: true,
+          parent: null,
+          unattended: false,
+          providerOptions: undefined,
+        });
+        expect(result.modeId).toBe(requestedMode ?? "auto-review");
+      }
+    } finally {
+      manager.destroy();
+    }
+  });
+
   test("Lead creation never mistakes Codex auto or full access for auto-review", async () => {
     const fetchCatalog = vi.fn(async () => ({
       models: [] as AgentModelDefinition[],
@@ -576,7 +610,8 @@ describe("ProviderSnapshotManager public surface", () => {
         { id: "plan", label: "Plan" },
         { id: "ask", label: "Ask" },
       ],
-      expected: undefined,
+      // Cursor's agent mode uses auto_review by default, with a separate manual override.
+      expected: "agent",
     },
     {
       provider: "cursor",

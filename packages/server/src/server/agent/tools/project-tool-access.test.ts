@@ -1,4 +1,4 @@
-import { inheritsProjectReview } from "../project-worker-delegation.js";
+import { inheritsProjectReview, projectReviewLabels } from "../project-worker-delegation.js";
 import { expect, test } from "vitest";
 import type { AgentPermissionRequest } from "../agent-sdk-types.js";
 import { markBoundedCodexProjectPlan } from "../runtime-mcp-config.js";
@@ -99,6 +99,17 @@ test("direct local archive survives project and workspace retirement without gra
 });
 
 test("only an automatic parent passes the project reviewer preference", () => {
+  const cursor = { provider: "cursor", currentModeId: "agent" };
+  expect(projectReviewLabels(cursor, "project-write")).toEqual({
+    "paseo.project-auto-review": "true",
+  });
+  expect(projectReviewLabels(cursor, "project-write", "auto")).toEqual({});
+  expect(
+    projectReviewLabels(
+      { ...cursor, effectiveOptions: { cursor_approval_mode: "manual" } },
+      "project-write",
+    ),
+  ).toEqual({});
   expect(inheritsProjectReview({ provider: "claude", currentModeId: "auto" })).toBe(true);
   expect(inheritsProjectReview({ provider: "codex", currentModeId: "auto-review" })).toBe(true);
   expect(inheritsProjectReview({ provider: "codex", currentModeId: "auto" })).toBe(false);

@@ -1,3 +1,4 @@
+import { supervisedReviewMode } from "@getpaseo/protocol/session-automation";
 import { normalizeAgentModelCatalog, type ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -213,6 +214,7 @@ interface ProviderSnapshotProviderOptions {
 }
 
 export interface ResolveProviderCreateConfigOptions {
+  preferReview?: boolean;
   cwd?: string | null;
   provider: AgentProvider;
   requestedMode: string | undefined;
@@ -982,7 +984,8 @@ export class ProviderSnapshotManager {
     const modes = (await this.listModes({ ...input, wait: true })).filter(
       (mode) => mode.isUnattended !== true,
     );
-    if (family === "claude" && modes.some(({ id }) => id === "auto")) return "auto";
+    const preferred = supervisedReviewMode(family);
+    if (preferred && modes.some(({ id }) => id === preferred)) return preferred;
 
     const reviewMode = modes.find(
       ({ id, label }) =>
@@ -1012,9 +1015,15 @@ export class ProviderSnapshotManager {
     });
     const definition = this.requireProvider(input.provider);
     const parent = input.parent ? this.resolveParent(input.parent) : null;
+    const preferred =
+      input.preferReview && !parent && !input.unattended && input.requestedMode == null
+        ? supervisedReviewMode(definition.derivedFromProviderId ?? input.provider)
+        : undefined;
+    const supported =
+      preferred && entry.modes?.some((mode) => mode.id === preferred && !mode.isUnattended);
     return definition.resolveCreateConfig({
       provider: input.provider,
-      requestedMode: input.requestedMode,
+      requestedMode: supported ? preferred : input.requestedMode,
       providerOptions: input.providerOptions,
       parent,
       unattended: input.unattended || parent?.isUnattended === true,

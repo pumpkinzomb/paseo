@@ -1,3 +1,4 @@
+import { delegatedToolDecision } from "../tools/session-authority.js";
 import { describe, expect, test, vi } from "vitest";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -5799,7 +5800,15 @@ describe("OpenCode provider subagent contract", () => {
       ),
     ).toHaveLength(1);
 
-    await parent.respondToPermission("perm_provider_child", { behavior: "allow" });
+    const decision = delegatedToolDecision(
+      parent.getPendingPermissions().find((request) => request.id === "perm_provider_child"),
+      "default",
+      "allow",
+      undefined,
+      true,
+    );
+    expect(decision).toEqual({ behavior: "allow", selectedActionId: "allow_once" });
+    await parent.respondToPermission("perm_provider_child", decision!);
     expect(parentClient.calls.permissionReply).toContainEqual(
       expect.objectContaining({
         requestID: "perm_provider_child",

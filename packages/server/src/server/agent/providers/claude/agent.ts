@@ -7098,7 +7098,7 @@ class ClaudeAgentSession implements AgentSession {
       metadata: Object.keys(metadata).length ? metadata : undefined,
     };
 
-    markManagerMcpReview(request, this.config, "allow_once", "deny");
+    markManagerMcpReview(request, this.config, "allow_once", "deny", this.paseoTools);
     this.pushEvent({
       type: "permission_requested",
       provider: "claude",

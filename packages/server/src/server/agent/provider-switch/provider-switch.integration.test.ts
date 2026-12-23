@@ -527,6 +527,29 @@ describe("AgentManager provider switching", () => {
     expect(manager.getAgent(created.id)?.config.toolPolicy).toEqual(toolPolicy);
   });
 
+  it.each([false, true])(
+    "keeps project worker review when switching Codex to Claude (closed %s)",
+    async (closed) => {
+      const { cwd, manager } = createHarness();
+      const created = await manager.createAgent(
+        { provider: "codex", cwd, modeId: "project-write" },
+        randomUUID(),
+        {
+          workspaceId: "worker-room",
+          labels: { "paseo.parent-agent-id": randomUUID(), "paseo.project-auto-review": "true" },
+        },
+      );
+      await runAndWaitIdle(manager, created.id, "Review work", "msg-1");
+      if (closed) await manager.closeAgent(created.id);
+      await manager.switchAgentProvider(created.id, {
+        toProvider: "claude",
+        prompt: "Continue",
+        messageId: "msg-2",
+      });
+      expect(manager.getAgent(created.id)?.config.modeId).toBe("auto");
+    },
+  );
+
   it("switches a closed agent directly from SQLite history without booting the old provider", async () => {
     const { cwd, manager, claude, codex } = createHarness();
     const created = await manager.createAgent(

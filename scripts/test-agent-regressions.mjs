@@ -1,6 +1,7 @@
+import { withBuildScratch } from "./build-scratch.mjs";
 import { spawnSync } from "node:child_process";
-import { availableParallelism, loadavg, tmpdir } from "node:os";
-import { statSync, mkdtempSync, rmSync } from "node:fs";
+import { availableParallelism, loadavg } from "node:os";
+import { statSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,8 @@ import { fileURLToPath } from "node:url";
 const server = fileURLToPath(new URL("../packages/server/", import.meta.url));
 const tests = [
   "agent/agent-docker-path",
+  "agent/create-agent/create",
+  "default-assistant/session.e2e",
   "agent/providers/workspace-command-review",
   "agent/providers/workspace-file-actions",
   "browser-tools/tools",
@@ -39,6 +42,7 @@ const tests = [
   "authorization/index",
   "agent/host-operations/index",
   "agent/session-role",
+  "persistence-hooks",
   "agent/tools/tool-registry",
   "agent/tools/connected-workspace-operation.e2e",
   "agent/tools/local-workflow.e2e",
@@ -62,6 +66,7 @@ const tests = [
   "daemon-e2e/peer-message-permissions",
   "agent/providers/opencode/v2/permissions",
   "agent/providers/opencode-agent.permission-actions",
+  "agent/providers/opencode-agent",
   "agent/providers/claude/agent.model-switch-history",
   "agent/providers/claude/agent",
   "agent/providers/acp-agent",
@@ -111,83 +116,107 @@ const vitest = join(dirname(require.resolve("vitest/package.json")), "vitest.mjs
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
 if (process.platform === "darwin") {
-  const desktop = fileURLToPath(new URL("../packages/desktop/", import.meta.url));
-  const desktopRequire = createRequire(join(desktop, "package.json"));
-  const desktopVitest = join(dirname(desktopRequire.resolve("vitest/package.json")), "vitest.mjs");
-  const native = spawnSync(
+  await withBuildScratch("agent-tests", async (dir) => {
+    const profile = join(dir, "zsh");
+    mkdirSync(profile, { mode: 0o700 });
+    Object.assign(env, { TMPDIR: dir, TMP: dir, TEMP: dir, ZDOTDIR: profile });
+    runTests();
+  });
+} else runTests();
+
+function checkDesktop() {
+  if (process.platform === "darwin") {
+    const desktop = fileURLToPath(new URL("../packages/desktop/", import.meta.url));
+    const desktopRequire = createRequire(join(desktop, "package.json"));
+    const desktopVitest = join(
+      dirname(desktopRequire.resolve("vitest/package.json")),
+      "vitest.mjs",
+    );
+    const native = spawnSync(
+      process.execPath,
+      [desktopVitest, "run", "src/features/personal-chat.test.ts"],
+      { cwd: desktop, env, stdio: "inherit" },
+    );
+    if (native.error) throw native.error;
+    if (native.status !== 0) {
+      process.exitCode = native.status ?? 1;
+      return;
+    }
+    const probe = spawnSync("codex", ["--version"], { env, stdio: "ignore", timeout: 5000 });
+    if (probe.status === 0) env.NEKO_TEST_CODEX_SANDBOX = "1";
+    else if (probe.error?.code === "ENOENT")
+      console.warn("Codex CLI unavailable. Native macOS sandbox test skipped.");
+    else throw Error("Installed Codex CLI failed its version check");
+  }
+  return true;
+}
+function runTests() {
+  if (!checkDesktop()) return;
+  const runtimeTest = spawnSync(
     process.execPath,
-    [desktopVitest, "run", "src/features/personal-chat.test.ts"],
-    { cwd: desktop, env, stdio: "inherit" },
+    ["--test", fileURLToPath(new URL("./managed-dependency-package.test.mjs", import.meta.url))],
+    { env, stdio: "inherit" },
   );
-  if (native.error) throw native.error;
-  if (native.status !== 0) process.exit(native.status ?? 1);
-  const probe = spawnSync("codex", ["--version"], { env, stdio: "ignore", timeout: 5000 });
-  if (probe.status === 0) env.NEKO_TEST_CODEX_SANDBOX = "1";
-  else if (probe.error?.code === "ENOENT")
-    console.warn("Codex CLI unavailable. Native macOS sandbox test skipped.");
-  else throw Error("Installed Codex CLI failed its version check");
-}
-const runtimeTest = spawnSync(
-  process.execPath,
-  ["--test", fileURLToPath(new URL("./managed-dependency-package.test.mjs", import.meta.url))],
-  { env, stdio: "inherit" },
-);
-if (runtimeTest.error) throw runtimeTest.error;
-if (runtimeTest.status !== 0) process.exit(runtimeTest.status ?? 1);
-const cli = fileURLToPath(new URL("../packages/cli/", import.meta.url));
-const cliRequire = createRequire(join(cli, "package.json"));
-const cliVitest = join(dirname(cliRequire.resolve("vitest/package.json")), "vitest.mjs");
-const docker = spawnSync(
-  process.execPath,
-  [cliVitest, "run", "src/commands/public-build.test.ts", "--passWithNoTests=false"],
-  { cwd: cli, env, stdio: "inherit" },
-);
-if (docker.error) throw docker.error;
-if (docker.status !== 0) process.exit(docker.status ?? 1);
-// Real shell startup competes with the other suites on busy macOS build hosts.
-const workers = process.platform === "darwin" && loadavg()[0] >= availableParallelism() ? 2 : 3;
-// Keep the real zsh integration, without sourcing the developer's interactive profile.
-if (process.platform === "darwin") {
-  const profile = mkdtempSync(join(tmpdir(), "neko-test-zsh-"));
-  env.ZDOTDIR = profile;
-  process.on("exit", () => rmSync(profile, { recursive: true, force: true }));
-}
-console.log("Agent regression workers:", workers);
-const result = spawnSync(
-  process.execPath,
-  [vitest, "run", "--fileParallelism", "--maxWorkers=" + workers, ...tests],
-  { cwd: server, env, stdio: "inherit" },
-);
-if (result.error) throw result.error;
-process.exitCode = result.status ?? 1;
-if (result.status === 0) {
-  const role = spawnSync(
+  if (runtimeTest.error) throw runtimeTest.error;
+  if (runtimeTest.status !== 0) {
+    process.exitCode = runtimeTest.status ?? 1;
+    return;
+  }
+  const cli = fileURLToPath(new URL("../packages/cli/", import.meta.url));
+  const cliRequire = createRequire(join(cli, "package.json"));
+  const cliVitest = join(dirname(cliRequire.resolve("vitest/package.json")), "vitest.mjs");
+  const docker = spawnSync(
     process.execPath,
-    [
-      vitest,
-      "run",
-      "src/server/agent/agent-manager.test.ts",
-      "-t",
-      "live management automation",
-      "--passWithNoTests=false",
-    ],
+    [cliVitest, "run", "src/commands/public-build.test.ts", "--passWithNoTests=false"],
+    { cwd: cli, env, stdio: "inherit" },
+  );
+  if (docker.error) throw docker.error;
+  if (docker.status !== 0) {
+    process.exitCode = docker.status ?? 1;
+    return;
+  }
+  // Real shell startup competes with the other suites on busy macOS build hosts.
+  const workers = process.platform === "darwin" && loadavg()[0] >= availableParallelism() ? 2 : 3;
+  console.log("Agent regression workers:", workers);
+  const result = spawnSync(
+    process.execPath,
+    [vitest, "run", "--fileParallelism", "--maxWorkers=" + workers, ...tests],
     { cwd: server, env, stdio: "inherit" },
   );
-  if (role.error) throw role.error;
-  if (role.status !== 0) process.exit(role.status ?? 1);
-}
-if (result.status === 0 && env.NEKO_TEST_CODEX_SANDBOX === "1") {
-  const live = spawnSync(
-    process.execPath,
-    [
-      vitest,
-      "run",
-      "src/server/agent/providers/codex-app-server-agent.local.e2e.test.ts",
-      "-t",
-      "external coordinator",
-    ],
-    { cwd: server, env, stdio: "inherit" },
-  );
-  if (live.error) throw live.error;
-  process.exitCode = live.status ?? 1;
+  if (result.error) throw result.error;
+  process.exitCode = result.status ?? 1;
+  if (result.status === 0) {
+    const role = spawnSync(
+      process.execPath,
+      [
+        vitest,
+        "run",
+        "src/server/agent/agent-manager.test.ts",
+        "-t",
+        "live management automation",
+        "--passWithNoTests=false",
+      ],
+      { cwd: server, env, stdio: "inherit" },
+    );
+    if (role.error) throw role.error;
+    if (role.status !== 0) {
+      process.exitCode = role.status ?? 1;
+      return;
+    }
+  }
+  if (result.status === 0 && env.NEKO_TEST_CODEX_SANDBOX === "1") {
+    const live = spawnSync(
+      process.execPath,
+      [
+        vitest,
+        "run",
+        "src/server/agent/providers/codex-app-server-agent.local.e2e.test.ts",
+        "-t",
+        "external coordinator",
+      ],
+      { cwd: server, env, stdio: "inherit" },
+    );
+    if (live.error) throw live.error;
+    process.exitCode = live.status ?? 1;
+  }
 }

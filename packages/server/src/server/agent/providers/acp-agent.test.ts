@@ -1,3 +1,4 @@
+import { delegatedToolDecision } from "../tools/session-authority.js";
 import { withAvatarContext } from "../avatar-context.js";
 import { withLeadObjective } from "../lead-objective.js";
 import { envelopeMessage } from "../agent-messages/envelope.js";
@@ -2054,6 +2055,15 @@ describe("ACPAgentSession Zed parity", () => {
         expect(session.getPendingPermissions()).toEqual([]);
       } else {
         await vi.waitFor(() => expect(session.getPendingPermissions()).toHaveLength(1));
+        expect(
+          delegatedToolDecision(
+            session.getPendingPermissions()[0],
+            "agent",
+            "allow",
+            undefined,
+            true,
+          ),
+        ).toEqual({ behavior: "allow", selectedActionId: "once" });
         expect(linkedLeadToolReview(session.getPendingPermissions()[0]!, true)).toEqual({
           allow: "once",
           deny: "deny",

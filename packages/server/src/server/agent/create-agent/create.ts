@@ -19,7 +19,7 @@ import type { ProviderSnapshotManager } from "../provider-snapshot-manager.js";
 import { startCreatedAgentInitialPrompt } from "../agent-prompt.js";
 import { resolveCreateAgentTitles } from "../create-agent-title.js";
 import { resolveAgentPrompt, type ResolvedAgentPrompt } from "../prompt-attachments.js";
-import { normalizeClientMessageId, resolveClientMessageId } from "../../client-message-id.js";
+import { resolveClientMessageId } from "../../client-message-id.js";
 import { resolveRequiredProviderModel, type ResolvedProviderModel } from "../mcp-shared.js";
 import {
   inheritAgentBackground,
@@ -290,6 +290,12 @@ async function resolveSessionCreateAgent(
     cwd: builtSessionConfig.cwd,
     provider: builtSessionConfig.provider,
     requestedMode: builtSessionConfig.modeId,
+    ...(!builtSessionConfig.modeId &&
+    !builtSessionConfig.internal &&
+    !input.background &&
+    !input.labels["paseo.parent-agent-id"]
+      ? { preferReview: true }
+      : {}),
     providerOptions: builtSessionConfig.providerOptions,
     parent: null,
     unattended: false,
@@ -309,14 +315,11 @@ async function resolveSessionCreateAgent(
       logger: dependencies.logger,
     }));
   const hasPromptContent = Array.isArray(prompt) ? prompt.length > 0 : prompt.length > 0;
-  const clientMessageId = normalizeClientMessageId(input.clientMessageId);
-  const runOptions: AgentRunOptions | undefined =
-    input.outputSchema || clientMessageId
-      ? {
-          ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
-          ...(clientMessageId ? { clientMessageId } : {}),
-        }
-      : undefined;
+  const clientMessageId = resolveClientMessageId(input.clientMessageId);
+  const runOptions: AgentRunOptions = {
+    clientMessageId,
+    ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
+  };
   const workspaceId = input.workspaceId;
 
   return {
@@ -341,7 +344,7 @@ async function resolveSessionCreateAgent(
     // Registration commits creation. First-turn failures belong to the created agent.
     promptFailure: "return-error",
     promptLogger: dependencies.logger.child({
-      clientMessageId: resolveClientMessageId(input.clientMessageId),
+      clientMessageId,
     }),
   };
 }
@@ -455,6 +458,16 @@ async function resolveMcpProviderCreateConfig(params: {
     cwd: params.resolvedCwd,
     provider: params.provider,
     requestedMode: params.input.mode ?? passthroughConfig?.modeId,
+    ...(!params.parentAgent &&
+    !params.input.callerAgentId &&
+    !params.input.owner &&
+    !params.input.background &&
+    !params.input.unattended &&
+    !passthroughConfig?.internal &&
+    !params.input.mode &&
+    !passthroughConfig?.modeId
+      ? { preferReview: true }
+      : {}),
     providerOptions: mergeMcpProviderOptions(params.input),
     parent: params.parentAgent,
     unattended: params.input.unattended ?? false,

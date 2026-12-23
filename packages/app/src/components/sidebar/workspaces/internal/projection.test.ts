@@ -603,7 +603,33 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
   });
 
   describe("No project, Status, None, empty states, and drag capabilities", () => {
-    it("places fixed No project above draggable projects and resolves No project plus target", () => {
+    it("keeps the Neko development repo below unrelated projects with the same title", () => {
+      const key = "remote:github.com/pumpkinzomb/paseo";
+      const neko = makeWorkspace("build", "done", [], key);
+      const other = makeWorkspace("other", "done", [], "other");
+      const input = baseInput({
+        projects: [
+          makeProject([neko.placement], key),
+          makeProject([other.placement], "other", { projectName: "Neko Agent" }),
+        ],
+        pinnedKeys: { pinnedWorkspaceKeys: [], pinnedAtByKey: {} },
+        workspaceEntriesByKey: new Map([
+          [neko.entry.workspaceKey, neko.entry],
+          [other.entry.workspaceKey, other.entry],
+        ]),
+      });
+      const result = buildSidebarProjection(input);
+      expect(findSection(result.sections, "section:workspaces")!.body).toMatchObject([
+        { items: [{ key: "project:other" }], order: { kind: "projects" } },
+        { items: [{ key: "project:" + key }], order: null },
+      ]);
+      expect(result.shortcuts.shortcutTargets).toMatchObject([
+        { workspaceId: "other" },
+        { workspaceId: "build" },
+      ]);
+    });
+
+    it("places fixed No project below draggable projects and resolves No project plus target", () => {
       const scratch = makeUnownedWorkspace("scratch", "done", "srv-2");
       const main = makeWorkspace("main", "done", [], "project", { serverId: "srv-1" });
       const projection = buildSidebarProjection(
@@ -627,8 +653,8 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
 
       const workspaces = findSection(projection.sections, "section:workspaces")!;
       expect(workspaces.body).toHaveLength(2);
-      expect(workspaces.body[0]).toMatchObject({ kind: "sections", order: null });
-      expect(workspaces.body[1]).toMatchObject({
+      expect(workspaces.body[1]).toMatchObject({ kind: "sections", order: null });
+      expect(workspaces.body[0]).toMatchObject({
         kind: "sections",
         order: { kind: "projects" },
         testID: "sidebar-project-list",
@@ -656,10 +682,10 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
         order: { kind: "workspaces", viewKey: "project" },
       });
 
-      // No project rows come before project rows in shortcut order.
+      // No project rows come after project rows in shortcut order.
       expect(projection.shortcuts.shortcutTargets).toEqual([
-        { serverId: "srv-2", workspaceId: "scratch" },
         { serverId: "srv-1", workspaceId: "main" },
+        { serverId: "srv-2", workspaceId: "scratch" },
       ]);
     });
 

@@ -43,6 +43,7 @@ import type { AgentCallerPolicy } from "../agent-caller-policy.js";
 import {
   allowsProjectWorker,
   requestsProjectWorkerMode,
+  projectReviewLabels,
   PROJECT_WORKER_MODE,
 } from "../project-worker-delegation.js";
 import { TOP_LEVEL_QUEUED_PROMPT_GUIDANCE } from "../agent-messages/guidance.js";
@@ -865,6 +866,11 @@ export function createHostResolver(input: {
               (caller?.provider === provider ? (caller.currentModeId ?? undefined) : undefined);
             const labels = {
               ...parsed.labels,
+              ...projectReviewLabels(
+                delegationProjectId ? caller : null,
+                workerMode,
+                parsed.settings?.modeId,
+              ),
               ...(input.callerAgentId && !parsed.detached
                 ? parentAddressLabels({
                     agentId: input.callerAgentId,

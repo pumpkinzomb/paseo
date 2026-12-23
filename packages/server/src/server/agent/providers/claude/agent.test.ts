@@ -1,5 +1,10 @@
 import { envelopeMessage } from "../../agent-messages/envelope.js";
-import { withRuntimePaseoMcpServer, linkedLeadToolReview } from "../../runtime-mcp-config.js";
+import { delegatedToolDecision } from "../../tools/session-authority.js";
+import {
+  withRuntimePaseoMcpServer,
+  linkedLeadToolReview,
+  bindNativePaseoCatalog,
+} from "../../runtime-mcp-config.js";
 import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -1173,6 +1178,54 @@ describe("ClaudeAgentSession features", () => {
     await session.setModel?.("claude-fable-5[1m]");
     expect(queryMock.setModel).toHaveBeenCalledWith("claude-fable-5[1m]");
     await session.close();
+  });
+
+  test("native Claude SDK passes a live workspace prompt through manager review", async () => {
+    const { queryFactory } = createQueryMock();
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+    });
+    const paseoTools: PaseoToolCatalog = {
+      tools: new Map([
+        [
+          "inspect_workspace",
+          {
+            name: "inspect_workspace",
+            description: "Inspect workspace",
+            inputSchema: {},
+            handler: async () => ({ content: [{ type: "text", text: "[]" }] }),
+          },
+        ],
+      ]),
+      getTool: (name) => paseoTools.tools.get(name),
+      executeTool: async () => ({ content: [{ type: "text", text: "[]" }] }),
+    };
+    bindNativePaseoCatalog(paseoTools, "worker", undefined);
+    const session = await client.createSession(
+      { provider: "claude", cwd: process.cwd(), modeId: "default" },
+      { paseoTools },
+    );
+    try {
+      await (session as unknown as { ensureQuery(): Promise<unknown> }).ensureQuery();
+      const canUseTool = queryFactory.mock.calls[0]?.[0].options?.canUseTool;
+      if (!canUseTool) throw Error("Missing permission hook");
+      expect(queryFactory.mock.calls[0]?.[0].options?.allowedTools).toContain(
+        "mcp__paseo__inspect_workspace",
+      );
+      const reply = canUseTool("mcp__paseo__inspect_workspace", {}, {
+        toolUseID: "inspection",
+      } as Parameters<typeof canUseTool>[2]);
+      const [pending] = session.getPendingPermissions();
+      const decision = delegatedToolDecision(pending, "default", "allow", undefined, true);
+      expect(decision).toEqual({ behavior: "allow", selectedActionId: "allow_once" });
+      await session.respondToPermission(pending!.id, decision!);
+      await expect(reply).resolves.toMatchObject({ behavior: "allow" });
+      expect(session.getPendingPermissions()).toHaveLength(0);
+    } finally {
+      await session.close();
+    }
   });
 
   test("allows only the authenticated built-in discovery tools by default", async () => {

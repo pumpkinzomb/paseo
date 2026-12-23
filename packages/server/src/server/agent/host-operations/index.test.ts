@@ -274,11 +274,12 @@ interface Caller {
   currentModeId: string | null;
 }
 
-function resolverFor(client: DaemonClient, caller: Caller | null) {
+function resolverFor(client: DaemonClient, caller: Caller | null, active = false) {
   return createHostResolver({
     serverId: "origin",
     callerAgentId: caller ? "caller" : undefined,
     caller: () => caller,
+    hasActiveProjectCaller: async () => active,
     callerPolicy: {
       assertMutableLabels() {},
       async assertLineage() {},
@@ -354,6 +355,27 @@ test("remote worker archive forwards the bound session instead of checking the L
     leadId: "caller",
     serverId: "origin",
     management: true,
+  });
+});
+
+test("remote bounded worker receives review intent from an automatic lead", async () => {
+  const { client } = await olderHost();
+  const create = vi.spyOn(client, "createAgent").mockResolvedValue({
+    id: "child",
+    provider: "codex",
+    status: "idle",
+  } as Awaited<ReturnType<DaemonClient["createAgent"]>>);
+  vi.spyOn(client, "getDaemonConfig").mockResolvedValue({
+    config: { projectWorkerDelegation: { [workspace.projectId]: true } },
+  } as Awaited<ReturnType<DaemonClient["getDaemonConfig"]>>);
+  await resolverFor(
+    client,
+    { provider: "claude", currentModeId: "auto", background: false },
+    true,
+  ).use("srv_older", (host) => host.createAgent(createArgs, {} as never));
+  expect(create.mock.calls[0]?.[0]).toMatchObject({
+    config: { modeId: "project-write" },
+    labels: { "paseo.project-auto-review": "true" },
   });
 });
 

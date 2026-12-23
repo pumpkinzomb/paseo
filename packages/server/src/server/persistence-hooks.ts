@@ -1,3 +1,4 @@
+import { sessionReviewMode } from "@getpaseo/protocol/session-automation";
 import type { AgentManager } from "./agent/agent-manager.js";
 import { stripInternalPaseoMcpServer } from "./agent/runtime-mcp-config.js";
 import type {
@@ -70,7 +71,7 @@ export function buildConfigOverrides(record: StoredAgentRecord): Partial<AgentSe
     // lastModeId is the last live mode — it also covers provider-side switches
     // (ACP current_mode_update, in-session commands) that never reach
     // record.config.modeId.
-    modeId: record.lastModeId ?? record.config?.modeId ?? undefined,
+    modeId: sessionReviewMode(record, record.provider, record.lastModeId ?? record.config?.modeId),
     model: record.config?.model ?? undefined,
     thinkingOptionId: record.config?.thinkingOptionId ?? undefined,
     providerOptions: record.config?.providerOptions ?? undefined,

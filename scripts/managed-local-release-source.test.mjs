@@ -1,13 +1,19 @@
-import { execFileSync } from "node:child_process";
+import { withBuildScratch } from "./build-scratch.mjs";
+import { execFileSync, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { checkpointLocalReleaseVersion, readCommittedLocalRelease } from "./managed-local-release-source.mjs";
+import {
+  checkpointLocalReleaseVersion,
+  readCommittedLocalRelease,
+} from "./managed-local-release-source.mjs";
 
 test("candidate preparation pins the new tree without requiring a historical Git object", () => {
-  const predecessor = "a".repeat(40), revision = "b".repeat(40), tree = "c".repeat(40);
+  const predecessor = "a".repeat(40),
+    revision = "b".repeat(40),
+    tree = "c".repeat(40);
   const git = (_root, ...args) => {
     const key = args.join(" ");
     const outputs = {
@@ -20,10 +26,13 @@ test("candidate preparation pins the new tree without requiring a historical Git
     assert.ok(Object.hasOwn(outputs, key), key);
     return outputs[key];
   };
-  assert.deepEqual(
-    readCommittedLocalRelease("/isolated", "20261128.1.0", predecessor, git),
-    { nextRevision: revision, sourceTree: tree, nextVersion: "0.16.57", buildVersion: "20261128.1.0", predecessorRevision: predecessor },
-  );
+  assert.deepEqual(readCommittedLocalRelease("/isolated", "20261128.1.0", predecessor, git), {
+    nextRevision: revision,
+    sourceTree: tree,
+    nextVersion: "0.16.57",
+    buildVersion: "20261128.1.0",
+    predecessorRevision: predecessor,
+  });
 });
 
 async function fixture(t) {
@@ -97,4 +106,65 @@ test("a dirty checkout or unexpected non-version output stops before making a co
   );
   assert.equal(f.g("rev-parse", "HEAD"), old);
   assert.equal(await fs.readFile(userFile, "utf8"), "unrelated concurrent change\n");
+});
+
+test("build scratch removes successful and failed output without following links", async (t) => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), "nk-test-"));
+  t.after(() => fs.rm(parent, { recursive: true, force: true }));
+  const root = path.join(parent, "scratch");
+  const options = { root, busy: async () => false };
+  const keep = path.join(parent, "source");
+  await fs.mkdir(keep);
+  const result = await withBuildScratch(
+    "ok",
+    async (dir) => {
+      await fs.symlink(keep, path.join(dir, "source"), "junction");
+      return 42;
+    },
+    options,
+  );
+  assert.equal(result, 42);
+  await assert.rejects(
+    withBuildScratch(
+      "failed",
+      async (dir) => {
+        await fs.writeFile(path.join(dir, "output"), "build");
+        throw Error("build failed");
+      },
+      options,
+    ),
+    /build failed/,
+  );
+  assert.deepEqual(await fs.readdir(root), []);
+  assert.ok((await fs.stat(keep)).isDirectory());
+});
+
+test("a killed producer is reclaimed on retry, while busy, replaced and unknown folders survive", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "nk-test-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const url = new URL("./build-scratch.mjs", import.meta.url).href;
+  const script = `import { withBuildScratch } from ${JSON.stringify(url)};
+ await withBuildScratch("aborted",async dir=>{
+   process.kill(process.pid,"SIGKILL");
+ },{root:process.argv[1],busy:async()=>true});`;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", script, root]);
+  assert.equal(child.signal, "SIGKILL", child.stderr.toString());
+  const name = (await fs.readdir(root)).find((n) => !n.endsWith(".json"));
+  const original = path.join(root, name);
+  const unknown = path.join(root, "12345678-ABCDEF");
+  await fs.mkdir(unknown);
+  const retry = (busy) =>
+    withBuildScratch("retry", async () => {}, {
+      root,
+      busy: async (dir) => dir === original && busy,
+    });
+  await retry(true);
+  assert.ok((await fs.stat(original)).isDirectory());
+  await fs.rename(original, original + ".saved");
+  await fs.mkdir(original);
+  await retry(false);
+  await fs.rmdir(original);
+  await fs.rename(original + ".saved", original);
+  await retry(false);
+  assert.deepEqual(await fs.readdir(root), [path.basename(unknown)]);
 });

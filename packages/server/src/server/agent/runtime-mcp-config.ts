@@ -65,19 +65,25 @@ export function nativePaseoBinding(catalog: PaseoToolCatalog) {
   return nativeBindings.get(catalog);
 }
 
+// Both launch-time grants and one-shot review must verify the same live source.
+// A configured server sharing the built-in name cannot borrow the native binding.
+function authenticatedToolSource(
+  config: AgentSessionConfig,
+  nativeCatalog?: PaseoToolCatalog,
+): boolean {
+  const server = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
+  return nativeCatalog
+    ? !server && nativeBindings.has(nativeCatalog)
+    : !!server && authenticatedRuntimePaseoServers.has(server);
+}
+
 /** Native Codex prompts separately for MCP tools even in workspace-write mode. */
 export function runtimePaseoApprovalTools(
   config: AgentSessionConfig,
   modeId: string,
   nativeCatalog?: PaseoToolCatalog,
 ): string[] {
-  const server = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
-  if (
-    nativeCatalog
-      ? server || !nativeBindings.has(nativeCatalog)
-      : !server || !authenticatedRuntimePaseoServers.has(server)
-  )
-    return [];
+  if (!authenticatedToolSource(config, nativeCatalog)) return [];
   const writableSetup = ["agent", "project-write", "auto", "auto-review"].includes(modeId);
   const permitsSetup = (permission: string) => permission === "workspace.write" && writableSetup;
   const readable = (group: string, permission: string) =>
@@ -121,28 +127,22 @@ const linkedLeadToolReviews = new WeakMap<
   Partial<Record<"allow" | "deny", string>>
 >();
 
-/** Provider prompts are redundant only for exact built-ins whose daemon handlers
- * enforce scope, mode or a separate owner grant. A connector can only use
- * an existing exact grant; unknown effects and opaque mutations stay manual. */
-function authenticatedBuiltin(config: AgentSessionConfig, server: string, tool: string): boolean {
-  const connection = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
+// Provenance is independent of automatic grants. A manager can still review
+// a live prompt for a tool that was not preapproved.
+function authenticatedBuiltin(
+  config: AgentSessionConfig,
+  server: string,
+  tool: string,
+  nativeCatalog?: PaseoToolCatalog,
+): boolean {
   const cap = Object.hasOwn(capabilities, tool) ? capabilities[tool] : undefined;
-  if (
-    server !== PASEO_MCP_SERVER_NAME ||
-    !connection ||
-    !authenticatedRuntimePaseoServers.has(connection) ||
-    !cap ||
-    cap.scope === "top-level"
-  )
-    return false;
-  if (
-    config.toolPolicy?.preapproved.length &&
-    !config.toolPolicy.preapproved.some(
-      (grant) => grant.kind === "mcp" && grant.server === server && grant.tool === tool,
-    )
-  )
-    return false;
-  return true;
+  return (
+    server === PASEO_MCP_SERVER_NAME &&
+    authenticatedToolSource(config, nativeCatalog) &&
+    (!nativeCatalog || nativeCatalog.tools.has(tool)) &&
+    !!cap &&
+    cap.scope !== "top-level"
+  );
 }
 
 export function isOwnerLinkedPaseoTool(
@@ -152,6 +152,13 @@ export function isOwnerLinkedPaseoTool(
   modeId = config.modeId ?? "",
 ): boolean {
   if (!authenticatedBuiltin(config, server, tool)) return false;
+  if (
+    config.toolPolicy?.preapproved.length &&
+    !config.toolPolicy.preapproved.some(
+      (grant) => grant.kind === "mcp" && grant.server === server && grant.tool === tool,
+    )
+  )
+    return false;
   const cap = capabilities[tool]!;
   return (
     cap.ownerLinkedApproval === "caller_bound" ||
@@ -215,11 +222,12 @@ export function markManagerMcpReview(
   config: AgentSessionConfig,
   allow: string,
   deny: string,
+  nativeCatalog?: PaseoToolCatalog,
 ) {
   const identity = request.mcp;
   if (
     identity?.server === PASEO_MCP_SERVER_NAME &&
-    !authenticatedBuiltin(config, identity.server, identity.tool)
+    !authenticatedBuiltin(config, identity.server, identity.tool, nativeCatalog)
   )
     return;
   bindManagerReview(request, { allow, deny });
@@ -235,7 +243,14 @@ export function markLinkedLeadToolReview(
 ): void {
   if (request.kind !== "tool" || !(once.allow || once.deny)) return;
   const actions = Object.freeze({ ...once });
-  if (registeredServers.includes(server) && authenticatedBuiltin(config, server, tool)) {
+  if (
+    registeredServers.includes(server) &&
+    (server === PASEO_MCP_SERVER_NAME
+      ? authenticatedBuiltin(config, server, tool)
+      : Object.hasOwn(config.mcpServers ?? {}, server) &&
+        request.mcp?.server === server &&
+        request.mcp.tool === tool)
+  ) {
     bindManagerReview(request, actions);
   }
   if (isOwnerLinkedToolReviewable(config, registeredServers, server, tool, modeId)) {

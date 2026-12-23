@@ -3,7 +3,7 @@ import { watchSummary, type HostWatch } from "@/schedules/aggregated-schedules";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import UserRoundCog from "lucide-react-native/icons/user-round-cog";
+import Orbit from "lucide-react-native/icons/orbit";
 import Newspaper from "lucide-react-native/icons/newspaper";
 import {
   SIDEBAR_MIN_HEIGHT,
@@ -457,7 +457,6 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: theme.colors.surfaceSidebarHover,
     flex: 1,
     minWidth: 0,
     paddingLeft: SIDEBAR_ROW_START,
@@ -473,7 +472,6 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
   },
   hover: { backgroundColor: theme.colors.surfaceSidebarHover },
-  mainHover: { backgroundColor: theme.colors.surfaceSidebarSelected },
   name: {
     flexShrink: 1,
     minWidth: 0,
@@ -579,12 +577,11 @@ function CoordinatorRow({
               pin ? t("defaultAssistant.openCoordinatorChat", { name }) : undefined
             }
             style={styles.main}
-            highlightStyle={styles.mainHover}
           >
             <Text numberOfLines={1} style={styles.name}>
               {error ? t("common.actions.retry") : name}
             </Text>
-            {pin && !error && <DensityIcon icon={UserRoundCog} size="sm" color="foregroundMuted" />}
+            {pin && !error && <DensityIcon icon={Orbit} size="lg" color="foreground" />}
             {pin && !connected && (
               <Text numberOfLines={1} style={styles.detail}>
                 {t("projectLeads.disconnected")}

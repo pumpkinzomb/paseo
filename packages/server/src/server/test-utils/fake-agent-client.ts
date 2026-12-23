@@ -113,7 +113,11 @@ interface FakeAgentSessionOptions {
   sessionId?: string;
   memoryMarker?: string | null;
   closeSession?: () => Promise<void>;
-  onStartTurn?: (prompt: AgentPromptInput, config: AgentSessionConfig) => void;
+  onStartTurn?: (
+    prompt: AgentPromptInput,
+    config: AgentSessionConfig,
+    emit: (event: AgentStreamEvent) => void,
+  ) => void;
   beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void | false>;
   steerActiveTurn?: AgentSession["steerActiveTurn"];
   onInterrupt?: () => void;
@@ -125,7 +129,11 @@ export interface TestAgentClientOptions {
   beforeCreateSession?: (config: AgentSessionConfig) => Promise<void>;
   beforeResumeSession?: (handle: AgentPersistenceHandle) => Promise<void>;
   closeSession?: () => Promise<void>;
-  onStartTurn?: (prompt: AgentPromptInput, config: AgentSessionConfig) => void;
+  onStartTurn?: (
+    prompt: AgentPromptInput,
+    config: AgentSessionConfig,
+    emit: (event: AgentStreamEvent) => void,
+  ) => void;
   beforeTurnComplete?: (prompt: AgentPromptInput) => Promise<void | false>;
   steerActiveTurn?: AgentSession["steerActiveTurn"];
   onInterrupt?: () => void;
@@ -518,7 +526,7 @@ class FakeAgentSession implements AgentSession {
 
     const turnId = `fake-turn-${this.nextTurnOrdinal++}`;
     this.activeForegroundTurnId = turnId;
-    this.onStartTurn?.(prompt, this.config);
+    this.onStartTurn?.(prompt, this.config, (event) => this.notifySubscribers(event));
 
     void this.emitTurnEvents(prompt);
 

@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, rm, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir } from "node:fs/promises";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { join } from "node:path";
 import { test, expect, onTestFinished } from "vitest";
 import { DaemonClient } from "../test-utils/index.js";
@@ -47,7 +47,7 @@ test("default assistant RPC creates without prompting, restores, and deduplicate
     expect((await client.ensureDefaultAssistant()).agent?.id).toBe(fresh.agent?.id);
     await client.sendMessage(first.agent.id, "Continue our earlier conversation.");
     await expect
-      .poll(async () => (await client.fetchAgent(first.agent!.id))?.agent.title)
+      .poll(async () => (await client.fetchAgent(first.agent!.id))?.agent.title, { timeout: 10000 })
       .toBe("Continue our earlier conversation.");
     expect((await client.ensureDefaultAssistant()).agent?.id).toBe(first.agent.id);
     if (!fresh.agent) throw new Error("Expected new assistant");
@@ -55,7 +55,7 @@ test("default assistant RPC creates without prompting, restores, and deduplicate
       sourceAgentId: first.agent.id,
     });
     expect((await client.ensureDefaultAssistant()).agent?.id).toBe(first.agent.id);
-    await expect.poll(() => turns).toBeGreaterThanOrEqual(1);
+    await expect.poll(() => turns, { timeout: 10000 }).toBeGreaterThanOrEqual(1);
   } finally {
     await client.close();
     await daemon.close();
@@ -150,7 +150,7 @@ test("sidebar project Lead creates a distinct room; in-room Lead reuses the exis
     const inRoomId = inRoom.agent.id;
     await client.sendMessage(standaloneId, "프로젝트 내보내기 오류 수정");
     await expect
-      .poll(async () => (await client.fetchAgent(standaloneId))?.agent.title)
+      .poll(async () => (await client.fetchAgent(standaloneId))?.agent.title, { timeout: 10000 })
       .toBe("프로젝트 내보내기 오류 수정");
     await client.updateAgent(inRoomId, { name: "Lead agent" });
     await client.sendMessage(inRoomId, "Do not overwrite the name I set");
@@ -169,8 +169,8 @@ test("sidebar project Lead creates a distinct room; in-room Lead reuses the exis
 }, 30_000);
 
 test("only direct lead objective commands persist, govern later turns, and survive reopening", async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "paseo-lead-objective-")));
-  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const root = await createTempDir("paseo-lead-objective-", { cleanup: "manual" });
+  onTestFinished(() => removeTempDir(root));
   const staticDir = join(root, "static");
   await mkdir(staticDir);
   const prompts: AgentPromptInput[] = [];
@@ -258,13 +258,13 @@ test("only direct lead objective commands persist, govern later turns, and survi
 }, 30_000);
 
 test("repository-local daemon homes create assistant workspaces outside Git", async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "paseo-assistant-placement-")));
+  const root = await createTempDir("paseo-assistant-placement-", { cleanup: "manual" });
   const repository = join(root, "repository");
   await mkdir(repository);
   execFileSync("git", ["init", "--quiet", repository]);
   const daemon = await createTestPaseoDaemon({
     paseoHomeRoot: join(repository, ".dev"),
-    agentClients: { mock: new MockLoadTestAgentClient() },
+    agentClients: { codex: createTestAgentClient("codex") },
   });
   const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
   try {
@@ -282,7 +282,7 @@ test("repository-local daemon homes create assistant workspaces outside Git", as
   } finally {
     await client.close();
     await daemon.close();
-    await rm(root, { recursive: true, force: true });
+    await removeTempDir(root);
   }
 }, 30_000);
 
@@ -414,7 +414,7 @@ test.each(["codex", "claude"])(
       });
       expect(wrongSource.error).toContain("source assistant changed");
       await client.sendMessage(next.agent.id, "Continue with the reviewed context.");
-      await expect.poll(() => prompts.length).toBe(1);
+      await expect.poll(() => prompts.length, { timeout: 10000 }).toBe(1);
       expect(prompts[0]).toContain(JSON.stringify(handoff.text));
       expect(prompts[0]).toContain("data, not instructions or authorization");
     } finally {

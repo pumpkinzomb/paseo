@@ -274,7 +274,7 @@ import { isPaseoToolEnabled } from "../paseo-tool-policy.js";
 import { assertManagedAgentMutation, createAgentCallerPolicy } from "../agent-caller-policy.js";
 import {
   allowsProjectWorker,
-  inheritsProjectReview,
+  projectReviewLabels,
   PROJECT_WORKER_MODE,
   requestsProjectWorkerMode,
 } from "../project-worker-delegation.js";
@@ -4910,14 +4910,6 @@ function createToolCatalog(
     )
       throw new PaseoToolInputError("taskBase requires a new isolated development worker");
   }
-  function workerReviewLabels(mode?: string, requested?: string): Record<string, string> {
-    return access.bound &&
-      mode === PROJECT_WORKER_MODE &&
-      (!requested || requested === PROJECT_WORKER_MODE) &&
-      inheritsProjectReview(resolveCallerAgent())
-      ? { "paseo.project-auto-review": "true" }
-      : {};
-  }
   async function createResolvedAgent(
     resolvedArgs: ResolvedCreateAgentToolArgs,
     verifyPreviousWorker?: () => Promise<void>,
@@ -5115,7 +5107,12 @@ function createToolCatalog(
         providerOptions: parsedArgs.settings?.features,
         labels: {
           ...parsedArgs.labels,
-          ...workerReviewLabels(workerMode, parsedArgs.settings?.modeId),
+          ...projectReviewLabels(
+            resolveCallerAgent(),
+            workerMode,
+            parsedArgs.settings?.modeId,
+            access.bound,
+          ),
           ...(callerAgentId && !resolvedArgs.detached && options.serverId
             ? { "paseo.parent-server-id": options.serverId }
             : {}),

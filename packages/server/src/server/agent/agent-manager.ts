@@ -294,7 +294,11 @@ import {
 } from "./background-work/index.js";
 import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
 import { withTimeout } from "../../utils/promise-timeout.js";
-import { buildSessionConfig, extractAttention } from "../persistence-hooks.js";
+import {
+  buildConfigOverrides,
+  buildSessionConfig,
+  extractAttention,
+} from "../persistence-hooks.js";
 
 const RELOAD_SESSION_CLOSE_TIMEOUT_MS = 3_000;
 const INTERRUPT_SESSION_TIMEOUT_MS = 15_000;
@@ -1494,13 +1498,7 @@ function toResumeConfigFromStored(storedRecord: StoredAgentRecord): AgentSession
   return {
     provider: storedRecord.provider,
     cwd: storedRecord.cwd,
-    modeId: storedRecord.lastModeId ?? storedRecord.config?.modeId ?? undefined,
-    model: storedRecord.config?.model ?? undefined,
-    thinkingOptionId: storedRecord.config?.thinkingOptionId ?? undefined,
-    providerOptions: storedRecord.config?.providerOptions ?? undefined,
-    toolPolicy: storedRecord.config?.toolPolicy ?? undefined,
-    systemPrompt: storedRecord.config?.systemPrompt ?? undefined,
-    mcpServers: storedRecord.config?.mcpServers ?? undefined,
+    ...buildConfigOverrides(storedRecord),
   };
 }
 
@@ -6135,9 +6133,10 @@ export class AgentManager {
         this.emitState(agent, { persist: false });
       }
       if (messageId && agent.session)
-        this.recordSubmittedPrompt(agent, text, messageId, "accepted");
+        await this.recordSubmittedPrompt(agent, text, messageId, "accepted");
       const notice = next?.objective ? `현재 목표: ${next.objective}` : "저장된 목표가 없어.";
-      await this.appendTimelineItem(agentId, {
+      // Already inside runLifecycleMutation. Enqueuing another mutation deadlocks this command.
+      await this.appendTimelineItemUnlocked(agentId, {
         type: "assistant_message",
         text: notice,
       });

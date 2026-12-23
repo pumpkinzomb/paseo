@@ -451,6 +451,19 @@ function buildDynamicGrouping(input: SidebarProjectionInput): DynamicGroupingRes
   }
 }
 
+// Match the branded development repository by identity, never by a user-editable title.
+function isNekoDevelopmentProject(project: SidebarProjectEntry): boolean {
+  return project.viewKey.toLowerCase() === "remote:github.com/pumpkinzomb/paseo";
+}
+
+function orderProjectGroups(projects: SidebarProjectEntry[]): SidebarProjectEntry[] {
+  if (!projects.some(isNekoDevelopmentProject)) return projects;
+  return [
+    ...projects.filter((project) => !isNekoDevelopmentProject(project)),
+    ...projects.filter(isNekoDevelopmentProject),
+  ];
+}
+
 function computeShortcutModel(
   input: SidebarProjectionInput,
   pinnedGroups: PinnedSidebarGroups,
@@ -463,16 +476,16 @@ function computeShortcutModel(
   if (!input.workspacesCollapsed) {
     switch (input.groupMode) {
       case "project": {
-        if (pinnedGroups.unpinnedUnownedWorkspaces.length > 0) {
-          sections.push({
-            workspaces: pinnedGroups.unpinnedUnownedWorkspaces,
-            collapsed: input.collapsedWorkspaceGroupKeys.has(NO_PROJECT_GROUP_KEY),
-          });
-        }
         for (const project of pinnedGroups.unpinnedProjects) {
           sections.push({
             workspaces: project.workspaces,
             collapsed: input.collapsedProjectKeys.has(project.viewKey),
+          });
+        }
+        if (pinnedGroups.unpinnedUnownedWorkspaces.length > 0) {
+          sections.push({
+            workspaces: pinnedGroups.unpinnedUnownedWorkspaces,
+            collapsed: input.collapsedWorkspaceGroupKeys.has(NO_PROJECT_GROUP_KEY),
           });
         }
         break;
@@ -510,7 +523,7 @@ export function buildSidebarShortcutsProjection(
   shortcuts: SidebarShortcutModel;
 } {
   const pinnedGroups = splitPinnedSidebarGroups({
-    projects: input.projects,
+    projects: input.groupMode === "project" ? orderProjectGroups(input.projects) : input.projects,
     unownedWorkspaces: input.unownedWorkspaces,
     keys: input.pinnedKeys,
     pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
@@ -702,7 +715,7 @@ export function buildSidebarProjection(
 ): SidebarProjection {
   const reuse = buildReuseIndex(previous);
   const pinnedGroups = splitPinnedSidebarGroups({
-    projects: input.projects,
+    projects: input.groupMode === "project" ? orderProjectGroups(input.projects) : input.projects,
     unownedWorkspaces: input.unownedWorkspaces,
     keys: input.pinnedKeys,
     pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
@@ -839,15 +852,15 @@ function buildProjectWorkspacesSection(args: {
 
   if (layout.showHeader && input.workspacesCollapsed) {
     const hiddenItems: SidebarRowPlacement[] = [];
-    for (const placement of unpinnedUnownedWorkspaces) {
-      const row = rows.fromPlacement("section:workspaces", placement, "placement");
-      if (row) hiddenItems.push(row);
-    }
     for (const project of unpinnedProjects) {
       for (const placement of project.workspaces) {
         const row = rows.fromPlacement("section:workspaces", placement, "placement");
         if (row) hiddenItems.push(row);
       }
+    }
+    for (const placement of unpinnedUnownedWorkspaces) {
+      const row = rows.fromPlacement("section:workspaces", placement, "placement");
+      if (row) hiddenItems.push(row);
     }
     return buildCollapsedWorkspacesSection({ reuse, hasPinnedSection, hiddenItems, t: input.t });
   }
@@ -1017,7 +1030,7 @@ function buildProjectModeBody(args: {
     supportsNoProjectByServerId.set(serverId, caps.projectlessWorkspaces);
   }
 
-  // Optional fixed No project section above draggable projects.
+  // Optional fixed No project section below draggable projects.
   if (unpinnedUnownedWorkspaces.length > 0) {
     const noProjectKey = `group:${NO_PROJECT_GROUP_KEY}`;
     const noProjectCollapsed = input.collapsedWorkspaceGroupKeys.has(NO_PROJECT_GROUP_KEY);
@@ -1141,7 +1154,7 @@ function buildProjectModeBody(args: {
 
     return reuseSection(reuse, {
       key: projectKey,
-      orderKey: project.viewKey,
+      orderKey: isNekoDevelopmentProject(project) ? null : project.viewKey,
       expandKey: project.viewKey,
       layout: "group",
       accessibilityLabel: project.projectName,
@@ -1173,9 +1186,12 @@ function buildProjectModeBody(args: {
     });
   });
 
-  blocks.push({
+  const draggable = projectSections.filter((section) => section.orderKey !== null);
+  const fixed = projectSections.filter((section) => section.orderKey === null);
+  if (fixed.length) blocks.unshift({ kind: "sections", items: fixed, order: null });
+  blocks.unshift({
     kind: "sections",
-    items: projectSections.length > 0 ? projectSections : EMPTY_SECTIONS,
+    items: draggable.length > 0 ? draggable : EMPTY_SECTIONS,
     order: { kind: "projects" },
     testID: "sidebar-project-list",
   });

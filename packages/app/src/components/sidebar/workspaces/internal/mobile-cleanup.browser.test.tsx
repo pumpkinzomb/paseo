@@ -412,7 +412,7 @@ function noProjectRows(container: HTMLElement): string[] {
 }
 
 describe("No project group", () => {
-  it("holds the workspaces with no project from every host, with their host, above the projects", async () => {
+  it("holds the workspaces with no project from every host, with their host, below the projects", async () => {
     const container = await mountSidebarList(
       false,
       hostsWithScratchWorkspaces(),
@@ -436,7 +436,7 @@ describe("No project group", () => {
 
     const projectRow = byTestId(container, `sidebar-project-row-${PROJECT_ID}`)!;
     expect(group.contains(projectRow)).toBe(false);
-    expect(group.compareDocumentPosition(projectRow) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(
+    expect(group.compareDocumentPosition(projectRow) & Node.DOCUMENT_POSITION_PRECEDING).not.toBe(
       0,
     );
   });

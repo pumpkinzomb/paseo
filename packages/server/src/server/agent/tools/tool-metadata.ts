@@ -144,7 +144,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.manage",
   },
-  inspect_workspace: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  inspect_workspace: {
+    runtimeApproval: "scoped_read",
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.read",
+  },
   archive_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
   rename_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
   update_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },

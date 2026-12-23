@@ -1,3 +1,4 @@
+import { supervisedReviewMode, usesAutomaticReview } from "@getpaseo/protocol/session-automation";
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
@@ -322,17 +323,23 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
   function compatibleCreateMode(
     caller: AgentModePrivilege,
     target: Parameters<ProviderSnapshotManager["classifyMode"]>[0],
+    parent?: AgentRecordSummary,
   ): string | undefined {
     if (caller.rank === null || !Object.hasOwn(COOPERATIVE_WORKER_MODES, target.provider)) {
       return undefined;
     }
     const modes = COOPERATIVE_WORKER_MODES[target.provider] ?? [];
-    // Codex default ("auto") still asks. Only its review mode maps to Claude's classifier.
+    const reviewMode = supervisedReviewMode(target.provider);
     const preferReview =
-      caller.provider === "codex" &&
-      caller.modeId === "auto-review" &&
-      target.provider === "claude";
-    for (const modeId of preferReview ? ["auto", ...modes] : modes) {
+      reviewMode &&
+      parent &&
+      usesAutomaticReview(
+        caller.provider,
+        caller.modeId,
+        parent.providerOptions,
+        parent.labels["paseo.project-auto-review"] === "true",
+      );
+    for (const modeId of preferReview ? [reviewMode, ...modes] : modes) {
       const candidate = providerSnapshotManager.classifyMode({ ...target, modeId });
       if (
         candidate.rank !== null &&
@@ -367,13 +374,17 @@ export function createAgentCallerPolicy(input: CreateAgentCallerPolicyInput): Ag
       options: target.inheritedProviderOptions,
       patch: target.providerOptions ?? {},
     });
-    return compatibleCreateMode(privilege, {
-      provider: target.provider,
-      modeId: null,
-      cwd: target.cwd ?? caller.cwd,
-      providerOptions: effectiveOptions(target.provider, own),
-      availableModes: target.availableModes,
-    });
+    return compatibleCreateMode(
+      privilege,
+      {
+        provider: target.provider,
+        modeId: null,
+        cwd: target.cwd ?? caller.cwd,
+        providerOptions: effectiveOptions(target.provider, own),
+        availableModes: target.availableModes,
+      },
+      caller,
+    );
   }
 
   async function assertTargetWithinCeiling(
