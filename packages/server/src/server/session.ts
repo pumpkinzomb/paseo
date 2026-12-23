@@ -262,6 +262,7 @@ import {
 } from "./agent/agent-loading.js";
 import {
   AgentTurnBusyError,
+  resolveLocalSenderTitle,
   sendPromptToAgent,
   startAgentRun,
   waitForAgentRunStartWithTimeout,
@@ -2111,6 +2112,7 @@ export class Session {
       assertAutomationAllowed: (workspaceId) =>
         assertWorkspaceAutomationAllowedForWorkspace(this.workspaceRegistry, workspaceId),
       getGlobalServicePorts: () => this.daemonConfigStore.readServicePorts(),
+      lifecycle: this.commandLifecycle,
     });
     this.workspaceDirectory = new WorkspaceDirectory({
       getArchivingAt: (workspaceId) => this.workspaceArchiveOperations.getArchivingAt(workspaceId),
@@ -11829,7 +11831,9 @@ export class Session {
   }
 
   private async describeArchivedSubSessions(workspaceId: string) {
-    const children = (await this.workspaceRegistry.listAll()).filter(
+    const childRecords = await (this.workspaceRegistry.listArchivedChildren?.(workspaceId) ??
+      this.workspaceRegistry.listAll());
+    const children = childRecords.filter(
       (candidate) =>
         candidate.parentWorkspaceId === workspaceId &&
         candidate.archivedAt !== null &&
@@ -16057,7 +16061,11 @@ export class Session {
                   agentId: msg.sourceAgentId,
                   serverId: msg.sourceAgentServerId,
                   title: !msg.sourceAgentServerId
-                    ? (this.agentManager.getAgent(msg.sourceAgentId)?.config.title ?? undefined)
+                    ? await resolveLocalSenderTitle(
+                        msg.sourceAgentId,
+                        this.agentManager,
+                        this.agentStorage,
+                      )
                     : undefined,
                 },
               }

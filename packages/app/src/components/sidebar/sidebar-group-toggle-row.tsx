@@ -7,7 +7,7 @@ import ChevronUp from "lucide-react-native/icons/chevron-up";
 import { StyleSheet } from "react-native-unistyles";
 import { isWeb } from "@/constants/platform";
 import { DensityIcon } from "@/components/ui/density-icon";
-import { SIDEBAR_MIN_HEIGHT, SIDEBAR_ROW_PADDING } from "./sidebar-metrics";
+import { sidebarMetrics } from "./sidebar-metrics";
 import { densityIconBox } from "@/styles/density";
 
 /**
@@ -67,45 +67,48 @@ export function SidebarGroupToggleRow({
   );
 }
 
-const styles = StyleSheet.create((theme) => ({
-  // Kept in step with `workspaceRow` in sidebar-workspace-list.tsx and sidebar-status-list.tsx.
-  row: {
-    minHeight: SIDEBAR_MIN_HEIGHT,
-    marginBottom: theme.spacing[0.5],
-    paddingVertical: SIDEBAR_ROW_PADDING,
-    paddingLeft: theme.spacing[2],
-    paddingRight: theme.spacing[3],
-    borderRadius: theme.borderRadius.lg,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-    userSelect: "none",
-  },
-  rowHovered: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
-  },
-  rowPressed: {
-    backgroundColor: theme.colors.surfaceSidebarSelected,
-  },
-  // The width of a workspace row's status slot, so the label lands on the same rail as the
-  // titles above it rather than two points to their left.
-  iconSlot: {
-    width: densityIconBox("md"),
-    height: densityIconBox("md"),
-    alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
-  },
-  text: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.base,
-    minWidth: 0,
-    flexShrink: 1,
-  },
-  textHovered: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    minWidth: 0,
-    flexShrink: 1,
-  },
-}));
+const styles = StyleSheet.create((theme) => {
+  const metrics = sidebarMetrics(theme.fontSize.base);
+  return {
+    // Kept in step with `workspaceRow` in sidebar-workspace-list.tsx and sidebar-status-list.tsx.
+    row: {
+      minHeight: metrics.rowHeight,
+      marginBottom: metrics.itemGap,
+      paddingVertical: metrics.rowPadding,
+      paddingLeft: theme.spacing[2],
+      paddingRight: theme.spacing[3],
+      borderRadius: theme.borderRadius.lg,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[2],
+      userSelect: "none",
+    },
+    rowHovered: {
+      backgroundColor: theme.colors.surfaceSidebarHover,
+    },
+    rowPressed: {
+      backgroundColor: theme.colors.surfaceSidebarSelected,
+    },
+    // The width of a workspace row's status slot, so the label lands on the same rail as the
+    // titles above it rather than two points to their left.
+    iconSlot: {
+      width: densityIconBox("md"),
+      height: densityIconBox("md"),
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+    },
+    text: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.base,
+      minWidth: 0,
+      flexShrink: 1,
+    },
+    textHovered: {
+      color: theme.colors.foreground,
+      fontSize: theme.fontSize.base,
+      minWidth: 0,
+      flexShrink: 1,
+    },
+  };
+});

@@ -21,7 +21,7 @@ import type {
   SidebarWorkspacePlacement,
 } from "@/hooks/use-sidebar-workspaces-list";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
-import { SIDEBAR_MIN_HEIGHT, SIDEBAR_ROW_PADDING, SIDEBAR_NESTING } from "./sidebar-metrics";
+import { sidebarMetrics, SIDEBAR_NESTING } from "./sidebar-metrics";
 import { densityIconBox } from "@/styles/density";
 import { usePathname, useRouter } from "expo-router";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
@@ -400,46 +400,49 @@ export function ArchivedSubSessionRow({
   );
 }
 
-const styles = StyleSheet.create((theme) => ({
-  // One step in from the parent row, so the nesting reads at a glance while each sub-session
-  // keeps the full workspace row: status, menu, and selection all behave as they do at the top.
-  group: {
-    paddingLeft: SIDEBAR_NESTING,
-  },
-  // Kept in step with the workspace row's geometry, like the Done toggle above it.
-  toggleSlot: { flex: 1 },
-  archivedRowFocused: createControlGeometry(theme).controlActive,
-  archivedRowContainer: { flexDirection: "row", alignItems: "center" },
-  archivedRow: {
-    flex: 1,
-    minHeight: SIDEBAR_MIN_HEIGHT,
-    marginBottom: theme.spacing[0.5],
-    paddingVertical: SIDEBAR_ROW_PADDING,
-    paddingLeft: theme.spacing[2],
-    paddingRight: theme.spacing[3],
-    borderRadius: theme.borderRadius.lg,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-    userSelect: "none",
-  },
-  archivedRowHovered: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
-  },
-  archivedRowPressed: {
-    backgroundColor: theme.colors.surfaceSidebarSelected,
-  },
-  iconSlot: {
-    width: densityIconBox("md"),
-    height: densityIconBox("md"),
-    alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
-  },
-  name: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.base,
-    minWidth: 0,
-    flexShrink: 1,
-  },
-}));
+const styles = StyleSheet.create((theme) => {
+  const metrics = sidebarMetrics(theme.fontSize.base);
+  return {
+    // One step in from the parent row, so the nesting reads at a glance while each sub-session
+    // keeps the full workspace row: status, menu, and selection all behave as they do at the top.
+    group: {
+      paddingLeft: SIDEBAR_NESTING,
+    },
+    // Kept in step with the workspace row's geometry, like the Done toggle above it.
+    toggleSlot: { flex: 1 },
+    archivedRowFocused: createControlGeometry(theme).controlActive,
+    archivedRowContainer: { flexDirection: "row", alignItems: "center" },
+    archivedRow: {
+      flex: 1,
+      minHeight: metrics.rowHeight,
+      marginBottom: metrics.itemGap,
+      paddingVertical: metrics.rowPadding,
+      paddingLeft: theme.spacing[2],
+      paddingRight: theme.spacing[3],
+      borderRadius: theme.borderRadius.lg,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[2],
+      userSelect: "none",
+    },
+    archivedRowHovered: {
+      backgroundColor: theme.colors.surfaceSidebarHover,
+    },
+    archivedRowPressed: {
+      backgroundColor: theme.colors.surfaceSidebarSelected,
+    },
+    iconSlot: {
+      width: densityIconBox("md"),
+      height: densityIconBox("md"),
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+    },
+    name: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.base,
+      minWidth: 0,
+      flexShrink: 1,
+    },
+  };
+});

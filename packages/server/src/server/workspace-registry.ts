@@ -282,6 +282,7 @@ export interface WorkspaceRegistry {
   initialize(): Promise<void>;
   existsOnDisk(): Promise<boolean>;
   listAll(): Promise<PersistedWorkspaceRecord[]>;
+  listArchivedChildren?(parentId: string): Promise<PersistedWorkspaceRecord[]>;
   listActive(): Promise<PersistedWorkspaceRecord[]>;
   get(workspaceId: string): Promise<PersistedWorkspaceRecord | null>;
   peekSync?(workspaceId: string): PersistedWorkspaceRecord | null | undefined;
@@ -514,7 +515,10 @@ class FileBackedRegistry<TRecord extends RegistryRecord> {
     }
   }
 
+  protected onIndexRebuilt(_records: Iterable<TRecord>): void {}
+
   private rebuildActiveIndex(): void {
+    this.onIndexRebuilt(this.cache.values());
     this.activeIds.clear();
     for (const [id, record] of this.cache) if (!record.archivedAt) this.activeIds.add(id);
   }
@@ -677,6 +681,23 @@ export class FileBackedWorkspaceRegistry
   extends FileBackedRegistry<PersistedWorkspaceRecord>
   implements WorkspaceRegistry
 {
+  private readonly archivedChildren = new Map<string, PersistedWorkspaceRecord[]>();
+
+  protected override onIndexRebuilt(records: Iterable<PersistedWorkspaceRecord>): void {
+    this.archivedChildren.clear();
+    for (const record of records) {
+      if (!record.parentWorkspaceId || !record.archivedAt) continue;
+      const children = this.archivedChildren.get(record.parentWorkspaceId) ?? [];
+      children.push(record);
+      this.archivedChildren.set(record.parentWorkspaceId, children);
+    }
+  }
+
+  async listArchivedChildren(parentId: string): Promise<PersistedWorkspaceRecord[]> {
+    await this.initialize();
+    return [...(this.archivedChildren.get(parentId) ?? [])];
+  }
+
   private readonly mutationListeners = new Set<
     (mutation: WorkspaceMutation) => void | Promise<void>
   >();

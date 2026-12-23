@@ -3,7 +3,7 @@ interface WorkspaceServicePortDeclaration {
   port?: number;
 }
 
-interface WorkspaceServicePortAllocationRequest {
+export interface WorkspaceServicePortAllocationRequest {
   scriptName: string;
   reservedPorts: ReadonlySet<number>;
 }
@@ -87,7 +87,8 @@ export function adoptWorkspaceServicePort(
   scriptName: string,
   port: number,
 ): () => void {
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid retained service port");
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error("Invalid retained service port");
   const plan = workspaceServicePortPlans.get(workspaceId) ?? new Map<string, number>();
   const owner = dynamicPortOwners.get(port);
   if (
@@ -105,7 +106,8 @@ export function adoptWorkspaceServicePort(
   plan.set(scriptName, port);
   workspaceServicePortPlans.set(workspaceId, plan);
   return () => {
-    if (workspaceServicePortPlans.get(workspaceId) !== plan || plan.get(scriptName) !== port) return;
+    if (workspaceServicePortPlans.get(workspaceId) !== plan || plan.get(scriptName) !== port)
+      return;
     plan.delete(scriptName);
     releaseDynamicPort({ workspaceId, scriptName, port });
     if (!plan.size) workspaceServicePortPlans.delete(workspaceId);

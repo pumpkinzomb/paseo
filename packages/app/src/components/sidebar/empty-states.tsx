@@ -1,3 +1,10 @@
+import {
+  SIDEBAR_ROW_START,
+  SIDEBAR_TITLE_GAP,
+  sidebarMetrics,
+  SIDEBAR_CONTENT_END_INSET,
+  SIDEBAR_ITEM_HIT_SLOP,
+} from "@/components/sidebar/sidebar-metrics";
 import { type ComponentType, useCallback } from "react";
 import FolderPlus from "lucide-react-native/icons/folder-plus";
 import FunnelX from "lucide-react-native/icons/funnel-x";
@@ -5,17 +12,7 @@ import Import from "lucide-react-native/icons/import";
 import { useTranslation } from "react-i18next";
 import { type PressableStateCallbackType, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import {
-  SIDEBAR_CONTENT_END_INSET,
-  SIDEBAR_ROW_START,
-  SIDEBAR_TITLE_GAP,
-  SIDEBAR_ITEM_GAP,
-  SIDEBAR_ITEM_HIT_SLOP,
-  SIDEBAR_ROW_META_LINE,
-  SIDEBAR_MIN_HEIGHT,
-  SIDEBAR_ROW_PADDING,
-  SIDEBAR_ROW_TITLE_LINE,
-} from "@/components/sidebar/sidebar-metrics";
+
 import { DensityIcon } from "@/components/ui/density-icon";
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
@@ -134,53 +131,56 @@ export function SidebarProjectEmptyState({
   );
 }
 
-const styles = StyleSheet.create((theme) => ({
-  list: {
-    minWidth: 0,
-  },
-  // Matches a sidebar workspace row's geometry, rails, radius, and hover/press fills.
-  row: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: SIDEBAR_TITLE_GAP,
-    minHeight: SIDEBAR_MIN_HEIGHT,
-    marginBottom: SIDEBAR_ITEM_GAP,
-    paddingVertical: SIDEBAR_ROW_PADDING,
-    paddingLeft: SIDEBAR_ROW_START,
-    paddingRight: SIDEBAR_CONTENT_END_INSET,
-    borderRadius: theme.borderRadius.lg,
-    userSelect: "none",
-  },
-  rowHovered: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
-  },
-  rowPressed: {
-    backgroundColor: theme.colors.surfaceSidebarSelected,
-  },
-  iconSlot: {
-    width: densityIconBox("md"),
-    height: SIDEBAR_ROW_TITLE_LINE,
-    flexShrink: 0,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  copy: {
-    flex: 1,
-    minWidth: 0,
-  },
-  title: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    fontWeight: theme.fontWeight.normal,
-    lineHeight: SIDEBAR_ROW_TITLE_LINE,
-    opacity: 0.76,
-  },
-  titleLit: {
-    opacity: 1,
-  },
-  description: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-    lineHeight: SIDEBAR_ROW_META_LINE,
-  },
-}));
+const styles = StyleSheet.create((theme) => {
+  const metrics = sidebarMetrics(theme.fontSize.base);
+  return {
+    list: {
+      minWidth: 0,
+    },
+    // Matches a sidebar workspace row's geometry, rails, radius, and hover/press fills.
+    row: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: SIDEBAR_TITLE_GAP,
+      minHeight: metrics.rowHeight,
+      marginBottom: metrics.itemGap,
+      paddingVertical: metrics.rowPadding,
+      paddingLeft: SIDEBAR_ROW_START,
+      paddingRight: SIDEBAR_CONTENT_END_INSET,
+      borderRadius: theme.borderRadius.lg,
+      userSelect: "none",
+    },
+    rowHovered: {
+      backgroundColor: theme.colors.surfaceSidebarHover,
+    },
+    rowPressed: {
+      backgroundColor: theme.colors.surfaceSidebarSelected,
+    },
+    iconSlot: {
+      width: densityIconBox("md"),
+      height: metrics.titleLine,
+      flexShrink: 0,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    copy: {
+      flex: 1,
+      minWidth: 0,
+    },
+    title: {
+      color: theme.colors.foreground,
+      fontSize: theme.fontSize.base,
+      fontWeight: theme.fontWeight.normal,
+      lineHeight: metrics.titleLine,
+      opacity: 0.76,
+    },
+    titleLit: {
+      opacity: 1,
+    },
+    description: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+      lineHeight: metrics.metaLine,
+    },
+  };
+});

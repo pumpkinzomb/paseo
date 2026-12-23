@@ -88,13 +88,13 @@ importers:
   .:
     devDependencies:
       '@getpaseo/client':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:packages/client
       '@getpaseo/plugin':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:packages/plugin
       '@getpaseo/protocol':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:packages/protocol
       '@types/ws':
         specifier: 8.18.1
@@ -569,13 +569,13 @@ importers:
         specifier: 1.1.0
         version: 1.1.0
       '@getpaseo/client':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../client
       '@getpaseo/protocol':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../protocol
       '@getpaseo/server':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../server
       chalk:
         specifier: 5.6.2
@@ -627,10 +627,10 @@ importers:
   packages/client:
     dependencies:
       '@getpaseo/protocol':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../protocol
       '@getpaseo/relay':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../relay
       ws:
         specifier: 8.23.2
@@ -806,10 +806,10 @@ importers:
         version: 1.6.0(react@19.2.3)
     devDependencies:
       '@getpaseo/client':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../client
       '@getpaseo/protocol':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../protocol
       '@tanstack/react-query':
         specifier: 5.90.21
@@ -919,19 +919,19 @@ importers:
         specifier: 0.104.2
         version: 0.104.2(zod@4.6.7)
       '@getpaseo/client':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../client
       '@getpaseo/highlight':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../highlight
       '@getpaseo/plugin':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../plugin
       '@getpaseo/protocol':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../protocol
       '@getpaseo/relay':
-        specifier: workspace:0.22.3
+        specifier: workspace:0.22.4
         version: link:../relay
       '@huggingface/tokenizers':
         specifier: 0.2.0

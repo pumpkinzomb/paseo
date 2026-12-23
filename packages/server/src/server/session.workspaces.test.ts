@@ -619,6 +619,7 @@ function createSessionForWorkspaceTests(
     error: vi.fn(),
   };
   const agentManager = asAgentManager({
+    assertOrdinarySessions: async () => {},
     subscribe: () => () => {},
     listAgents: () => [],
     listProviderSubagentActivity: () => [],
@@ -8604,6 +8605,8 @@ test("external workspace updates emit one deduplicated batch", async () => {
     snapshotReads.workspaces += 1;
     return [main, feature];
   };
+  const archivedChildren = vi.fn(async (_parentId: string) => []);
+  Object.assign(session.workspaceRegistry, { listArchivedChildren: archivedChildren });
   session.listAgentPayloads = async () => [];
   await session.handleMessage({
     type: "fetch_workspaces_request",
@@ -8616,6 +8619,7 @@ test("external workspace updates emit one deduplicated batch", async () => {
   snapshotReads.projects = 0;
   snapshotReads.workspaces = 0;
   snapshotReads.projectIds.length = 0;
+  archivedChildren.mockClear();
   session.onMessage = (message) => {
     if (isSessionOutboundMessage(message)) emitted.push(message);
   };
@@ -8653,6 +8657,7 @@ test("external workspace updates emit one deduplicated batch", async () => {
     },
   ]);
   // Scoped projection reads each of the two requested workspace IDs once.
+  expect(archivedChildren).toHaveBeenCalledTimes(2);
   expect(snapshotReads).toEqual({ projects: 0, workspaces: 2, projectIds: [project.projectId] });
 });
 
@@ -10906,6 +10911,7 @@ function createPrCheckoutGitHubService(params: { headRef: string }): ForgeServic
       headRepositorySshUrl: null,
       headRepositoryUrl: null,
       isCrossRepository: false,
+      headTrust: { trusted: true },
     }),
     defaultCheckoutRefs: ({ changeRequestNumber }) => [
       { remoteName: "origin", remoteRef: `refs/pull/${changeRequestNumber}/head` },

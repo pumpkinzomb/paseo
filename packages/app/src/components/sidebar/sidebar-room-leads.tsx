@@ -41,7 +41,7 @@ import { useAgentDescriptor } from "@/agent-presentation";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { StatusIcon } from "@/components/status-icon";
 import { StatusRing } from "@/components/status-ring";
-import { SIDEBAR_MIN_HEIGHT, SIDEBAR_NESTING, SIDEBAR_ITEM_GAP } from "./sidebar-metrics";
+import { sidebarMetrics, SIDEBAR_NESTING } from "./sidebar-metrics";
 import { TreeChevron } from "@/components/tree-primitives";
 import {
   useWorkspaceLayoutStore,
@@ -844,33 +844,41 @@ function LeadWorkRow({
   );
 }
 
-const styles = StyleSheet.create((theme) => ({
-  group: { paddingLeft: SIDEBAR_NESTING },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-    minHeight: SIDEBAR_MIN_HEIGHT,
-    paddingHorizontal: theme.spacing[2],
-    marginBottom: SIDEBAR_ITEM_GAP,
-    borderRadius: theme.borderRadius.lg,
-  },
-  title: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-    minHeight: SIDEBAR_MIN_HEIGHT,
-  },
-  chevron: { justifyContent: "center", alignItems: "center", minHeight: SIDEBAR_MIN_HEIGHT },
-  selected: { backgroundColor: theme.colors.surfaceSidebarSelected },
-  name: {
-    flexShrink: 1,
-    minWidth: 0,
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-  },
-  workStatus: { flexDirection: "row", alignItems: "center", gap: theme.spacing[1], flexShrink: 0 },
-  count: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
-}));
+const styles = StyleSheet.create((theme) => {
+  const metrics = sidebarMetrics(theme.fontSize.base);
+  return {
+    group: { paddingLeft: SIDEBAR_NESTING },
+    row: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[2],
+      minHeight: metrics.rowHeight,
+      paddingHorizontal: theme.spacing[2],
+      marginBottom: metrics.itemGap,
+      borderRadius: theme.borderRadius.lg,
+    },
+    title: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[2],
+      minHeight: metrics.rowHeight,
+    },
+    chevron: { justifyContent: "center", alignItems: "center", minHeight: metrics.rowHeight },
+    selected: { backgroundColor: theme.colors.surfaceSidebarSelected },
+    name: {
+      flexShrink: 1,
+      minWidth: 0,
+      color: theme.colors.foreground,
+      fontSize: theme.fontSize.base,
+    },
+    workStatus: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[1],
+      flexShrink: 0,
+    },
+    count: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+  };
+});

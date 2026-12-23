@@ -2346,15 +2346,22 @@ async function assemblePaseoDaemon({
       agentQueue.evict({ agentId });
       onAgentRemoved?.(agentId);
     });
-    agentMessages.onWithdrawn(({ id, reason }) => {
-      if (reason === "withdrawn") {
-        return finishSubscriptions.withdraw(id);
-      }
-      return finishSubscriptions.recipientClosed(id, reason);
-    });
     agentMessages.onWithdrawn(
-      ({ recipientId, recipientTitle, id, reason, source, actorAgentId, alreadyAnnounced }) => {
-        if (reason === "withdrawn" || alreadyAnnounced) return;
+      async ({
+        recipientId,
+        recipientTitle,
+        id,
+        reason,
+        source,
+        actorAgentId,
+        alreadyAnnounced,
+      }) => {
+        if (reason === "withdrawn" || alreadyAnnounced) return finishSubscriptions.withdraw(id);
+        if (source?.kind !== "agent-message" || (source.serverId && source.serverId !== serverId)) {
+          return finishSubscriptions.recipientClosed(id, reason);
+        }
+        // One local drop has one sender. Retire the finish watcher before the titled notice.
+        await finishSubscriptions.withdraw(id);
         return agentSubscriptions.onQueuedMessageDropped({
           recipientId,
           ...(recipientTitle !== undefined ? { title: recipientTitle } : {}),
@@ -2571,6 +2578,7 @@ async function assemblePaseoDaemon({
       assertAutomationAllowed: (workspaceId) =>
         assertWorkspaceAutomationAllowedForWorkspace(workspaceRegistry, workspaceId),
       getGlobalServicePorts: () => daemonConfigStore.readServicePorts(),
+      lifecycle: pluginRuntime,
     }),
     markWorkspaceArchiving,
     clearWorkspaceArchiving,

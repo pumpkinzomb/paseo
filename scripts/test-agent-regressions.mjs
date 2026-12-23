@@ -11,6 +11,7 @@ const server = fileURLToPath(new URL("../packages/server/", import.meta.url));
 const tests = [
   "agent/agent-docker-path",
   "agent/create-agent/create",
+  "agent/agent-mcp.e2e",
   "default-assistant/session.e2e",
   "agent/providers/workspace-command-review",
   "agent/providers/workspace-file-actions",

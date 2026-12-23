@@ -593,13 +593,21 @@ describe("workspace registries", () => {
         leadAssociation,
       }),
     );
+    expect(await workspaceRegistry.listArchivedChildren("room")).toEqual([]);
     await workspaceRegistry.archive("task-workspace", archivedAt);
+    expect(await workspaceRegistry.listArchivedChildren("room")).toMatchObject([
+      { workspaceId: "task-workspace" },
+    ]);
+    expect(await workspaceRegistry.listArchivedChildren("other")).toEqual([]);
     const reloaded = new FileBackedWorkspaceRegistry(
       path.join(tmpDir, "projects", "workspaces.v2.json"),
       logger,
     );
     await reloaded.initialize();
     expect(await reloaded.listActive()).toEqual([]);
+    expect(await reloaded.listArchivedChildren("room")).toMatchObject([
+      { workspaceId: "task-workspace" },
+    ]);
     expect(await reloaded.get("task-workspace")).toMatchObject({
       archivedAt,
       parentWorkspaceId: "room",

@@ -27,6 +27,8 @@ import type { ProjectConfigStore } from "../../../utils/paseo-config-file.js";
 import { closeServiceTunnel, openServiceTunnel, type TunnelManager } from "../../tunnels/index.js";
 import { deriveProjectSlug } from "../../workspace-git-metadata.js";
 import type { PaseoServicePortAllocation } from "@getpaseo/protocol/paseo-config-schema";
+import { commandRunHook } from "../../command-run-hook.js";
+import type { PluginLifecycle } from "../../plugins/lifecycle/index.js";
 
 type WorkspaceScriptsPayload = WorkspaceDescriptorPayload["scripts"];
 
@@ -35,7 +37,7 @@ type WorkspaceScriptsPayload = WorkspaceDescriptorPayload["scripts"];
  * payload snapshot, publish a script_status_update to every client, and
  * launch/stop scripts.
  */
-type LaunchWorkspaceScriptInput = Pick<
+export type LaunchWorkspaceScriptInput = Pick<
   SpawnWorkspaceScriptOptions,
   "workspaceId" | "scriptName" | "assertApprovedDefinition"
 >;
@@ -73,6 +75,8 @@ export function createWorkspaceScriptsService(deps: {
     | ((workspaceId: string, scriptName: string) => ScriptHealthState | null)
     | null;
   getGlobalServicePorts: () => Promise<PaseoServicePortAllocation | undefined>;
+  /** Plugins' lifecycle, for `command.run.before` on service port scripts. */
+  lifecycle: Pick<PluginLifecycle, "before"> | null;
   logger: pino.Logger;
   emit: (message: SessionOutboundMessage) => void;
   // Script status is daemon state, so it reaches every client, not only the requester.
@@ -90,6 +94,7 @@ export function createWorkspaceScriptsService(deps: {
     getDaemonTcpHost,
     resolveScriptHealth,
     getGlobalServicePorts,
+    lifecycle,
     logger,
     emit,
     publishStatusUpdate,
@@ -180,6 +185,11 @@ export function createWorkspaceScriptsService(deps: {
       tunnelManager,
       projectConfigStore,
       globalServicePorts,
+      prepareCommand: commandRunHook(lifecycle, {
+        workspaceId: workspace.workspaceId,
+        cwd: workspace.cwd,
+        purpose: "port",
+      }),
       logger,
       onLifecycleChanged: () => {
         void emitStatusUpdate(workspace.workspaceId, workspace.cwd);

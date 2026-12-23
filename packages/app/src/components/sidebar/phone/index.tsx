@@ -11,7 +11,7 @@ import {
   SidebarListBottomInsetsProvider,
   type SidebarListBottomInsets,
 } from "@/components/sidebar/sidebar-list-scroll";
-import { leadingLineGap, SIDEBAR_ITEM_GAP } from "@/components/sidebar/sidebar-metrics";
+import { leadingLineGap, sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
 import { SidebarSectionRule } from "@/components/sidebar/sidebar-section-header";
 import { iconSizeFor } from "@/components/ui/control-geometry";
 import { FloatingCapsule } from "@/components/ui/floating-action-button";
@@ -177,7 +177,9 @@ export const PhoneListTopView = memo(function PhoneListTopView({
         <View style={styles.closeLine(rightInset)}>
           <View style={styles.logoSlot} aria-hidden testID="sidebar-phone-logo">
             <NekoLogo size={LOCKUP_HEIGHT} />
-            <Text style={styles.brandName} numberOfLines={1}>Neko</Text>
+            <Text style={styles.brandName} numberOfLines={1}>
+              Neko
+            </Text>
           </View>
           <FloatingCapsule
             floating={false}
@@ -252,6 +254,6 @@ const styles = StyleSheet.create((theme) => ({
   usageStrip: {
     paddingHorizontal: theme.spacing[2],
     paddingTop: theme.spacing[1],
-    paddingBottom: SIDEBAR_ITEM_GAP,
+    paddingBottom: sidebarMetrics(theme.fontSize.base).itemGap,
   },
 }));
