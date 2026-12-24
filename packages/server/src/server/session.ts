@@ -16591,19 +16591,27 @@ export class Session {
               this.sessionLogger.warn("Could not read personal memory; continuing without it");
               return null;
             });
+            if (!memory) return prepared;
             const name = scoped.shared
               ? await this.personalCoordinatorName(destinationAgentId).catch(() => undefined)
               : undefined;
-            const synthesis =
-              memory && plain
+            const synthesis = plain
+              ? await scoped.store
+                  .prepareSynthesis(
+                    destinationAgentId,
+                    memory.snapshot,
+                    () => this.nativeMemoryOwner(source),
+                    scoped.ids,
+                  )
+                  .catch(() => undefined)
+              : undefined;
+            const linked = await references;
+            const episode =
+              plain && !synthesis
                 ? await scoped.store
-                    .prepareSynthesis(destinationAgentId, memory.snapshot, () =>
-                      this.nativeMemoryOwner(source),
-                    )
+                    .recallExperience(msg.text, scoped.ids, memory.snapshot)
                     .catch(() => undefined)
                 : undefined;
-            const linked = await references;
-            if (!memory) return prepared;
             const latest = await scoped.store.read().catch(() => null);
             if (latest?.revision !== memory.snapshot.revision) return prepared;
             return this.nativeMemoryOwner(source)
@@ -16616,6 +16624,7 @@ export class Session {
                   synthesis,
                   memory.insights,
                   linked?.hits,
+                  episode,
                 )
               : prepared;
           },
@@ -16672,12 +16681,11 @@ export class Session {
                   ...(msg.messageId ? { messageId: msg.messageId } : {}),
                 },
               );
-              if (!captured) return 0;
-              return memory.consolidateCandidates(
-                "conversation",
-                () => this.nativeMemoryOwner(source),
-                destinationAgentId,
-              );
+              const active = () => this.nativeMemoryOwner(source);
+              if (captured)
+                await memory.consolidateCandidates("conversation", active, destinationAgentId);
+              await memory.recoverHistory(scoped.ids, active);
+              return 0;
             })
             .catch(() => this.sessionLogger.warn("Could not capture a personal preference"));
         }

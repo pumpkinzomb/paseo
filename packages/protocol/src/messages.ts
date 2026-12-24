@@ -2404,6 +2404,7 @@ export const OwnerMemorySnapshotSchema = z
               strength: z.enum(["direct", "strong", "supported", "aging"]),
               evidence: z.number(),
               lastConfirmed: z.number(),
+              previous: z.string().max(600).optional(),
               related: z.array(z.string()).max(4),
             }),
           )
@@ -2424,6 +2425,15 @@ export const OwnerMemorySnapshotSchema = z
               )
               .max(12),
             quality: z.object({ matched: z.number(), unclear: z.number(), conflict: z.number() }),
+          })
+          .optional(),
+        recovery: z
+          .object({
+            examined: z.number(),
+            eligible: z.number(),
+            saved: z.number(),
+            conflicts: z.number(),
+            experiences: z.number().optional(),
           })
           .optional(),
         pending: z.number().int().nonnegative(),

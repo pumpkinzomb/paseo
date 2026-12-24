@@ -7,6 +7,7 @@ import { openInstalledRendererUpdates } from "./local-update/installed-renderer-
 import { registerLocalUpdateIpc } from "./local-update/ipc.js";
 import { isTrustedLocalUpdateSender } from "./local-update/trusted-sender.js";
 import { dotLink, disposeDot } from "./features/dot-link.js";
+import { briefNews } from "./features/brief-news.js";
 import { googleCalendar } from "./features/google-calendar.js";
 import { calendarBrief } from "./features/calendar-brief.js";
 import { createUsageAuthenticator } from "./features/usage-auth.js";
@@ -1572,6 +1573,10 @@ async function bootstrap(): Promise<void> {
     const result = JSON.parse(stdout);
     if (result.error) throw Error("Mac control unavailable");
     return result;
+  });
+  ipcMain.handle("neko:brief:news", (event) => {
+    if (!isTrustedAppFrame(event)) throw Error("Untrusted window");
+    return briefNews();
   });
   ipcMain.handle("neko:calendar:google", (event, selection: unknown) => {
     if (

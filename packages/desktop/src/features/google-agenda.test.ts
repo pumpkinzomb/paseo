@@ -1,5 +1,13 @@
 import { expect, it } from "vitest";
-import { calendars, schedule, options, digest, scopes, type Read } from "./google-agenda.js";
+import {
+  writeEvent,
+  calendars,
+  schedule,
+  options,
+  digest,
+  scopes,
+  type Read,
+} from "./google-agenda.js";
 const a = {
   name: "home",
   credential: "",
@@ -21,7 +29,10 @@ it("uses the primary account across list pages and skips free/busy only", async 
           nextPageToken: "second",
         };
   });
-  expect(result).toEqual({ name: "me", calendars: [{ id: "me", summary: "Work" }] });
+  expect(result).toEqual({
+    name: "me",
+    calendars: [{ id: "me", summary: "Work", writable: true }],
+  });
 });
 it("keeps one account working when another expires and never requests unselected events", async () => {
   expect(ids[0]).not.toBe(ids[1]);
@@ -61,4 +72,44 @@ it("keeps one account working when another expires and never requests unselected
   expect(result.events).toHaveLength(2);
   expect(result.events[0]?.id).toBe(digest("uid\0" + Date.parse(event.start.dateTime)));
   expect(result.events[1]?.day).toBe("2026-03-11");
+});
+
+it("creates, updates and deletes only matching editable events with preconditions", async () => {
+  const writable = { ...a, editing: true, calendars: [{ ...a.calendars[0]!, writable: true }] };
+  const start = Date.now() + 3600000;
+  const end = start + 3600000;
+  const row = {
+    id: "event123",
+    etag: "revision",
+    start: { dateTime: new Date(start).toISOString() },
+    end: { dateTime: new Date(end).toISOString() },
+  };
+  const read: Read = async () => ({
+    items: [
+      row,
+      { ...row, id: "meeting", attendees: [{ self: true }] },
+      { ...row, id: "instance", recurringEventId: "parent" },
+    ],
+  });
+  const feed = await schedule([writable], [ids[0]!], () => read);
+  const version = feed.events[0]!.version!;
+  expect(version).toHaveLength(64);
+  expect(feed.events.filter((item) => item.version)).toHaveLength(1);
+  const calls: RequestInit[] = [];
+  const send = async (_: unknown, path: string, init: RequestInit) => {
+    expect(path).toContain("calendars/shared%40group/events");
+    calls.push(init);
+  };
+  const payload = { calendar: ids[0]!, title: "Meeting", start, end };
+  await writeEvent([writable], { ...payload, action: "create" }, () => read, send);
+  await writeEvent([writable], { ...payload, action: "update", version }, () => read, send);
+  const remove = { action: "delete" as const, calendar: ids[0]!, version };
+  await writeEvent([writable], remove, () => read, send);
+  expect(calls.map((i) => i.method)).toEqual(["POST", "PATCH", "DELETE"]);
+  expect(calls[1]?.headers).toEqual({ "If-Match": "revision" });
+  expect(calls[2]?.body).toBeUndefined();
+  row.etag = "changed";
+  await expect(writeEvent([writable], remove, () => read, send)).rejects.toThrow("changed");
+  await expect(writeEvent([a], remove, () => read, send)).rejects.toThrow("not editable");
+  expect(calls).toHaveLength(3);
 });

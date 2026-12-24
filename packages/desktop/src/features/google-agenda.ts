@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
+import type { CalendarEdit } from "./calendar-brief.js";
+export const editScope = "https://www.googleapis.com/auth/calendar.events";
 export const scopes = [
   "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
   "https://www.googleapis.com/auth/calendar.events.readonly",
@@ -11,12 +13,20 @@ export function digest(value: string) {
 export const accountSchema = z.object({
   name: z.string(),
   credential: z.string(),
-  calendars: z.array(z.object({ id: z.string(), summary: z.string() })),
+  editing: z.boolean().optional(),
+  calendars: z.array(
+    z.object({ id: z.string(), summary: z.string(), writable: z.boolean().optional() }),
+  ),
 });
 export type Account = z.infer<typeof accountSchema>;
 const date = z.object({ dateTime: z.string().optional(), date: z.string().optional() });
 const event = z.object({
   id: z.string(),
+  etag: z.string().optional(),
+  recurringEventId: z.string().optional(),
+  eventType: z.string().optional(),
+  locked: z.boolean().optional(),
+  attendeesOmitted: z.boolean().optional(),
   iCalUID: z.string().optional(),
   status: z.string().optional(),
   summary: z.string().optional(),
@@ -43,6 +53,7 @@ const page = z.object({ items: z.array(event).default([]), nextPageToken: z.stri
 export function options(account: Account) {
   return account.calendars.map((c) => ({
     id: digest(account.name + "\0" + c.id),
+    writable: !!(account.editing && c.writable),
     name: c.summary.slice(0, 500),
     account: account.name.slice(0, 500),
   }));
@@ -60,7 +71,14 @@ export async function calendars(read: Read) {
     if (!data.nextPageToken) {
       const name = rows.find((c) => c.primary)?.id;
       if (!name) throw Error("Primary calendar unavailable");
-      return { name, calendars: rows.map(({ id, summary }) => ({ id, summary })) };
+      return {
+        name,
+        calendars: rows.map(({ id, summary, accessRole }) => ({
+          id,
+          summary,
+          writable: accessRole === "owner" || accessRole === "writer",
+        })),
+      };
     }
     params.set("pageToken", data.nextPageToken);
   }
@@ -76,11 +94,18 @@ function localDay(d: Date) {
     String(d.getDate()).padStart(2, "0"),
   ].join("-");
 }
+function declined(row: z.infer<typeof event>) {
+  return (
+    row.status === "cancelled" ||
+    row.attendees?.some((a) => a.self && a.responseStatus === "declined")
+  );
+}
 export async function schedule(
   accounts: Account[],
   selected: string[],
   getRead: (account: Account) => Read,
   now = new Date(),
+  resolveVersion?: (version: string, id: string, etag: string) => void,
 ) {
   const end = new Date(now);
   end.setDate(end.getDate() + 7);
@@ -89,13 +114,14 @@ export async function schedule(
   let partial = false;
   const sources = accounts.flatMap((account) => {
     const read = getRead(account);
-    return options(account).map(({ id }, index) => ({
+    return options(account).map(({ id, writable }, index) => ({
+      writable,
       calendar: id,
       c: account.calendars[index]!,
       read,
     }));
   });
-  for (const { calendar, c, read } of sources) {
+  for (const { calendar, c, read, writable } of sources) {
     if (!missing.has(calendar)) continue;
     const params = new URLSearchParams({
       timeMin: now.toISOString(),
@@ -104,7 +130,7 @@ export async function schedule(
       singleEvents: "true",
       orderBy: "startTime",
       fields:
-        "nextPageToken,items(id,iCalUID,status,summary,start,end,attendees(self,responseStatus))",
+        "nextPageToken,items(id,etag,recurringEventId,eventType,locked,attendeesOmitted,iCalUID,status,summary,start,end,attendees(self,responseStatus))",
     });
     try {
       const data = page.parse(
@@ -113,15 +139,14 @@ export async function schedule(
       missing.delete(calendar);
       if (data.nextPageToken) partial = true;
       for (const row of data.items) {
-        if (
-          row.status === "cancelled" ||
-          row.attendees?.some((a) => a.self && a.responseStatus === "declined")
-        )
-          continue;
+        if (declined(row)) continue;
         const start = stamp(row.start),
           finish = stamp(row.end);
         if (!(finish > start && finish > now.getTime() && start < end.getTime())) continue;
+        const version = writable ? editVersion(calendar, row) : undefined;
+        if (version) resolveVersion?.(version, row.id, row.etag!);
         events.push({
+          version,
           calendar,
           id: digest((row.iCalUID || calendar + row.id) + "\0" + start),
           title: (row.summary ?? "").slice(0, 500),
@@ -141,4 +166,51 @@ export async function schedule(
     events: events.slice(0, 500),
     partial: partial || missing.size > 0 || events.length > 500,
   };
+}
+
+function editVersion(calendar: string, row: z.infer<typeof event>) {
+  if (
+    !row.etag ||
+    row.recurringEventId ||
+    row.locked ||
+    row.attendeesOmitted ||
+    row.attendees?.length ||
+    row.start?.date ||
+    (row.eventType && row.eventType !== "default")
+  )
+    return;
+  return digest(JSON.stringify([calendar, row.id, row.etag]));
+}
+export async function writeEvent(
+  accounts: Account[],
+  change: CalendarEdit,
+  reader: (account: Account) => Read,
+  send: (account: Account, route: string, init: RequestInit) => Promise<void>,
+) {
+  for (const account of accounts) {
+    const index = options(account).findIndex((c) => c.id === change.calendar && c.writable);
+    if (index < 0) continue;
+    const path = "calendars/" + encodeURIComponent(account.calendars[index]!.id) + "/events";
+    const body =
+      change.action === "delete"
+        ? undefined
+        : JSON.stringify({
+            summary: change.title,
+            start: { dateTime: new Date(change.start).toISOString() },
+            end: { dateTime: new Date(change.end).toISOString() },
+          });
+    if (change.action === "create") return send(account, path, { method: "POST", body });
+    const matches: { id: string; etag: string }[] = [];
+    await schedule([account], [change.calendar], reader, new Date(), (version, id, etag) => {
+      if (version === change.version && /^[a-zA-Z0-9_-]+$/.test(id)) matches.push({ id, etag });
+    });
+    if (matches.length !== 1) throw Error("Event changed");
+    const match = matches[0]!;
+    return send(account, path + "/" + match.id, {
+      method: change.action === "delete" ? "DELETE" : "PATCH",
+      body,
+      headers: { "If-Match": match.etag },
+    });
+  }
+  throw Error("Calendar not editable");
 }

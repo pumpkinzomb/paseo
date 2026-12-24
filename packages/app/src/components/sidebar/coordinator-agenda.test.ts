@@ -102,3 +102,24 @@ it("deduplicates shared occurrences, preserves distinct meetings and flags only 
   ]);
   expect(organizeEvents([meeting], [], 0)).toEqual([]);
 });
+
+it("keeps the editable copy when the same event is synced from two calendars", () => {
+  const row = {
+    calendar: "first",
+    id: "shared",
+    start: now + 1000,
+    end: now + 60000,
+    title: "Review",
+    allDay: false,
+    day: "2026-12-31",
+  };
+  const copy = { ...row, calendar: "second", version: "revision" };
+  for (const events of [
+    [row, copy],
+    [copy, row],
+  ]) {
+    const result = organizeEvents(events, ["first", "second"], now);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ version: "revision", calendar: "second" });
+  }
+});

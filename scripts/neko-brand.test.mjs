@@ -26,6 +26,8 @@ test("Neko Agent is the visible product without changing the managed update iden
   assert.equal(local.mac.extendInfo.CFBundleDevelopmentRegion, "en");
   for (const key of ["NSCalendarsUsageDescription", "NSCalendarsFullAccessUsageDescription"]) {
     assert.match(local.mac.extendInfo[key], /^Neko Agent /);
+    assert.equal(desktop.mac.extendInfo[key], local.mac.extendInfo[key]);
+    assert.match(desktop.mac.extendInfo[key], /create, edit, and delete events/);
   }
   assert.equal(desktop.mac.icon, "assets/neko-agent/icon.icns");
   assert.equal(desktop.win.icon, "assets/neko-agent/icon.ico");

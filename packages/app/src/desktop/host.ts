@@ -392,10 +392,11 @@ export interface DesktopHostBridge {
       | "revoke",
     requestId?: string,
   ) => Promise<MacAccessState | undefined>;
+  briefNews?: () => Promise<unknown>;
   googleCalendar?: (
-    selection: "choose" | "add" | { remove: string } | string[],
+    selection: "choose" | "add" | "add-edit" | { remove: string } | string[] | CalendarChange,
   ) => Promise<unknown>;
-  calendarBrief?: (selection: "choose" | string[]) => Promise<unknown>;
+  calendarBrief?: (selection: "choose" | string[] | CalendarChange) => Promise<unknown>;
   localUpdate?: DesktopLocalUpdateBridge;
   usageAuth?: { start(sourceId: string): Promise<void> };
   platform?: string;
@@ -464,3 +465,10 @@ export function getDesktopWindowChromeMode(): DesktopWindowChromeMode | null {
   if (host.platform?.toLowerCase() === "linux") return "custom-linux";
   return "custom-windows";
 }
+
+type CalendarChange =
+  | { action: "delete"; calendar: string; version: string }
+  | ({ title: string; start: number; end: number; calendar: string } & (
+      | { action: "create" }
+      | { action: "update"; version: string }
+    ));

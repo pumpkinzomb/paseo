@@ -47,6 +47,7 @@ export class GoogleOAuthAttempt {
       ...Object.values(googleReadScopes),
       "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
       "https://www.googleapis.com/auth/calendar.events.readonly",
+      "https://www.googleapis.com/auth/calendar.events",
       ...Object.values(googleWriteScopes),
     ]);
     if (!Array.isArray(scopes) || !scopes.length || scopes.some((scope) => !allowed.has(scope))) {

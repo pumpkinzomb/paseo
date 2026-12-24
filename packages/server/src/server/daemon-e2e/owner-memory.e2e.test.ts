@@ -554,3 +554,52 @@ test(
     }
   },
 );
+
+test(
+  "ordinary owner messages recall an earlier decision without a memory command or agent tool",
+  { timeout: 30000 },
+  async () => {
+    const prompts: string[] = [];
+    const host = await createTestPaseoDaemon({
+      agentClients: createTestAgentClients({
+        onStartTurn: (prompt) => {
+          prompts.push(String(prompt));
+        },
+      }),
+    });
+    const owner = new DaemonClient({
+      url: "ws://127.0.0.1:" + host.port + "/ws",
+      clientId: randomUUID(),
+      socketPath: host.ownerEndpoint,
+    });
+    try {
+      await owner.connect();
+      const { agent } = await owner.ensureDefaultAssistant({ newSession: true, provider: "codex" });
+      if (!agent) throw Error("missing lead");
+      await owner.updateAgent(agent.id, { name: "Nova", labels: { "neko.coordinator": "true" } });
+      const send = async (text: string) => {
+        await owner.sendAgentMessage(agent.id, text, { messageId: randomUUID() });
+        await owner.waitForFinish(agent.id);
+      };
+      const decision = "렌더 해상도 때문에 자막 위치는 아래로 옮기기로 결정했어";
+      await send(decision);
+      await expect
+        .poll(
+          async () =>
+            (await owner.manageOwnerMemory({ kind: "read" }, agent.id)).context?.recovery
+              ?.experiences,
+          { timeout: 5000 },
+        )
+        .toBe(1);
+      await send("렌더 해상도 관련해서 전에 뭘 결정했지?");
+      expect(prompts[1]).toContain(decision);
+      await send("점심에는 뭘 먹을까?");
+      expect(prompts[2]).not.toContain(decision);
+      expect(prompts).toHaveLength(3);
+      expect((await owner.manageOwnerMemory({ kind: "read" }, agent.id)).entries).toEqual([]);
+    } finally {
+      await owner.close();
+      await host.close();
+    }
+  },
+);

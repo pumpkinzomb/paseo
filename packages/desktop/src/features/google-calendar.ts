@@ -3,9 +3,11 @@ import { readFile, writeFile, rename, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import { calendarArgs } from "./calendar-brief.js";
+import { calendarArgs, calendarEdit } from "./calendar-brief.js";
 import {
   accountSchema,
+  editScope,
+  writeEvent,
   calendars,
   options,
   schedule,
@@ -88,18 +90,20 @@ async function session(state: State) {
       return response.json();
     };
   }
-  async function connect() {
+  async function connect(editing: boolean) {
+    const requested = editing ? [scopes[0]!, editScope] : scopes;
+    pending.editing = editing;
     const { startGoogleOAuthCallback } = await plugin("oauth-callback");
     const flow = await startGoogleOAuthCallback({
       clientId: config!.client_id,
-      scopes,
+      scopes: requested,
       onExchange: async (exchange: URLSearchParams) => {
         const result = await broker.acceptAuthorization({
           account: "0",
           exchange,
-          requestedScopes: scopes,
+          requestedScopes: requested,
         });
-        if (!scopes.every((scope) => result.scopes.includes(scope)))
+        if (!requested.every((scope) => result.scopes.includes(scope)))
           throw Error("Incomplete consent");
         Object.assign(pending, await calendars(reader(pending)));
         state.accounts = state.accounts.filter((a) => a.name !== pending.name).concat(pending);
@@ -116,12 +120,39 @@ async function session(state: State) {
       flow.cancel();
     }
   }
-  return { reader, connect, dirty: () => dirty };
+  async function send(account: Account, route: string, init: RequestInit) {
+    const token = await broker.getAccessToken({
+      account: String(entries.indexOf(account)),
+      scope: editScope,
+    });
+    const response = await fetch("https://www.googleapis.com/calendar/v3/" + route, {
+      ...init,
+      redirect: "error",
+      headers: {
+        ...init.headers,
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw Error("Calendar write failed");
+  }
+  return { reader, connect, send, dirty: () => dirty };
 }
 async function run(input: unknown) {
   const state = await load();
   const failed: string[] = [];
-  if (input === "add") {
+  const mutation = calendarEdit.safeParse(input);
+  if (mutation.success) {
+    const s = await session(state);
+    try {
+      await writeEvent(state.accounts, mutation.data, s.reader, s.send);
+    } finally {
+      if (s.dirty()) await save(state);
+    }
+    return { status: "saved" };
+  }
+  if (input === "add" || input === "add-edit") {
     if (!state.installed) {
       const result = await dialog.showOpenDialog({
         title: "Google Calendar · Desktop OAuth client JSON",
@@ -134,7 +165,7 @@ async function run(input: unknown) {
         .object({ installed: client })
         .parse(JSON.parse(await readFile(location, "utf8"))).installed;
     }
-    await (await session(state)).connect();
+    await (await session(state)).connect(input === "add-edit");
   } else if (
     typeof input === "object" &&
     input &&

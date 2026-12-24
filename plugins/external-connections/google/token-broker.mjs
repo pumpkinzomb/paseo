@@ -14,6 +14,7 @@ const knownScopes = new Set([
   ...Object.values(googleReadScopes),
   "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
   "https://www.googleapis.com/auth/calendar.events.readonly",
+  "https://www.googleapis.com/auth/calendar.events",
   ...Object.values(googleWriteScopes),
 ]);
 function validScopes(scopes) {

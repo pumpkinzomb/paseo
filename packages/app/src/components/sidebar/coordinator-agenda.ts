@@ -2,16 +2,20 @@ import { z } from "zod";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AssistantConversation } from "@getpaseo/protocol/messages";
 
+export const agendaChanged = "neko-agenda-changed";
 const id = z.string().regex(/^[0-9a-f]{64}$/);
 const label = z.string().max(1000);
 export const calendarList = z.object({
   status: z.literal("ready"),
-  calendars: z.array(z.object({ id, name: label, account: label })),
+  calendars: z.array(
+    z.object({ id, name: label, account: label, writable: z.boolean().optional() }),
+  ),
 });
 export const googleList = calendarList.extend({ accounts: z.array(label), failed: z.array(label) });
 const eventSchema = z.object({
   id,
   title: label,
+  version: id.optional(),
   calendar: id,
   allDay: z.boolean(),
   start: z.number(),
@@ -23,7 +27,13 @@ export const calendarResult = z.object({
   partial: z.boolean(),
   events: z.array(eventSchema).max(500),
 });
+export const agendaKey = (serverId: string, logicalId: string) =>
+  JSON.stringify(["neko.agenda.v1", serverId, logicalId]);
 export const agendaPrefs = z.object({
+  news: z.boolean().optional(),
+  interests: z.string().max(240).optional(),
+  overview: z.boolean().optional(),
+  reminders: z.boolean().default(true),
   calendars: z.array(id).max(128),
   google: z.array(id).max(128).default([]),
   history: z.boolean(),
@@ -37,12 +47,14 @@ export function organizeEvents(input: Event[], selection: string[], now: number)
   const unique = new Map<string, Event>();
   for (const event of input) {
     if (!selected.has(event.calendar) || event.end <= now || event.end <= event.start) continue;
-    if (!unique.has(event.id)) unique.set(event.id, event);
+    const previous = unique.get(event.id);
+    if (!previous || (!previous.version && event.version)) unique.set(event.id, event);
   }
   const events = [...unique.values()].sort((a, b) => a.start - b.start);
   return events.map((event) => ({
     id: event.id,
     title: event.title,
+    version: event.version,
     day: event.day,
     calendar: event.calendar,
     allDay: event.allDay,

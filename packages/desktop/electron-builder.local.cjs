@@ -42,8 +42,8 @@ module.exports = {
     extendInfo: {
       CFBundleDisplayName: "Paseo",
       CFBundleDevelopmentRegion: "en",
-      NSCalendarsFullAccessUsageDescription: "Neko Agent reads events from calendars you select for your personal brief. It does not edit calendars.",
-      NSCalendarsUsageDescription: "Neko Agent reads events from calendars you select for your personal brief. It does not edit calendars.",
+      NSCalendarsFullAccessUsageDescription: "Neko Agent reads selected calendars for briefings and reminders. You can also create, edit, and delete events in these calendars.",
+      NSCalendarsUsageDescription: "Neko Agent reads selected calendars for briefings and reminders. You can also create, edit, and delete events in these calendars.",
     },
     identity: "-",
     notarize: false,

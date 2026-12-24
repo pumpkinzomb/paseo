@@ -1,15 +1,20 @@
+import { News } from "./coordinator-news-view";
+import { EventEditor } from "./coordinator-event-editor";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import type { AssistantConversation } from "@getpaseo/protocol/messages";
+import { hasSources } from "./coordinator-agenda-watch";
+import { readStatus, statusKey } from "./coordinator-reminders";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getDesktopHost } from "@/desktop/host";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { Button } from "@/components/ui/button";
 import { useFetchQuery } from "@/data/query";
 import {
+  agendaKey,
   agendaPrefs,
   googleList,
   calendarList,
@@ -27,11 +32,11 @@ interface Props {
   serverId: string;
   conversation: AssistantConversation;
 }
-const defaults: AgendaPrefs = { history: false, google: [], calendars: [], done: [] };
+const defaults = agendaPrefs.parse({ history: false, calendars: [], done: [] });
 export function CoordinatorAgenda({ serverId, conversation }: Props) {
   const { t } = useTranslation();
   const cache = useQueryClient();
-  const key = JSON.stringify(["neko.agenda.v1", serverId, conversation.logicalId]);
+  const key = agendaKey(serverId, conversation.logicalId);
   const prefs = useFetchQuery({
     queryKey: [key],
     dataShape: "value",
@@ -66,6 +71,9 @@ interface Options {
   prefs: AgendaPrefs;
   busy: boolean;
   update: (value: AgendaPrefs) => void;
+}
+function supportsNews() {
+  return !!getDesktopHost()?.briefNews;
 }
 function AgendaBody({
   conversation,
@@ -103,6 +111,23 @@ function AgendaBody({
   return (
     <View style={styles.card}>
       <Text style={styles.title}>{t("defaultAssistant.agenda")}</Text>
+      {!!desktop && (
+        <ReminderSettings
+          room={agendaKey(serverId, conversation.logicalId)}
+          prefs={prefs}
+          busy={busy}
+          update={update}
+        />
+      )}
+      {supportsNews() && (
+        <News
+          room={agendaKey(serverId, conversation.logicalId)}
+          serverId={serverId}
+          prefs={prefs}
+          busy={busy}
+          update={update}
+        />
+      )}
       {failed && <Text style={styles.detail}>{t("common.errors.unableToSave")}</Text>}
       {(mac || google) && (
         <Calendars
@@ -131,6 +156,62 @@ function AgendaBody({
         {t(prefs.history ? "defaultAssistant.promisesOff" : "defaultAssistant.promisesOn")}
       </Button>
     </View>
+  );
+}
+function ReminderSettings({ room, prefs, busy, update }: Options & { room: string }) {
+  const { t } = useTranslation();
+  const overview = useCallback(
+    () => update({ ...prefs, overview: !prefs.overview }),
+    [prefs, update],
+  );
+  const enabled = prefs.reminders && hasSources(prefs);
+  const toggle = useCallback(
+    () => update({ ...prefs, reminders: !prefs.reminders }),
+    [prefs, update],
+  );
+  const { data, error } = useFetchQuery({
+    dataShape: "value",
+    staleTimeMs: 0,
+    refetchInterval: 60000,
+    queryKey: [statusKey(room)],
+    queryFn: () => readStatus(room),
+    enabled,
+    retry: false,
+  });
+  const fmt = (ms: number) =>
+    new Date(ms).toLocaleString(undefined, {
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  const stale = !!data && Date.now() > data.next + 120000;
+  return (
+    <>
+      <Text style={styles.detail}>
+        {t(hasSources(prefs) ? "defaultAssistant.reminderInfo" : "defaultAssistant.reminderSetup")}
+      </Text>
+      <Button variant="outline" disabled={busy} onPress={overview}>
+        {t(prefs.overview ? "defaultAssistant.overviewOff" : "defaultAssistant.overviewOn")}
+      </Button>
+      <Button variant="outline" disabled={busy} onPress={toggle}>
+        {t(prefs.reminders ? "defaultAssistant.reminderOff" : "defaultAssistant.reminderOn")}
+      </Button>
+      {enabled && data && (
+        <Text style={styles.detail}>
+          {t("defaultAssistant.reminderStatus", { last: fmt(data.checked), next: fmt(data.next) })}
+        </Text>
+      )}
+      {enabled && (error || stale || !data) && (
+        <Text style={styles.detail}>{t("defaultAssistant.reminderPending")}</Text>
+      )}
+      {enabled &&
+        data?.issues.map((issue) => (
+          <Text key={issue} style={styles.detail}>
+            {t(`defaultAssistant.reminderIssue.${issue}`)}
+          </Text>
+        ))}
+    </>
   );
 }
 function TaskList({
@@ -193,7 +274,9 @@ function Task({ task, prefs, update, busy }: Options & { task: Commitment }) {
   );
 }
 type ReadCalendar = (arg: "choose" | string[]) => Promise<unknown>;
-type GoogleRead = (arg: "choose" | "add" | { remove: string } | string[]) => Promise<unknown>;
+type GoogleRead = (
+  arg: "choose" | "add" | "add-edit" | { remove: string } | string[],
+) => Promise<unknown>;
 function useEvents(source: string, read: ReadCalendar | undefined, selected: string[]) {
   return useFetchQuery({
     queryKey: ["local-calendar-events", source, selected],
@@ -241,6 +324,7 @@ function Calendars({
     <>
       {selected.length > 0 && data.length > 0 && (
         <Schedule
+          googleIds={prefs.google}
           rows={organizeEvents(
             data.flatMap((d) => d.events),
             selected,
@@ -309,7 +393,7 @@ function GooglePicker({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const picker = useMutation({
-    mutationFn: async (action: "choose" | "add" | { remove: string }) =>
+    mutationFn: async (action: "choose" | "add" | "add-edit" | { remove: string }) =>
       googleList.parse(await read(action)),
     onSuccess: (result, action) => {
       setOpen(true);
@@ -325,6 +409,7 @@ function GooglePicker({
     else mutate("choose");
   }, [open, mutate]);
   const add = useCallback(() => mutate("add"), [mutate]);
+  const connectEdit = useCallback(() => mutate("add-edit"), [mutate]);
   const select = useCallback(
     (value: AgendaPrefs) => update({ ...prefs, google: value.calendars }),
     [prefs, update],
@@ -348,6 +433,9 @@ function GooglePicker({
           <Button variant="outline" onPress={add} disabled={disabled}>
             {t("defaultAssistant.googleAdd")}
           </Button>
+          <Button variant="outline" onPress={connectEdit} disabled={disabled}>
+            {t("defaultAssistant.googleEdit")}
+          </Button>
           {picker.data?.accounts.map((name) => (
             <RemoveAccount
               key={name}
@@ -359,6 +447,7 @@ function GooglePicker({
           ))}
           {picker.data && (
             <Picker
+              google
               options={picker.data.calendars}
               busy={disabled}
               prefs={googlePrefs}
@@ -399,13 +488,24 @@ function RemoveAccount({
     </>
   );
 }
-function Picker({ options, prefs, busy, update }: Options & { options: CalendarOption[] }) {
+function Picker({
+  options,
+  prefs,
+  busy,
+  update,
+  google = false,
+}: Options & { options: CalendarOption[]; google?: boolean }) {
   const { t } = useTranslation();
   return (
     <View style={styles.item}>
       {!options.length && <Text style={styles.detail}>{t("defaultAssistant.calendarEmpty")}</Text>}
       {options.map((option) => (
-        <CalendarRow key={option.id} option={option} busy={busy} prefs={prefs} update={update} />
+        <View key={option.id} style={styles.item}>
+          <CalendarRow option={option} busy={busy} prefs={prefs} update={update} />
+          {option.writable && prefs.calendars.includes(option.id) && (
+            <EventEditor calendar={option.id} google={google} />
+          )}
+        </View>
       ))}
     </View>
   );
@@ -434,10 +534,12 @@ function CalendarRow({ option, prefs, busy, update }: Options & { option: Calend
   );
 }
 function Schedule({
+  googleIds,
   rows,
   tasks,
   partial,
 }: {
+  googleIds: string[];
   rows: ReturnType<typeof organizeEvents>;
   tasks: Commitment[];
   partial: boolean;
@@ -460,6 +562,14 @@ function Schedule({
               : time.format(row.start) + " – " + time.format(row.end)}
             {row.conflict ? " · " + t("defaultAssistant.calendarConflict") : ""}
           </Text>
+          {row.version && (
+            <EventEditor
+              key={row.version}
+              calendar={row.calendar}
+              google={googleIds.includes(row.calendar)}
+              event={row}
+            />
+          )}
           {relatedTasks(row.title, row.day, tasks).map((task) => (
             <Text key={task.id} style={styles.body}>
               {t("defaultAssistant.preparation")} · {task.text}

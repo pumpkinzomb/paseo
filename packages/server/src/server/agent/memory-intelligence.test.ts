@@ -1,3 +1,5 @@
+import { timelineSchema } from "./timeline/index.js";
+import { ConversationConsolidator } from "./memory-consolidation.js";
 import {
   ProjectRetrospectiveStore,
   type RetrospectiveSnapshot,
@@ -14,15 +16,15 @@ import { rankMemory } from "./memory-recall.js";
 import { crossRank } from "./memory-vectors.js";
 import { projectObservations } from "./project-observations.js";
 
-async function fixture() {
+async function fixture(model?: import("./local-embeddings.js").Embedder) {
   const home = await createTempDir("inference-");
   const db = openDaemonDatabase({
     path: join(home, "memory.db"),
-    modules: [localMemorySchema],
+    modules: [localMemorySchema, timelineSchema],
     logger: createTestLogger(),
   });
   const warn = vi.fn();
-  const catalog = new LocalMemoryCatalog(db, warn);
+  const catalog = new LocalMemoryCatalog(db, warn, model);
   let now = Date.now();
   const memory = new OwnerMemory(home, () => now, catalog);
   onTestFinished(() => {
@@ -41,6 +43,8 @@ async function fixture() {
     );
   return {
     memory,
+    db,
+    restart: () => new OwnerMemory(home, () => now, catalog),
     catalog,
     accept,
     capture,
@@ -243,6 +247,10 @@ test("lead consolidation combines evidence and preserves the preceding observati
   const current = (await memory.read()).entries;
   expect(current).toHaveLength(1);
   expect(catalog.previousInference(current[0])).toBe(create.observation);
+  expect((await memory.context(["a", "b"])).insights[0]).toMatchObject({
+    previous: create.observation,
+  });
+  expect((await memory.recall("영상")).insights?.[0]).not.toHaveProperty("previous");
   expect(catalog.inference(current[0])?.evidence).toHaveLength(3);
   advance();
   await capture("영상 검수 단계에서 프레임 속도는 원본과 일치시켜줘", "a");
@@ -278,7 +286,6 @@ test.runIf(worker)(
   "real local embeddings and pair scoring support paraphrases without merging an unrelated video request",
   { timeout: 30000 },
   async () => {
-    const { ConversationConsolidator } = await import("./memory-consolidation.js");
     const model = new LocalEmbeddings(worker!, vi.fn());
     try {
       const engine = new ConversationConsolidator(Date.now, model);
@@ -299,7 +306,6 @@ test.runIf(worker)(
 );
 
 test("slow semantic ranking is reused on a subsequent turn without issuing a stale ticket or a second model job", async () => {
-  const { ConversationConsolidator } = await import("./memory-consolidation.js");
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -440,4 +446,458 @@ test("reconfirmation strengthens the same observation without duplicating its ve
   expect(inference?.evidence).toHaveLength(4);
   expect(inference?.confidence).toBe("high");
   expect(history()).toHaveLength(1);
+});
+
+test("restore owner evidence after personalization across restart, without trusting arbitrary timeline rows", async () => {
+  const { memory, db, catalog, restart, accept } = await fixture();
+  const texts = ["영상 편집 검수는 원본 해상도를 지켜줘", "영상 편집 검수는 자막도 확인해"];
+  for (const [i, text] of texts.entries())
+    await memory.captureFromConversation(text, accept, { agentId: "lead", messageId: String(i) });
+  db.write((sql) => {
+    sql.exec(
+      "INSERT INTO timeline_scopes(id,agent_id,epoch,next_seq,min_seq,active_count,active_max_seq_end,retirement_count) VALUES (1,'lead','epoch',91,1,90,90,0)",
+    );
+    for (let i = 0; i < 90; i++)
+      sql.run(
+        "INSERT INTO timeline_rows(scope_id,seq_start,seq_end,span_start,identity_live,turn_trigger,item_type,client_message_id,row) VALUES(1,?,?,1,0,0,'user_message',?,?)",
+        i + 1,
+        i + 1,
+        String(i),
+        JSON.stringify({
+          item: {
+            type: "user_message",
+            clientMessageId: String(i),
+            text: texts[i] ?? "another question",
+            confirmedPlainUserText: i === 3,
+          },
+        }),
+      );
+  });
+  const restored = restart();
+  const offer = await restored.prepareSynthesis("lead", await restored.read(), accept);
+  expect(offer?.evidence.map((e) => e.text)).toEqual(texts);
+  const ref = { agentId: "lead", messageId: "0", at: 1 };
+  expect(catalog.admittedExcerpts([ref])).toEqual([]);
+  expect(catalog.admittedExcerpts([{ ...ref, messageId: "3" }])).toHaveLength(1);
+  const check = async () => {
+    const fresh = restart();
+    expect(await fresh.prepareSynthesis("lead", await fresh.read(), accept)).toBeUndefined();
+  };
+  for (const change of [
+    "row=json_set(row,'$.item.text','영상 편집 검수는 바뀐 내용이다')",
+    "row=json_set(row,'$.item.source','agent')",
+    "retired_by=1",
+    "client_message_id='1'",
+  ]) {
+    db.write((sql) =>
+      sql.exec(
+        "SAVEPOINT evidence_check; UPDATE timeline_rows SET " +
+          change +
+          " WHERE seq_start=1; RELEASE evidence_check;",
+      ),
+    );
+    await check();
+    db.write((sql) =>
+      sql.run(
+        "UPDATE timeline_rows SET retired_by=NULL,client_message_id='0',row=? WHERE seq_start=1",
+        JSON.stringify({ item: { clientMessageId: "0", text: texts[0] } }),
+      ),
+    );
+  }
+});
+test("a follow-up preserves a single-use offer and equivalent negative phrasing supports short replies", async () => {
+  const snapshot = { enabled: true, revision: 0, entries: [] };
+  const engine = new ConversationConsolidator(Date.now);
+  for (const [i, text] of [
+    "나는 답변을 길게 쓰지 말아 줬으면 좋겠어",
+    "나는 답변을 간결하게 정리해 주는 걸 선호해",
+  ].entries())
+    engine.observe({ agentId: "lead", messageId: String(i), at: Date.now() + i, text });
+  const offer = await engine.prepare("lead", snapshot, () => true);
+  expect(offer).toBeDefined();
+  expect(await engine.prepare("lead", snapshot, () => true)).toBeUndefined();
+  const decision = {
+    ticket: offer!.ticket,
+    action: "create" as const,
+    key: "답변 길이",
+    observation: "사용자는 간결한 답변을 선호한다",
+    sources: [0, 1],
+  };
+  expect((await engine.validate("lead", decision, snapshot))?.inference.evidence).toHaveLength(2);
+  await expect(engine.validate("lead", decision, snapshot)).rejects.toThrow();
+});
+test("opposite reply lengths cannot be merged even when both requests are affirmative", async () => {
+  const snapshot = { enabled: true, revision: 0, entries: [] };
+  const engine = new ConversationConsolidator(Date.now);
+  for (const [i, text] of [
+    "사용자는 짧은 답변을 선호한다",
+    "사용자는 자세한 답변을 선호한다",
+  ].entries())
+    engine.observe({ agentId: "lead", messageId: String(i), at: Date.now() + i, text });
+  const offer = await engine.prepare("lead", snapshot, () => true);
+  await expect(
+    engine.validate(
+      "lead",
+      {
+        ticket: offer!.ticket,
+        action: "create",
+        key: "답변 길이",
+        observation: "사용자는 간결한 답변을 선호한다",
+        sources: [0, 1],
+      },
+      snapshot,
+    ),
+  ).rejects.toThrow("Conflicting evidence");
+});
+
+test("owner preferences converge across a restart without treating a one-off request as evidence", async () => {
+  const { capture, accept, restart, catalog } = await fixture();
+  await capture("이번만 답변을 길게 쓰지 말아줘", "a");
+  await capture("나는 답변을 길게 쓰지 말아 줬으면 좋겠어", "a");
+  const restored = restart();
+  expect(await restored.consolidateCandidates("conversation", accept, "a")).toBe(0);
+  await restored.captureFromConversation("나는 답변을 간결하게 정리해 주는 걸 선호해", accept, {
+    agentId: "a",
+    messageId: "another",
+  });
+  expect(await restored.consolidateCandidates("conversation", accept, "a")).toBe(1);
+  const notes = (await restart().read()).entries;
+  expect(notes).toHaveLength(1);
+  expect(notes[0].key).toBe("Reply length");
+  expect(catalog.inference(notes[0])?.evidence).toHaveLength(2);
+});
+
+function seedHistory(
+  db: ReturnType<typeof openDaemonDatabase>,
+  agent: string,
+  scope: number,
+  messages: string[],
+  start = 1,
+) {
+  db.write((sql) => {
+    sql.run(
+      "INSERT OR IGNORE INTO timeline_scopes(id,agent_id,epoch,next_seq,min_seq,active_count,active_max_seq_end,retirement_count) VALUES (?,?,'epoch',201,1,200,200,0)",
+      scope,
+      agent,
+    );
+    messages.forEach((text, i) => {
+      const seq = start + i,
+        id = agent + "-" + seq;
+      const item = {
+        type: "user_message",
+        text,
+        clientMessageId: id,
+        confirmedPlainUserText: !text.startsWith("난"),
+        source: text.startsWith("저는") ? "agent" : undefined,
+      };
+      sql.run(
+        "INSERT INTO timeline_rows(scope_id,seq_start,seq_end,span_start,identity_live,turn_trigger,item_type,client_message_id,row) VALUES(?,?,?,1,0,0,'user_message',?,?)",
+        scope,
+        seq,
+        seq,
+        id,
+        JSON.stringify({ timestamp: new Date(Date.now() - 86400000 + seq).toISOString(), item }),
+      );
+    });
+  });
+}
+test("incremental recovery spans old segments, skips conflicts and resumes without a model turn", async () => {
+  const { db, memory, accept, restart, catalog } = await fixture();
+  seedHistory(db, "a", 1, [
+    "나는 깔끔한 UI를 선호해",
+    "짧은 답변이 좋아",
+    "나는 서울에 살아",
+    "저는 서울에 살아",
+    "난 서울에 살아",
+    ...Array<string>(60).fill("확인"),
+  ]);
+  seedHistory(db, "b", 2, [
+    "나는 미니멀 디자인을 선호해",
+    "자세한 설명이 좋아",
+    "나는 토큰이 sk-testtesttest라고 했어",
+  ]);
+  seedHistory(db, "other", 3, ["나는 서울에 살아", "나는 서울에 살아"]);
+  const scan = vi.spyOn(catalog, "recoveryPage");
+  await Promise.all([
+    memory.recoverHistory(["a", "b"], accept),
+    memory.recoverHistory(["a", "b"], accept),
+  ]);
+  const notes = (await memory.read()).entries;
+  expect(notes.map((n) => n.key)).toEqual(["Interface style"]);
+  expect(catalog.inference(notes[0])?.evidence.map((e) => e.agentId)).toEqual(["a", "b"]);
+  expect((await memory.context(["a", "b"])).recovery).toMatchObject({
+    examined: 68,
+    saved: 1,
+    conflicts: 1,
+  });
+  const second = restart();
+  scan.mockClear();
+  await second.recoverHistory(["a", "b"], accept);
+  expect(scan.mock.calls[0][1]?.seq).toBe(65);
+  expect((await second.read()).revision).toBe(1);
+  seedHistory(db, "b", 2, ["나는 서울에 살아"], 4);
+  await second.recoverHistory(["a", "b"], accept);
+  expect((await second.read()).entries).toHaveLength(2);
+  await second.apply({ kind: "remove", key: "Home city" }, accept);
+  await second.forgetCandidates(accept, "Home city");
+  const third = restart();
+  await third.recoverHistory(["a", "b"], accept);
+  expect((await third.read()).entries.map((n) => n.key)).toEqual(["Interface style"]);
+});
+test("recovery respects disabled notebooks, retired evidence, revocation and manual edits", async () => {
+  const { db, memory, accept, catalog } = await fixture();
+  seedHistory(db, "a", 1, [
+    "나는 서울에 살아",
+    "나는 서울에 살아",
+    "짧은 답변이 좋아",
+    "짧은 답변이 좋아",
+  ]);
+  db.write((sql) => sql.exec("UPDATE timeline_rows SET retired_by=8 WHERE seq_start=1"));
+  await memory.apply({ kind: "save", key: "Reply length", text: "직접 입력한 내용" }, accept);
+  const scan = vi.spyOn(catalog, "recoveryPage");
+  await memory.recoverHistory(["a"], () => false);
+  expect(scan).not.toHaveBeenCalled();
+  await memory.recoverHistory(["a"], accept);
+  expect((await memory.read()).entries.map((n) => n.text)).toEqual(["직접 입력한 내용"]);
+  await memory.apply({ kind: "toggle", enabled: false }, accept);
+  scan.mockClear();
+  await memory.recoverHistory(["a"], accept);
+  expect(scan).not.toHaveBeenCalled();
+});
+test("a durable decision retains its rationale without copying the conversation", async () => {
+  const { capture, memory, accept } = await fixture();
+  await capture("항상 용량 때문에 이전 빌드를 정리해줘", "a");
+  await capture("앞으로 SSD 여유를 위해 지난 빌드도 정리하자", "a");
+  expect(await memory.consolidateCandidates("conversation", accept, "a")).toBe(1);
+  expect((await memory.read()).entries[0].text).toContain("저장 공간");
+});
+
+test("checkpointed final full page is promoted after interruption, never before reading the end", async () => {
+  const { db, catalog, memory, restart, accept } = await fixture();
+  seedHistory(db, "a", 1, [
+    "짧은 답변이 좋아",
+    "나는 짧은 답변이 좋아",
+    ...Array<string>(62).fill("확인"),
+  ]);
+  const original = catalog.recoveryPage.bind(catalog);
+  const scan = vi
+    .spyOn(catalog, "recoveryPage")
+    .mockImplementationOnce(original)
+    .mockImplementationOnce(() => {
+      throw Error("temporary read failure");
+    });
+  await expect(memory.recoverHistory(["a"], accept)).rejects.toThrow("temporary read failure");
+  expect((await memory.read()).entries).toHaveLength(0);
+  const restored = restart();
+  await restored.recoverHistory(["a"], accept);
+  expect(scan.mock.calls.at(-1)?.[1]?.seq).toBe(64);
+  expect((await restored.read()).entries[0]?.key).toBe("Reply length");
+});
+
+test("past decisions remain scoped, relevant, and retractable without becoming permanent preferences", async () => {
+  const { db, memory, accept, restart } = await fixture();
+  const reason = "렌더 해상도 때문에 자막 위치는 아래로 옮기기로 결정했어";
+  seedHistory(db, "a", 1, [reason, "렌더 해상도 때문에 비밀번호는 abcd1234로 결정했어"]);
+  await memory.recoverHistory(["a"], accept);
+  const store = restart();
+  const snapshot = await store.read();
+  expect(snapshot.entries).toEqual([]);
+  expect((await store.context(["a"])).recovery?.experiences).toBe(1);
+  const query = "렌더 해상도 관련해서 뭐라고 했지?";
+  expect(await store.recallExperience(query, ["b"], snapshot)).toBeUndefined();
+  expect(await store.recallExperience("자막 편집", ["a"], snapshot)).toBeUndefined();
+  const match = await store.recallExperience(query, ["a"], snapshot);
+  expect(match?.text).toBe(reason);
+  const { withOwnerMemory } = await import("./owner-memory.js");
+  expect(
+    withOwnerMemory(query, snapshot, query, undefined, undefined, undefined, undefined, [], match),
+  ).toContain(reason);
+  db.write((sql) => sql.exec("UPDATE timeline_rows SET retired_by=7 WHERE seq_start=1"));
+  expect(await store.recallExperience(query, ["a"], snapshot)).toBeUndefined();
+});
+
+const decisionPair = [
+  "영상 편집에서는 빠른 장면 전환이 중요하다고 생각해",
+  "나는 영상 편집할 때 장면 전환이 빠른 스타일을 선호해",
+];
+function pairModel(score = 5) {
+  return {
+    embed: vi.fn(async (texts: string[]) => texts.map(() => Float32Array.of(1, 0))),
+    rerank: vi.fn(async (_query: string, texts: string[]) =>
+      Float32Array.from(texts.map(() => score)),
+    ),
+  };
+}
+test("historical synthesis follows authorized handoff, not a global timeline, and survives restart without repeating", async () => {
+  const model = pairModel();
+  const { memory, db, accept, restart } = await fixture(model);
+  seedHistory(db, "old", 1, [decisionPair[0]]);
+  seedHistory(db, "new", 2, [decisionPair[1]]);
+  await memory.recoverHistory(["old", "new"], accept);
+  const restored = restart();
+  const offer = await restored.prepareSynthesis("new", await restored.read(), accept, [
+    "old",
+    "new",
+  ]);
+  expect(offer?.evidence.map((x) => x.text)).toEqual(decisionPair);
+  expect(offer?.instruction).toContain("Historical evidence");
+  await expect(
+    restored.resolveSynthesis("new", {
+      ticket: offer!.ticket,
+      action: "create",
+      key: "영상 편집",
+      observation: "영상 편집에서는 빠른 장면 전환을 선호한다",
+      sources: [0, 1],
+    }),
+  ).resolves.toEqual({ saved: true });
+  const next = restart();
+  await next.recoverHistory(["old", "new"], accept);
+  expect(
+    await next.prepareSynthesis("new", await next.read(), accept, ["old", "new"]),
+  ).toBeUndefined();
+  expect((await next.read()).entries).toHaveLength(1);
+});
+test("strong embeddings cannot override weak cross-encoder support or one-off requests", async () => {
+  const model = pairModel(-5);
+  const { memory, db, accept } = await fixture(model);
+  seedHistory(db, "a", 1, [...decisionPair, "이번에는 영상 편집에서 빠른 장면 전환으로 하자"]);
+  await memory.recoverHistory(["a"], accept);
+  await memory.recoverHistory(["a"], accept);
+  expect(model.rerank).toHaveBeenCalledTimes(1);
+  expect(await memory.prepareSynthesis("a", await memory.read(), accept)).toBeUndefined();
+});
+test("retiring a source between historical offer and response invalidates the write", async () => {
+  const { memory, db, accept } = await fixture(pairModel());
+  seedHistory(db, "a", 1, decisionPair);
+  await memory.recoverHistory(["a"], accept);
+  const offer = await memory.prepareSynthesis("a", await memory.read(), accept);
+  expect(offer).toBeDefined();
+  db.write((sql) => sql.exec("UPDATE timeline_rows SET retired_by=9 WHERE seq_start=1"));
+  await expect(
+    memory.resolveSynthesis("a", {
+      ticket: offer!.ticket,
+      action: "create",
+      key: "영상 편집",
+      observation: "영상 편집에서는 빠른 장면 전환을 선호한다",
+      sources: [0, 1],
+    }),
+  ).rejects.toThrow("expired");
+  expect((await memory.read()).entries).toHaveLength(0);
+});
+test.runIf(worker)(
+  "packaged multilingual model retrieves the durable editing decision",
+  { timeout: 30000 },
+  async () => {
+    const model = new LocalEmbeddings(worker!, vi.fn());
+    const { memory, db, accept } = await fixture(model);
+    try {
+      seedHistory(db, "a", 1, [...decisionPair, "오케이 그러면 업데이트 끝나고 다시 시작하자"]);
+      await memory.recoverHistory(["a"], accept);
+      const offer = await memory.prepareSynthesis("a", await memory.read(), accept);
+      expect(offer?.evidence.map((x) => x.text)).toEqual(decisionPair);
+      await expect(
+        memory.resolveSynthesis("a", {
+          ticket: offer!.ticket,
+          action: "create",
+          key: "영상 편집",
+          observation: "영상 편집에서는 빠른 장면 전환을 선호한다",
+          sources: [0, 1],
+        }),
+      ).resolves.toEqual({ saved: true });
+      expect((await memory.read()).entries[0].key).toBe("영상 편집");
+    } finally {
+      model.close();
+    }
+  },
+);
+
+test("a missed history tool call survives restart and handoff, skip is final", async () => {
+  const { memory, db, restart, advance, accept } = await fixture(pairModel());
+  seedHistory(db, "old", 1, decisionPair);
+  await memory.recoverHistory(["old"], accept);
+  const first = await memory.prepareSynthesis("old", await memory.read(), accept);
+  expect(first).toBeDefined();
+  const next = restart();
+  const snapshot = await next.read();
+  expect(await next.prepareSynthesis("new", snapshot, accept, ["old", "new"])).toBeUndefined();
+  advance();
+  expect(await next.prepareSynthesis("new", snapshot, accept, ["new"])).toBeUndefined();
+  const retry = await next.prepareSynthesis("new", snapshot, accept, ["old", "new"]);
+  expect(retry?.evidence).toEqual(first!.evidence);
+  expect(retry?.ticket).not.toBe(first!.ticket);
+  await expect(
+    next.resolveSynthesis("old", { action: "skip", ticket: first!.ticket, sources: [] }),
+  ).rejects.toThrow();
+  await next.resolveSynthesis("new", { action: "skip", ticket: retry!.ticket, sources: [] });
+  for (let i = 0; i < 7; i++) advance();
+  const final = restart();
+  await final.recoverHistory(["old", "new"], accept);
+  expect(await final.prepareSynthesis("new", snapshot, accept, ["old", "new"])).toBeUndefined();
+  expect((await final.context(["old", "new"])).pending).toBe(0);
+});
+test("missed live synthesis is retried with fresh evidence and stops after two retries", async () => {
+  const { memory, db, restart, advance, accept } = await fixture(pairModel());
+  seedHistory(db, "a", 1, decisionPair);
+  for (const [i, text] of decisionPair.entries())
+    await memory.captureFromConversation(text, accept, { agentId: "a", messageId: "a-" + (i + 1) });
+  const snapshot = await memory.read();
+  const first = await memory.prepareSynthesis("a", snapshot, accept);
+  expect(first).toBeDefined();
+  advance();
+  const second = await restart().prepareSynthesis("a", snapshot, accept);
+  expect(second?.evidence).toEqual(first!.evidence);
+  advance();
+  expect(await restart().prepareSynthesis("a", snapshot, accept)).toBeUndefined();
+  for (let i = 0; i < 6; i++) advance();
+  const third = await restart().prepareSynthesis("a", snapshot, accept);
+  expect(third?.evidence).toEqual(first!.evidence);
+  for (let i = 0; i < 7; i++) advance();
+  expect(await restart().prepareSynthesis("a", snapshot, accept)).toBeUndefined();
+});
+test("a retired message cannot be used for a recovered synthesis retry", async () => {
+  const { memory, db, restart, advance, accept } = await fixture(pairModel());
+  seedHistory(db, "a", 1, decisionPair);
+  await memory.recoverHistory(["a"], accept);
+  expect(await memory.prepareSynthesis("a", await memory.read(), accept)).toBeDefined();
+  db.write((sql) => sql.exec("UPDATE timeline_rows SET retired_by=8 WHERE seq_start=1"));
+  advance();
+  expect(await restart().prepareSynthesis("a", await memory.read(), accept)).toBeUndefined();
+});
+
+test("the same pair cannot restart through history after the live request is skipped", async () => {
+  const { memory, db, restart, advance, accept } = await fixture(pairModel());
+  seedHistory(db, "a", 1, decisionPair);
+  for (const [i, text] of decisionPair.entries())
+    await memory.captureFromConversation(text, accept, { agentId: "a", messageId: "a-" + (i + 1) });
+  await memory.recoverHistory(["a"], accept);
+  const offer = await memory.prepareSynthesis("a", await memory.read(), accept);
+  expect(offer?.instruction).not.toContain("Historical evidence");
+  await memory.resolveSynthesis("a", { ticket: offer!.ticket, action: "skip", sources: [] });
+  advance();
+  const next = restart();
+  await next.recoverHistory(["a"], accept);
+  expect(await next.prepareSynthesis("a", await next.read(), accept)).toBeUndefined();
+});
+test("a recovered request can actually save and is recalled on the following turn", async () => {
+  const { memory, db, restart, advance, accept } = await fixture(pairModel());
+  seedHistory(db, "a", 1, decisionPair);
+  await memory.recoverHistory(["a"], accept);
+  expect(await memory.prepareSynthesis("a", await memory.read(), accept)).toBeDefined();
+  advance();
+  const next = restart();
+  const retry = await next.prepareSynthesis("a", await next.read(), accept);
+  const observation = "영상 편집에서는 빠른 장면 전환을 선호한다";
+  expect(
+    await next.resolveSynthesis("a", {
+      action: "create",
+      ticket: retry!.ticket,
+      key: "영상 편집",
+      sources: [0, 1],
+      observation,
+    }),
+  ).toEqual({ saved: true });
+  const restored = restart();
+  const { withOwnerMemory } = await import("./owner-memory.js");
+  expect(withOwnerMemory("영상 편집", await restored.read(), "영상 편집")).toContain(observation);
+  expect((await restored.context(["a"])).pending).toBe(0);
 });

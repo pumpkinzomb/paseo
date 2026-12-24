@@ -366,6 +366,7 @@ it("addresses a single lead and separates missing provider summaries from actual
     context: {
       scope: "conversation",
       pending: 1,
+      recovery: { examined: 88, eligible: 4, saved: 1, conflicts: 1 },
       episodes: [{ at: "2026-01-01T00:00:00Z", requests: ["recent example"] }],
       compactions: [
         { at: "2026-01-01T01:00:00Z", requests: ["before compaction"] },
@@ -383,6 +384,7 @@ it("addresses a single lead and separates missing provider summaries from actual
     />,
   );
   await screen.findByText("leadIdentity.history.restored");
+  expect(screen.getByText("leadIdentity.history.recovery")).toBeTruthy();
   expect(state.memory).toHaveBeenCalledWith({ kind: "read" }, "lead-1");
   expect(screen.getByText(/recent example/)).toBeTruthy();
   expect(screen.getByText(/before compaction/)).toBeTruthy();

@@ -2,6 +2,10 @@ import React, { type ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { matchNews } from "./coordinator-news";
+import { agendaChanged } from "./coordinator-agenda";
+import { parseTime, preserveTime } from "./coordinator-event-editor";
+import { CoordinatorReminders } from "./coordinator-reminders";
 import { SidebarCoordinator } from "./sidebar-coordinator";
 
 const state = vi.hoisted(() => ({
@@ -9,6 +13,8 @@ const state = vi.hoisted(() => ({
   offline: new Set<string>(),
   demand: vi.fn(() => vi.fn()),
   hosts: [{ serverId: "home", label: "Mac" }],
+  storage: new Map<string, string>(),
+  notify: vi.fn(),
   saved: null as string | null,
   connected: true,
   google: vi.fn(),
@@ -28,15 +34,18 @@ vi.mock("@/desktop/host", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/desktop/host")>()),
   getDesktopHost: () => ({
     platform: "win32",
+    notification: { sendNotification: state.notify },
     googleCalendar: state.google,
     calendarBrief: state.mac,
   }),
 }));
 vi.mock("@react-native-async-storage/async-storage", () => ({
   default: {
-    getItem: async (key: string) => (key.startsWith("neko.sidebar.") ? state.saved : null),
+    getItem: async (key: string) =>
+      key.startsWith("neko.sidebar.") ? state.saved : (state.storage.get(key) ?? null),
     setItem: async (_: string, value: string) => {
       if (_.startsWith("neko.sidebar.")) state.saved = value;
+      else state.storage.set(_, value);
     },
   },
 }));
@@ -67,7 +76,19 @@ vi.mock("@/components/adaptive-modal-sheet", () => ({
 }));
 vi.mock("@/components/ui/form-field", () => ({
   Field: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  FormTextInput: () => <input />,
+  FormTextInput: ({
+    initialValue,
+    onChangeText,
+  }: {
+    initialValue: string;
+    onChangeText: (v: string) => void;
+  }) => {
+    const change = React.useCallback(
+      (e: React.ChangeEvent<HTMLInputElement>) => onChangeText(e.target.value),
+      [onChangeText],
+    );
+    return <input defaultValue={initialValue} onChange={change} />;
+  },
 }));
 vi.mock("@/utils/open-external-url", () => ({ openExternalUrl: vi.fn() }));
 vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: vi.fn() }));
@@ -144,6 +165,7 @@ function mount() {
 }
 beforeEach(() => {
   vi.stubGlobal("React", React);
+  state.storage.clear();
   state.sessions = {};
   state.offline.clear();
   state.hosts = [{ serverId: "home", label: "Mac" }];
@@ -151,6 +173,7 @@ beforeEach(() => {
   state.saved = pin;
   state.getDefaultAssistantConversation.mockResolvedValue({
     conversation: {
+      logicalId: "room",
       activeAgentId: "second",
       segments: [{ agentId: "first" }, { agentId: "second" }],
     },
@@ -363,6 +386,8 @@ it("selects two Google accounts on Windows without invoking EventKit or reading 
   fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
   const button = await screen.findByText("defaultAssistant.googleCalendars");
   expect(state.google).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByText("defaultAssistant.reminderOff"));
+  await screen.findByText("defaultAssistant.reminderOn");
   fireEvent.click(button);
   fireEvent.click(await screen.findByText(/○ Personal/));
   await screen.findByText("Design review");
@@ -374,6 +399,7 @@ it("selects two Google accounts on Windows without invoking EventKit or reading 
   await waitFor(() => expect(screen.queryByText("Design review")).toBeNull());
   expect(state.mac).not.toHaveBeenCalled();
   expect(state.google).toHaveBeenCalledTimes(3);
+  expect(screen.getByText("defaultAssistant.reminderOn")).toBeTruthy();
 });
 
 it("opens registered external agents on the pinned host without sending a prompt", async () => {
@@ -391,4 +417,139 @@ it("opens registered external agents on the pinned host without sending a prompt
   expect(await screen.findByText(/defaultAssistant.external.unknown/)).toBeTruthy();
   expect(state.manageExternalAgents.mock.calls).toEqual([[{ kind: "list" }]]);
   expect(state.open).not.toHaveBeenCalled();
+});
+
+it("checks a pinned room with the sidebar closed and suppresses duplicate alerts after remount", async () => {
+  const calendar = "a".repeat(64);
+  const room = JSON.stringify(["neko.agenda.v1", "home", "room"]);
+  state.storage.set(
+    room,
+    JSON.stringify({
+      history: false,
+      calendars: [],
+      google: [calendar],
+      done: [],
+    }),
+  );
+  state.notify.mockResolvedValue(true);
+  state.google.mockResolvedValue({
+    status: "ready",
+    partial: false,
+    events: [
+      {
+        id: "c".repeat(64),
+        calendar,
+        title: "Private",
+        allDay: false,
+        day: "2030-01-01",
+        start: Date.now() + 600000,
+        end: Date.now() + 1200000,
+      },
+    ],
+  });
+  function background() {
+    return render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CoordinatorReminders />
+      </QueryClientProvider>,
+    );
+  }
+  const app = background();
+  await waitFor(() => expect(state.notify).toHaveBeenCalledTimes(1));
+  expect(state.google).toHaveBeenCalledWith([calendar]);
+  expect(state.mac).not.toHaveBeenCalled();
+  expect(state.storage.get(room + ".watch")).not.toContain("Private");
+  const pending = {
+    id: "d".repeat(64),
+    calendar,
+    title: "New",
+    allDay: false,
+    day: "2030-01-01",
+    start: Date.now() + 120000,
+    end: Date.now() + 400000,
+  };
+  state.google.mockResolvedValue({ status: "ready", partial: false, events: [pending] });
+  window.dispatchEvent(new Event(agendaChanged));
+  await waitFor(() => expect(state.notify).toHaveBeenCalledTimes(2));
+  app.unmount();
+  background();
+  await waitFor(() => expect(state.getDefaultAssistantConversation).toHaveBeenCalledTimes(2));
+  expect(state.notify).toHaveBeenCalledTimes(2);
+});
+
+it("explains why discovery is paused and cannot silently enable memory", async () => {
+  state.manageOwnerMemory.mockResolvedValue({
+    enabled: false,
+    proactive: { enabled: true, publicEnabled: false, revision: 2 },
+  });
+  mount();
+  fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  await screen.findByText("defaultAssistant.discoveryMemoryOff");
+  fireEvent.click(screen.getByText("leadIdentity.proactive.enablePublic"));
+  expect(state.manageOwnerMemory).toHaveBeenCalledTimes(1);
+});
+
+it("selects matching headlines locally without repeating links", () => {
+  const first = { url: "a", title: "영상 제작 소식" };
+  const second = { url: "b", title: "React release" };
+  expect(
+    matchNews(
+      [first, first, second, { url: "c", title: "Baseball" }],
+      ["영상 제작에 관심", "Baseball 관심 없음"],
+      "React",
+    ),
+  ).toEqual([second, first]);
+  expect(Number.isNaN(parseTime("2026-02-30 12:00"))).toBe(true);
+  const exact = new Date(2026, 2, 30, 12, 30, 41, 500).getTime();
+  expect(preserveTime("2026-03-30 12:30", exact)).toBe(exact);
+});
+it("routes a new event to the chosen calendar and confirms deletion", async () => {
+  const calendar = "a".repeat(64),
+    version = "b".repeat(64);
+  const start = Date.now() + 3600000;
+  state.google.mockImplementation(async (arg) => {
+    if (arg === "choose")
+      return {
+        status: "ready",
+        accounts: ["Home"],
+        failed: [],
+        calendars: [{ id: calendar, account: "Home", name: "Test", writable: true }],
+      };
+    if (!Array.isArray(arg)) return { status: "saved" };
+    return {
+      status: "ready",
+      partial: false,
+      events: [
+        {
+          id: version,
+          version,
+          calendar,
+          title: "Example",
+          day: "2030-01-01",
+          start,
+          end: start + 3600000,
+          allDay: false,
+        },
+      ],
+    };
+  });
+  mount();
+  fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  fireEvent.click(await screen.findByText("defaultAssistant.googleCalendars"));
+  fireEvent.click(await screen.findByText(/○ Home/));
+  fireEvent.click(await screen.findByText("defaultAssistant.addEvent"));
+  fireEvent.change(screen.getAllByRole("textbox")[0]!, { target: { value: "Demo" } });
+  fireEvent.click(screen.getByText("defaultAssistant.saveEvent"));
+  await waitFor(() =>
+    expect(state.google).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "create", calendar, title: "Demo" }),
+    ),
+  );
+  fireEvent.click(await screen.findByText("defaultAssistant.editEvent"));
+  fireEvent.click(screen.getByText("defaultAssistant.deleteEvent"));
+  expect(state.google).not.toHaveBeenCalledWith(expect.objectContaining({ action: "delete" }));
+  fireEvent.click(screen.getByText("defaultAssistant.confirmEventDelete"));
+  await waitFor(() =>
+    expect(state.google).toHaveBeenCalledWith({ action: "delete", calendar, version }),
+  );
 });

@@ -458,6 +458,11 @@ function ConversationHistory({
         <Text style={styles.detail}>
           {t("leadIdentity.history.pending", { total: context.pending })}
         </Text>
+        {context.recovery && (
+          <Text selectable style={styles.detail}>
+            {t("leadIdentity.history.recovery", { experiences: 0, ...context.recovery })}
+          </Text>
+        )}
         {episodes.slice(0, past ? 6 : 1).map((episode) => (
           <View key={episode.at}>
             <Text style={styles.heading}>{date(episode.at)}</Text>
@@ -553,6 +558,11 @@ function Insight({ snapshot, name }: { snapshot: OwnerMemorySnapshot; name: stri
             total: data.evidence,
             date: new Date(data.lastConfirmed).toLocaleDateString(i18n.language),
           })}
+        </Text>
+      )}
+      {data.previous && (
+        <Text selectable style={styles.detail}>
+          {t("leadIdentity.history.previous")} · {data.previous}
         </Text>
       )}
       {data.related.length > 0 && (

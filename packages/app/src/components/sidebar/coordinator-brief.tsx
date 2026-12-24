@@ -112,14 +112,17 @@ function FollowUp({ serverId, onMemory }: Pick<Props, "serverId" | "onMemory">) 
     queryKey: ["coordinator-follow-up", serverId],
     queryFn: async () => {
       if (!client) throw Error("Offline");
-      return (await client.manageOwnerMemory({ kind: "proactive-read" })).proactive ?? null;
+      const snapshot = await client.manageOwnerMemory({ kind: "proactive-read" });
+      return snapshot.proactive ? { ...snapshot.proactive, memoryEnabled: snapshot.enabled } : null;
     },
     dataShape: "value",
     retry: false,
     gcTime: 0,
     staleTimeMs: 0,
+    refetchInterval: 120000,
   });
   const current = query.data?.current;
+  const memoryOff = query.data?.memoryEnabled === false;
   const { refetch } = query;
   const change = useMutation({
     mutationFn: async (kind: "proactive-toggle" | "proactive-public") => {
@@ -140,6 +143,13 @@ function FollowUp({ serverId, onMemory }: Pick<Props, "serverId" | "onMemory">) 
   return (
     <View style={styles.card}>
       <Text style={styles.title}>{t("leadIdentity.proactive.title")}</Text>
+      {query.error && (
+        <Text style={styles.detail}>{t("defaultAssistant.followUpUnavailable")}</Text>
+      )}
+      {query.data && !query.data.enabled && (
+        <Text style={styles.detail}>{t("defaultAssistant.followUpSetup")}</Text>
+      )}
+      {memoryOff && <Text style={styles.detail}>{t("defaultAssistant.discoveryMemoryOff")}</Text>}
       {current ? (
         <>
           <Text style={styles.body}>{current.title}</Text>
@@ -174,7 +184,11 @@ function FollowUp({ serverId, onMemory }: Pick<Props, "serverId" | "onMemory">) 
       {query.data?.enabled && (
         <>
           <Text style={styles.detail}>{t("leadIdentity.proactive.publicScope")}</Text>
-          <Button variant="outline" disabled={busy} onPress={togglePublic}>
+          <Button
+            variant="outline"
+            disabled={busy || (memoryOff && !query.data.publicEnabled)}
+            onPress={togglePublic}
+          >
             {t(
               query.data.publicEnabled
                 ? "leadIdentity.proactive.disablePublic"

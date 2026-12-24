@@ -1,3 +1,4 @@
+import { originalDigest } from "./memory-consolidation.js";
 import { containsCredential, credentialLabel } from "./memory-facts.js";
 import {
   ledgerMigration,
@@ -81,6 +82,43 @@ export class LocalMemoryCatalog {
     private readonly scope = "",
   ) {}
 
+  recoveryPage(agent: string, cursor?: { epoch: string; seq: number }) {
+    return this.db.read((sql) => {
+      const scope = sql.get<{ id: number; epoch: string }>(
+        "SELECT id,epoch FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL",
+        agent,
+      );
+      if (!scope) return;
+      const seq = cursor?.epoch === scope.epoch ? cursor.seq : -1;
+      const rows = sql.all<{
+        seq: number;
+        timestamp: string;
+        id: string | null;
+        text: string | null;
+      }>(
+        `SELECT seq_start seq,json_extract(row,'$.timestamp') timestamp,client_message_id id,
+        CASE WHEN json_extract(row,'$.item.confirmedPlainUserText')=1
+        AND json_extract(row,'$.item.source') IS NULL
+        AND length(json_extract(row,'$.item.text')) BETWEEN 2 AND 240
+        THEN json_extract(row,'$.item.text') END text
+        FROM timeline_rows INDEXED BY timeline_rows_type WHERE scope_id=? AND retired_by IS NULL
+        AND item_type='user_message' AND seq_start>? ORDER BY seq_start LIMIT 64`,
+        scope.id,
+        seq,
+      );
+      return {
+        epoch: scope.epoch,
+        seq: rows.at(-1)?.seq ?? seq,
+        rows: rows.map((r) => ({
+          agent,
+          id: r.id ?? "",
+          text: r.text ?? "",
+          kind: "user_message",
+          at: Date.parse(r.timestamp),
+        })),
+      };
+    });
+  }
   async historyRows(ids: string[], after: number, includeReplies: boolean) {
     const out: import("./memory-insights.js").HistoryRow[] = [];
     let budget = 3000;
@@ -201,26 +239,40 @@ export class LocalMemoryCatalog {
     return { episodes, compactions };
   }
   // Rehydrate only owner-admitted references, never arbitrary history.
-  admittedExcerpts(refs: Inference["evidence"]) {
-    const result: Array<{ agentId: string; messageId: string; at: number; text: string }> = [];
-    for (const agentId of [...new Set(refs.map((r) => r.agentId))].slice(-8)) {
-      const rows = this.db.read((sql) =>
-        sql.all<{ id: string; text: string }>(
-          `SELECT
-      json_extract(row,'$.item.clientMessageId') id, json_extract(row,'$.item.text') text
-      FROM timeline_rows WHERE scope_id=(SELECT id FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL)
-      AND retired_by IS NULL AND item_type='user_message'
-      AND json_extract(row,'$.item.confirmedPlainUserText')=1 AND json_extract(row,'$.item.source') IS NULL
-      ORDER BY seq_start DESC LIMIT 80`,
-          agentId,
-        ),
-      );
-      for (const ref of refs.filter((r) => r.agentId === agentId)) {
-        const row = rows.find((r) => r.id === ref.messageId);
-        if (row?.text) result.push({ ...ref, text: row.text });
-      }
-    }
-    return result.sort((a, b) => a.at - b.at);
+  admittedExcerpts(refs: Array<Inference["evidence"][number] & { originalDigest?: string }>) {
+    return this.db.read((sql) =>
+      refs
+        .slice(-16)
+        .flatMap(({ agentId, messageId, at, originalDigest: proof }) => {
+          // Indexed lookup, including older evidence outside the recent timeline page.
+          const rows = sql.all<{
+            id: string;
+            text: string;
+            confirmed: number | null;
+            source: string | null;
+          }>(
+            `SELECT json_extract(row,'$.item.clientMessageId') id,json_extract(row,'$.item.text') text,
+          json_extract(row,'$.item.confirmedPlainUserText') confirmed,json_extract(row,'$.item.source') source
+         FROM timeline_rows WHERE scope_id=(SELECT id FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL)
+          AND client_message_id=? AND retired_by IS NULL AND item_type='user_message' LIMIT 2`,
+            agentId,
+            messageId,
+          );
+          const row = rows[0];
+          if (
+            rows.length !== 1 ||
+            !row ||
+            row.source !== null ||
+            row.id !== messageId ||
+            typeof row.text !== "string"
+          )
+            return [];
+          const item = { agentId, messageId, at, text: row.text };
+          if (proof ? originalDigest(item) !== proof : row.confirmed !== 1) return [];
+          return [item];
+        })
+        .sort((a, b) => a.at - b.at),
+    );
   }
   synthesisModel() {
     return this.model;

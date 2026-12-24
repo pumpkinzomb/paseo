@@ -15,7 +15,21 @@
 
 ## 캘린더 연결
 
-설치된 데스크톱 앱에서 브리핑을 연다. 기본 선택은 비어 있다. 원격 리드를 고정해도 일정은 브리핑을 연 기기에서 읽는다. 계정 추가와 캘린더 선택은 별도다. 일정은 브리핑에 표시하며 모델에 자동 전송하거나 일정 생성, 수정, 삭제, 알림 발송을 하지 않는다.
+설치된 데스크톱 앱에서 브리핑을 연다. 기본 선택은 비어 있다. 원격 리드를 고정해도 일정은 브리핑을 연 기기에서 읽는다. 계정 추가와 캘린더 선택은 별도다. 일정은 모델에 자동 전송하지 않는다. 자동 확인은 읽기 전용이다.
+
+### 일정 편집과 관심사 검색
+
+- 선택한 캘린더 목록에서 **이 캘린더에 일정 추가**를 누른다. 기기 시간으로 제목, 시작, 종료를 입력한다. 향후 7일 목록의 편집 가능한 일반 일정에서 수정하거나 두 단계로 삭제한다. 반복, 종일, 참석자 포함 일정은 원본 앱에서 관리한다.
+- Google은 기본 읽기 연결을 유지한다. 편집하려면 **Google 계정 연결 · 일정 편집 허용**에서 같은 계정을 선택한다. Mac은 기존 EventKit 접근 범위 안에서 변경 가능한 캘린더를 사용한다. 저장 직전 버전을 확인하며 실패한 변경은 자동으로 재시도하지 않는다.
+- **관심사 소식 켜기**를 선택하면 Google 뉴스 한국판과 Hacker News 주요 제목을 각 기기에서 최대 시간당 한 번 가져온다. 호스트 개인 기억과 직접 입력한 키워드를 기기에서 비교해 상위 5건을 표시한다. 사이트에 기억이나 키워드를 보내지 않는다. K-Startup 공고 검색과 독립적이다.
+- **아침 요약에 메일 대기와 프로젝트 현황 추가**는 연결된 Gmail 검토 대기 건수와 동기화된 프로젝트의 실행 팀 및 승인 대기 건수를 포함한다. 메일 원문을 읽지 않는다. 이 설정이나 관심사 소식만 켜도 아침 요약을 받을 수 있다. 기존 Gmail 자동 실행 설정은 바뀌지 않는다.
+
+### 자동 알림
+
+- 코디네이터의 신문 아이콘에서 캘린더를 선택하거나 대화에서 약속 찾기를 켜면 자동 확인이 시작된다. 알림 설정이 없는 기존 대화도 기본값은 켜짐이다. 모든 출처를 해제하면 확인을 멈춘다. 직접 끈 설정은 기기와 호스트, 코디네이터 대화별로 보존하며 출처를 다시 선택해도 유지한다.
+- 데스크톱 앱이 실행 중이고 호스트가 연결된 동안 사이드바를 닫아도 5분 간격으로 확인한다. 기기 시각 오전 8시부터 정오 사이에 남은 오늘 일정과 오늘까지의 대화 약속이 있으면 한 번 요약한다. 시작까지 15분 이내인 시간 지정 일정은 한 번 알린다. 잠자기 중 지나간 일정은 재전송하지 않는다. 앱에서 일정을 저장하면 다음 주기를 기다리지 않고 확인한다. 오전 요약 조회가 실패하면 당일 최대 세 번까지 시도하며, 조회에 실패한 출처는 0건으로 단정하지 않는다. 전송 직전에 연결이 끊기면 다음 확인 때 다시 알릴 수 있도록 발송 표시를 취소한다.
+- 알림에는 코디네이터 이름과 건수만 표시한다. 기기에는 확인 시각, 오류 종류, 아침 요약 날짜와 임박한 일정의 식별자 및 시작 시각만 기록한다. 앱 창 사이에서 중복을 방지하며 시스템 알림이 실제로 표시됐는지는 확인할 수 없다. 모델 호출이나 하트비트 등록은 없다.
+- [확인 로직](../packages/app/src/components/sidebar/coordinator-agenda-watch.ts)과 [데스크톱 연결](../packages/app/src/components/sidebar/coordinator-reminders.tsx)을 함께 검증한다.
 
 - **macOS 및 Windows**에서 Google 캘린더를 열고 계정 추가를 누른다. 최초 한 번 Google Cloud에서 Calendar API를 사용 설정한 데스크톱 OAuth 클라이언트의 JSON을 선택한다. 시스템 브라우저에서 동의한 뒤 각 계정의 캘린더를 선택한다. 같은 계정으로 다시 연결하면 인증을 갱신한다. 이 기기에서 연결 해제를 두 번 누르면 해당 계정을 로컬에서 제거한다. 마지막 계정을 지우면 클라이언트 설정도 제거한다. Google 측 승인 철회는 Google 계정에서 따로 처리한다. Gmail 연결은 독립적이다.
 - **macOS 추가 선택지**로 [캘린더 앱에 등록한 계정](https://support.apple.com/guide/calendar/add-calendars-and-calendar-accounts-icl4308d6701/mac)을 지원한다. 캘린더 선택을 누를 때만 최초 권한을 요청한다. [EventKit](https://developer.apple.com/documentation/eventkit/accessing-the-event-store)은 macOS 14 이상에서 읽기에 전체 접근 동의를 요구한다. 거절하면 시스템 설정에서 캘린더 권한을 확인하거나 Google 연결을 사용한다.
@@ -25,7 +39,7 @@
 
 - 코디네이터는 상단 전용 항목에서 연다. 하단 프로젝트와 미분류 목록에서는 호스트와 작업공간 ID로 제외한다. 일반 세션의 보관·삭제, 작업공간 강제 보관, 일괄 삭제는 모델 전환 전후의 코디네이터 대화를 보호한다.
 - 고정 정보는 기기의 `neko.sidebar.coordinator.v1`에 저장한다. `neko.agenda.v1`은 호스트와 논리 대화별로 선택 ID, 대화 검색 여부와 최근 완료 ID 최대 500개를 보관한다. 캘린더별 선택 상한은 Google과 Mac 각각 128개다. 기기를 바꾸면 다시 설정한다.
-- [Google 연결](../packages/desktop/src/features/google-calendar.ts)은 설치 앱의 신뢰된 창에서만 호출한다. [목록과 일정 읽기 범위](https://developers.google.com/workspace/calendar/api/auth)만 요청하고 기존 내장 플러그인의 PKCE 콜백과 토큰 브로커를 사용한다. 계정, 캘린더 목록과 인증 정보는 데스크톱 사용자 데이터 폴더의 `neko-google-calendar-v1.bin`에 [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)로 암호화한다. 키와 토큰은 렌더러로 반환하지 않는다. 캘린더 선택 해제는 연결을 유지한다.
+- [Google 연결](../packages/desktop/src/features/google-calendar.ts)은 설치 앱의 신뢰된 창에서만 호출한다. [Google 권한](https://developers.google.com/workspace/calendar/api/auth)은 목록 조회와 일정 조회가 기본이며 편집 연결에서만 일정 조회 대신 calendar.events를 요청한다. 기존 내장 플러그인의 PKCE 콜백과 토큰 브로커를 사용한다. 계정, 캘린더 목록과 인증 정보는 데스크톱 사용자 데이터 폴더의 `neko-google-calendar-v1.bin`에 [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)로 암호화한다. 키와 토큰은 렌더러로 반환하지 않는다. 캘린더 선택 해제는 연결을 유지한다.
 - [Google 일정 변환](../packages/desktop/src/features/google-agenda.ts)과 [Mac 도우미](../packages/desktop/native/calendar-brief.swift)는 [공통 화면](../packages/app/src/components/sidebar/coordinator-agenda-view.tsx)에 같은 형태로 결과를 보낸다. 중복 키를 변경할 때 양쪽의 UID와 시작 시각 단위를 함께 검토한다.
 
 ## 병합 및 배포 점검표
@@ -34,7 +48,7 @@
 2. 저장소에서 지정한 pnpm으로 타입 검사와 변경 파일 린트를 실행한다. 앱에서 sidebar-coordinator.browser, coordinator-inbox, coordinator-agenda 테스트를 실행한다. 데스크톱에서 calendar-brief, google-agenda, desktop-packaging 테스트를 실행한다. 플러그인의 oauth, oauth-callback, token-broker 테스트와 서버의 owner-memory, Gmail 인계 테스트도 변경 범위에 맞게 확인한다.
 3. 네이티브 도우미와 IPC가 변경되면 데스크톱 전체를 다시 빌드한다. 내장 플러그인의 OAuth 모듈과 범위 변경이 패키지에 포함됐는지 확인한다. Mac에서 본체와 캘린더 도우미 서명, 사용 목적 설명, 다른 헬퍼의 권한 격리를 확인한다.
 4. 실기기 출하 전 Mac과 Windows 각각에서 첫 연결 취소, 두 Google 계정, 같은 이름의 캘린더, 한 계정의 인증 만료, 재시작과 연결 해제를 확인한다. Mac에서는 최초 거절, 재허용, Google과 Mac 중복 일정도 확인한다. 테스트에는 전용 계정을 쓴다.
-5. 기능을 바꿀 때 이 표와 제한 사항도 함께 갱신한다. 다음 개선 후보는 Windows 창 지원, 계정별 재인증 안내, 일정 준비 알림이다.
+5. 기능을 바꿀 때 이 표와 제한 사항도 함께 갱신한다. 다음 개선 후보는 Windows 창 지원, 계정별 재인증 안내, 반복 일정 편집이다.
 
 ## 선택한 Mac 창에서 대화하기
 

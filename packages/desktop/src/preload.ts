@@ -61,9 +61,11 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
   },
   personalMethod: (input: unknown) => ipcRenderer.invoke("neko:personal-method", input),
   dotLink: (input: unknown) => ipcRenderer.invoke("neko:dot-link", input),
-  googleCalendar: (selection: "choose" | "add" | { remove: string } | string[]) =>
-    ipcRenderer.invoke("neko:calendar:google", selection),
-  calendarBrief: (selection: "choose" | string[]) =>
+  briefNews: () => ipcRenderer.invoke("neko:brief:news"),
+  googleCalendar: (
+    selection: "choose" | "add" | "add-edit" | { remove: string } | string[] | CalendarChange,
+  ) => ipcRenderer.invoke("neko:calendar:google", selection),
+  calendarBrief: (selection: "choose" | string[] | CalendarChange) =>
     ipcRenderer.invoke("neko:calendar:brief", selection),
   usageAuth: {
     start: (sourceId: string) => ipcRenderer.invoke("paseo:usage:authenticate", sourceId),
@@ -245,3 +247,10 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
       ipcRenderer.invoke("paseo:browser:copy-element", payload),
   },
 });
+
+type CalendarChange =
+  | { action: "delete"; calendar: string; version: string }
+  | ({ title: string; start: number; end: number; calendar: string } & (
+      | { action: "create" }
+      | { action: "update"; version: string }
+    ));
