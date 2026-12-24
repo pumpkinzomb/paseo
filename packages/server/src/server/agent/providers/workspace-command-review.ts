@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { homedir } from "node:os";
 import { lstat, realpath } from "node:fs/promises";
 import { projectGitRoots } from "../project-git-roots.js";
@@ -127,6 +129,28 @@ export function buildReviewedMacWorkspaceCommand(input: {
   ] as const;
 }
 
+// Installed updates restart the daemon with a clean environment. Resolve only
+// the current login's socket, never a shell profile or a caller-supplied path.
+export async function macLoginAgentSocket(
+  inherited = process.env.SSH_AUTH_SOCK,
+  lookup = async () =>
+    (
+      await promisify(execFile)("/bin/launchctl", ["getenv", "SSH_AUTH_SOCK"], {
+        timeout: 1500,
+        maxBuffer: 4096,
+      })
+    ).stdout.trim(),
+): Promise<string | undefined> {
+  const valid = async (path?: string) => {
+    if (!path || !isAbsolute(path)) return false;
+    const stat = await lstat(path).catch(() => undefined);
+    return stat?.isSocket() && stat.uid === process.getuid?.();
+  };
+  if (await valid(inherited)) return inherited;
+  const current = await lookup().catch(() => undefined);
+  return (await valid(current)) ? current : undefined;
+}
+
 export interface ReviewedWorkspaceResult {
   output: string;
   exitCode: number | null;
@@ -168,8 +192,9 @@ export async function runReviewedMacWorkspaceCommand(input: {
   }
   const { spawn } = await import("node:child_process");
   const registration = input.registered;
+  const wasManaged = await input.canManage();
   const taskRoots =
-    registration && (await input.canManage())
+    registration && wasManaged
       ? await projectGitRoots(
           registration.workspaceRegistry,
           registration.workspaceId,
@@ -182,7 +207,8 @@ export async function runReviewedMacWorkspaceCommand(input: {
   const commandPath = await macToolPath(
     "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
   );
-  const managed = await input.canManage();
+  const socket = wasManaged ? await macLoginAgentSocket() : undefined;
+  const managed = wasManaged && (await input.canManage());
   input.signal?.throwIfAborted();
   if (!input.ownerAuthorizedWorkspace()) throw Error("Workspace execution authorization changed");
   const [program, ...args] = buildReviewedMacWorkspaceCommand({
@@ -201,9 +227,7 @@ export async function runReviewedMacWorkspaceCommand(input: {
       env: {
         PATH: commandPath,
         HOME: boundary.workspaceRoot,
-        ...(managed && process.env.SSH_AUTH_SOCK
-          ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK }
-          : {}),
+        ...(managed && socket ? { SSH_AUTH_SOCK: socket } : {}),
         TMPDIR: boundary.workspaceRoot,
         TERM: "dumb",
         GIT_TERMINAL_PROMPT: "0",

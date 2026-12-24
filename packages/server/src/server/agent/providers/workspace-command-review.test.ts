@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { expect, test } from "vitest";
 import {
+  macLoginAgentSocket,
   macWorkspaceCommandProfile,
   buildReviewedMacWorkspaceCommand,
   resolveProjectCommandBoundary,
@@ -205,6 +206,13 @@ test.skipIf(process.platform !== "darwin")(
         server.once("error", reject);
         server.listen(socketPath, resolve);
       });
+      expect(await macLoginAgentSocket("", async () => socketPath)).toBe(socketPath);
+      expect(await macLoginAgentSocket("/missing", async () => root)).toBeUndefined();
+      expect(
+        await macLoginAgentSocket("", async () => {
+          throw Error("no login");
+        }),
+      ).toBeUndefined();
       process.env.SSH_AUTH_SOCK = socketPath;
       for (const managed of [false, true, false]) {
         const result = await runReviewedMacWorkspaceCommand({
