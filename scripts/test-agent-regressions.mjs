@@ -195,7 +195,7 @@ function runTests() {
         "run",
         "src/server/agent/agent-manager.test.ts",
         "-t",
-        "live management automation",
+        "live management automation|lead group archive|assistant lifecycle",
         "--passWithNoTests=false",
       ],
       { cwd: server, env, stdio: "inherit" },

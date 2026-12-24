@@ -10698,6 +10698,68 @@ export class AgentManager {
     );
   }
 
+  // Only explicit lead conversation archive expands. Never expand delete, restore,
+  // workspace cleanup, tab close, or a separate supervisory project link.
+  async archiveLeadGroup(segments: string[], assistant: boolean, serverId?: string) {
+    const checkChild = (child: StoredAgentRecord) => {
+      const host = child.labels[PARENT_SERVER_ID_LABEL];
+      if (
+        (host && host !== serverId) ||
+        child.internal ||
+        child.labels["paseo.role"] === "assistant" ||
+        child.metadata?.["paseo.coordination-role"] === "lead"
+      )
+        throw Error("Archive or detach independent conversations first.");
+      if (this.backgroundWork.list(child.id).length || this.hasInFlightRun(child.id))
+        throw Error("Subagent has running work or pending approval.");
+    };
+    const collect = async () => {
+      const records = await this.requireRegistry().listAll();
+      const byId = new Map(records.map((r) => [r.id, r]));
+      const children = new Map<string, StoredAgentRecord[]>();
+      for (const r of records) {
+        const parent = r.labels?.[PARENT_AGENT_ID_LABEL];
+        if (!parent || r.archivedAt) continue;
+        const list = children.get(parent) ?? [];
+        list.push(r);
+        children.set(parent, list);
+      }
+      const group = new Set(segments);
+      for (const id of segments) {
+        const root = byId.get(id);
+        if (
+          !root ||
+          (root.labels?.["paseo.role"] === "assistant") !== assistant ||
+          (!assistant && root.metadata?.["paseo.coordination-role"] !== "lead")
+        )
+          throw Error("Lead changed during archive");
+      }
+      for (const parent of group) {
+        for (const child of children.get(parent) ?? []) {
+          if (group.has(child.id)) continue;
+          checkChild(child);
+          group.add(child.id);
+        }
+      }
+      return [...group].sort();
+    };
+    const ids = await collect();
+    await this.mutateAssistantConversationRecords(
+      ids,
+      "archive",
+      null,
+      undefined,
+      false,
+      "preserve",
+      undefined,
+      async () => {
+        if (JSON.stringify(await collect()) !== JSON.stringify(ids))
+          throw Error("Subagent group changed during archive");
+      },
+    );
+    return ids;
+  }
+
   async mutateAssistantConversationRecords(
     agentIds: string[],
     action: "archive" | "restore" | "delete",
@@ -10719,20 +10781,22 @@ export class AgentManager {
             workerWorkspaceId: string,
           ) => Promise<boolean>;
         },
+    verifyArchiveGroup?: () => Promise<void>,
   ): Promise<void> {
     const ids = [
       ...new Set(agentIds.map((id) => validateAgentId(id, "conversation lifecycle"))),
     ].sort();
     const taskNativeCleanup =
       workerCleanup?.kind === "owned" || workerCleanup?.kind === "finalized";
-    if (workerCleanup && (this.agentRegistrationTasks.size > 0 || this.parentLabelWrites > 0))
+    const fenceLinks = Boolean(workerCleanup || verifyArchiveGroup);
+    if (fenceLinks && (this.agentRegistrationTasks.size > 0 || this.parentLabelWrites > 0))
       throw new Error("A session relationship is still changing. Retry after it settles.");
     if (ids.some((id) => this.conversationMutations.has(id)))
       throw new Error("Conversation is already being changed. Please retry.");
     for (const id of ids) {
       this.conversationMutations.add(id);
       this.collectingRuntimes.add(id);
-      if (workerCleanup) this.cascadeDeletionFences.add(id);
+      if (fenceLinks) this.cascadeDeletionFences.add(id);
     }
     const heldNativeKeys = new Set<string>();
     const registry = this.requireRegistry();
@@ -10793,6 +10857,7 @@ export class AgentManager {
         )
           throw new Error("This worker still owns linked sessions. Clean those separately.");
       };
+      await verifyArchiveGroup?.();
       const validateWorkspace = async () => {
         await validateWorkers();
         if (!expectedWorkspaceId || workerCleanup?.kind === "receipted") return;
@@ -11041,7 +11106,7 @@ export class AgentManager {
       for (const id of ids) {
         this.conversationMutations.delete(id);
         this.collectingRuntimes.delete(id);
-        if (workerCleanup) this.cascadeDeletionFences.delete(id);
+        if (fenceLinks) this.cascadeDeletionFences.delete(id);
       }
     }
   }

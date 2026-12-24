@@ -8506,16 +8506,24 @@ export class Session {
         !record.owner &&
         record.workspaceId
       ) {
-        await this.agentManager.mutateAssistantConversationRecords([agentId], action, false);
-        return [agentId];
+        return this.agentManager.archiveLeadGroup([agentId], false, this.serverId);
       }
     }
-    return defaultAssistantSelection(this.agentManager, this.paseoHome).mutateConversation({
+    let archivedGroup: string[] | undefined;
+    const segments = await defaultAssistantSelection(
+      this.agentManager,
+      this.paseoHome,
+    ).mutateConversation({
       agentId,
       action,
       find: (id) => this.findAssistantConversationAgent(id),
-      apply: (ids, change) => this.agentManager.mutateAssistantConversationRecords(ids, change),
+      apply: async (ids, change) => {
+        if (change === "archive")
+          archivedGroup = await this.agentManager.archiveLeadGroup(ids, true, this.serverId);
+        else await this.agentManager.mutateAssistantConversationRecords(ids, change);
+      },
     });
+    return archivedGroup ?? segments;
   }
 
   private async handleAssistantConversationLifecycle(

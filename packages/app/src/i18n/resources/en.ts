@@ -4990,7 +4990,7 @@ export const en = {
     busyArchive: "Wait for active work to finish before archiving or restoring.",
     busy: "Wait for active work to finish before archiving or deleting.",
     archiveConfirm:
-      "Archive all segments of this conversation? You can restore it from session history. It will no longer reopen as the default conversation.",
+      "Archive all segments of this conversation and attached worker conversations? Files stay in place. You can restore each conversation from history.",
     restoreConfirm: "Restore all segments of this archived conversation?",
     deleteConfirm:
       "Permanently delete this conversation and all its segments from Neko Agent? This cannot be undone in Neko Agent. Original provider records, project files and attachments are preserved. Subagents are not deleted; active or unarchived child work must be handled first.",

@@ -21457,12 +21457,75 @@ test("assistant lifecycle archives only the promoted worker in a shared workspac
   });
   await f.manager.setSessionCoordinationRole(promoted.id, "lead", () => true);
   await f.manager.flush();
-  await f.manager.mutateAssistantConversationRecords([promoted.id], "archive", false);
+  expect(await f.manager.archiveLeadGroup([promoted.id], false)).toEqual([promoted.id]);
   expect((await f.storage.get(promoted.id))?.archivedAt).toBeTruthy();
   expect((await f.storage.get(parent.id))?.archivedAt).toBeFalsy();
   expect((await f.storage.get(sibling.id))?.archivedAt).toBeFalsy();
 });
 
+test("lead group archive includes idle and closed descendants but keeps detached sessions and history", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create("shared"),
+    child = await f.create("shared"),
+    next = await f.create("task"),
+    other = await f.create("shared");
+  for (const [worker, lead] of [
+    [child, parent],
+    [next, child],
+  ] as const)
+    await f.manager.setLabels(worker.id, {
+      "paseo.role": "worker",
+      [PARENT_AGENT_ID_LABEL]: lead.id,
+    });
+  await f.manager.flush();
+  await f.manager.closeAgent(next.id);
+  await f.manager.flush();
+  const ids = [parent.id, child.id, next.id].sort();
+  expect(await f.manager.archiveLeadGroup([parent.id], true)).toEqual(ids);
+  for (const id of ids) expect((await f.storage.get(id))?.archivedAt).toBeTruthy();
+  expect((await f.storage.get(other.id))?.archivedAt).toBeFalsy();
+  expect(f.client.archivedHandles).toEqual([]);
+});
+test("lead group archive preserves detached workers and refuses to absorb another lead", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create("shared"),
+    child = await f.create("shared");
+  await f.manager.setLabels(child.id, { [PARENT_AGENT_ID_LABEL]: parent.id });
+  await f.manager.flush();
+  await expect(f.manager.archiveLeadGroup([parent.id], true)).rejects.toThrow("independent");
+  await f.manager.detachAgent(child.id);
+  await f.manager.flush();
+  expect(await f.manager.archiveLeadGroup([parent.id], true)).toEqual([parent.id]);
+  expect((await f.storage.get(child.id))?.archivedAt).toBeFalsy();
+});
+test("lead group archive refuses running children before touching idle siblings", async () => {
+  const f = await conversationLifecycleFixture();
+  const parent = await f.create("shared"),
+    child = await f.create("shared"),
+    other = await f.create("shared");
+  for (const worker of [child, other])
+    await f.manager.setLabels(worker.id, {
+      "paseo.role": "worker",
+      [PARENT_AGENT_ID_LABEL]: parent.id,
+    });
+  await f.manager.flush();
+  const started = waitForAgentLifecycle(f.manager, child.id, "running");
+  (child.session as TestAgentSession).pushEvent({
+    type: "turn_started",
+    provider: "codex",
+    turnId: "group",
+  });
+  await started;
+  await expect(f.manager.archiveLeadGroup([parent.id], true)).rejects.toThrow("running work");
+  for (const a of [parent, child, other])
+    expect((await f.storage.get(a.id))?.archivedAt).toBeFalsy();
+  (child.session as TestAgentSession).pushEvent({
+    type: "turn_completed",
+    provider: "codex",
+    turnId: "group",
+  });
+  await f.manager.flush();
+});
 test("assistant lifecycle refuses active children and non-assistant records", async () => {
   const f = await conversationLifecycleFixture();
   const parent = await f.create();
