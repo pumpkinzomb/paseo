@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { homedir } from "node:os";
-import { lstat, realpath } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { lstat, realpath, mkdtemp, rm } from "node:fs/promises";
 import { projectGitRoots } from "../project-git-roots.js";
 import { ensureLoginIdentity } from "./mac-login-identity.js";
 import { macToolPath } from "./mac-tool-path.js";
-import { isAbsolute, relative, sep, dirname } from "node:path";
+import { join, isAbsolute, relative, sep, dirname } from "node:path";
 
 // Preserve system runtime reads (including the OS shell resolver), not
 // other workspaces, user profiles, removable drives, or temporary files.
@@ -68,6 +68,7 @@ export function macWorkspaceCommandProfile(
   workspaceRoot: string,
   managed = false,
   taskRoots: readonly string[] = [],
+  scratch?: string,
 ): string {
   if (
     !isAbsolute(workspaceRoot) ||
@@ -98,6 +99,7 @@ export function macWorkspaceCommandProfile(
     ...(managed ? [] : ["(deny network*)"]),
     `(deny file-read-data ${PRIVATE_READ_PATHS.map(path).join(" ")})`,
     `(allow file-read-data ${path(workspaceRoot)})`,
+    ...(scratch ? [`(allow file-read-data ${path(scratch)})`] : []),
     // OpenSSH verifies server keys against the target user's existing host list.
     // Do not grant the directory, identity files, or a writable trust store.
     ...(managed
@@ -107,6 +109,7 @@ export function macWorkspaceCommandProfile(
     // its own worktree metadata and the object paths derived by projectGitRoots.
     ...(git.length ? [`(allow file-read-data ${path(dirname(dirname(git[0]!)))})`] : []),
     "(deny file-write*)",
+    ...(scratch ? [`(allow file-write* ${path(scratch)})`] : []),
     ...git.map((file) => `(allow file-write* ${path(file)})`),
     `(allow file-write* ${path(workspaceRoot)} (literal "/dev/null"))`,
     ...(managed ? [] : ['(deny file-read-data file-write* (regex #"/[.][Ee][Nn][Vv]([./]|$)"))']),
@@ -118,13 +121,14 @@ export function buildReviewedMacWorkspaceCommand(input: {
   workspaceRoot: string;
   managed?: boolean;
   taskRoots?: readonly string[];
+  scratch?: string;
   program: string;
   args: readonly string[];
 }) {
   return [
     "/usr/bin/sandbox-exec",
     "-p",
-    macWorkspaceCommandProfile(input.workspaceRoot, input.managed, input.taskRoots),
+    macWorkspaceCommandProfile(input.workspaceRoot, input.managed, input.taskRoots, input.scratch),
     input.program,
     ...input.args,
   ] as const;
@@ -239,79 +243,90 @@ export async function runReviewedMacWorkspaceCommand(input: {
   const managed = wasManaged && (await input.canManage());
   input.signal?.throwIfAborted();
   if (!input.ownerAuthorizedWorkspace()) throw Error("Workspace execution authorization changed");
-  const [program, ...args] = buildReviewedMacWorkspaceCommand({
-    workspaceRoot: boundary.workspaceRoot,
-    managed,
-    taskRoots,
-    program: "/bin/sh",
-    args: ["-c", input.command],
-  });
-  return new Promise((resolve, reject) => {
-    const limit = Math.min(input.maxOutputBytes ?? 4_200, 8_400);
-    const child = spawn(program, args, {
-      cwd: boundary.cwd,
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        PATH: commandPath,
-        HOME: boundary.workspaceRoot,
-        ...(managed && socket ? { SSH_AUTH_SOCK: socket } : {}),
-        TMPDIR: boundary.workspaceRoot,
-        TERM: "dumb",
-        GIT_TERMINAL_PROMPT: "0",
-        ...(managed ? {} : { GIT_NO_LAZY_FETCH: "1" }),
-      },
+  // Keep temporary files, package-manager caches and per-command HOME out of Git.
+  const scratch = await mkdtemp(join(await realpath(tmpdir()), "neko-command-"));
+  try {
+    input.signal?.throwIfAborted();
+    if (!input.ownerAuthorizedWorkspace()) throw Error("Workspace execution authorization changed");
+    const [program, ...args] = buildReviewedMacWorkspaceCommand({
+      scratch,
+      workspaceRoot: boundary.workspaceRoot,
+      managed,
+      taskRoots,
+      program: "/bin/sh",
+      args: ["-c", input.command],
     });
-    let used = 0;
-    let truncated = false;
-    const output: Buffer[] = [];
-    const append = (chunk: Buffer) => {
-      const remaining = Math.max(0, limit - used);
-      if (chunk.length > remaining) truncated = true;
-      if (remaining) {
-        const part = chunk.subarray(0, remaining);
-        output.push(part);
-        used += part.length;
-      }
-    };
-    const stop = () => {
-      if (child.pid) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          /* May have exited. */
+    return await new Promise<ReviewedWorkspaceResult>((resolve, reject) => {
+      const limit = Math.min(input.maxOutputBytes ?? 4_200, 8_400);
+      const child = spawn(program, args, {
+        cwd: boundary.cwd,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          PATH: commandPath,
+          HOME: scratch,
+          ...(managed && socket ? { SSH_AUTH_SOCK: socket } : {}),
+          TMPDIR: scratch,
+          TMP: scratch,
+          TEMP: scratch,
+          TERM: "dumb",
+          GIT_TERMINAL_PROMPT: "0",
+          ...(managed ? {} : { GIT_NO_LAZY_FETCH: "1" }),
+        },
+      });
+      let used = 0;
+      let truncated = false;
+      const output: Buffer[] = [];
+      const append = (chunk: Buffer) => {
+        const remaining = Math.max(0, limit - used);
+        if (chunk.length > remaining) truncated = true;
+        if (remaining) {
+          const part = chunk.subarray(0, remaining);
+          output.push(part);
+          used += part.length;
         }
-      }
-    };
-    const timeout = setTimeout(stop, Math.min(input.timeoutMs ?? 30_000, 60_000));
-    const recheck = setInterval(() => {
-      if (!input.ownerAuthorizedWorkspace()) stop();
-    }, 250);
-    input.signal?.addEventListener("abort", stop, { once: true });
-    if (input.signal?.aborted) stop();
-    const cleanup = () => {
-      clearTimeout(timeout);
-      clearInterval(recheck);
-      input.signal?.removeEventListener("abort", stop);
-    };
-    child.stdout.on("data", append);
-    child.stderr.on("data", append);
-    child.once("error", () => {
-      cleanup();
-      reject(Error("The local workspace runner could not start."));
-    });
-    child.once("close", (exitCode) => {
-      cleanup();
-      resolve({
-        output: withGitHint(
-          Buffer.concat(output).toString("utf8"),
-          managed && exitCode !== 0,
-          socket,
-        ),
-        exitCode,
-        truncated,
-        boundary: "workspace",
+      };
+      const stop = () => {
+        if (child.pid) {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch {
+            /* May have exited. */
+          }
+        }
+      };
+      const timeout = setTimeout(stop, Math.min(input.timeoutMs ?? 30_000, 60_000));
+      const recheck = setInterval(() => {
+        if (!input.ownerAuthorizedWorkspace()) stop();
+      }, 250);
+      input.signal?.addEventListener("abort", stop, { once: true });
+      if (input.signal?.aborted) stop();
+      const cleanup = () => {
+        clearTimeout(timeout);
+        clearInterval(recheck);
+        input.signal?.removeEventListener("abort", stop);
+      };
+      child.stdout.on("data", append);
+      child.stderr.on("data", append);
+      child.once("error", () => {
+        cleanup();
+        reject(Error("The local workspace runner could not start."));
+      });
+      child.once("close", (exitCode) => {
+        cleanup();
+        resolve({
+          output: withGitHint(
+            Buffer.concat(output).toString("utf8"),
+            managed && exitCode !== 0,
+            socket,
+          ),
+          exitCode,
+          truncated,
+          boundary: "workspace",
+        });
       });
     });
-  });
+  } finally {
+    await rm(scratch, { recursive: true, force: true, maxRetries: 2 });
+  }
 }

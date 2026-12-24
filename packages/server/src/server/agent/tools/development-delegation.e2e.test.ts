@@ -314,7 +314,8 @@ test.each(
         },
         onStartTurn: (prompt) => {
           const text = typeof prompt === "string" ? prompt : JSON.stringify(prompt);
-          if (text.includes("agent-notification")) delivered.push(text);
+          if (text.includes("agent-notification") || text.includes("Inspect assigned task"))
+            delivered.push(text);
         },
       }),
     });
@@ -356,7 +357,17 @@ test.each(
         });
       const workspaceSchema = z.object({ workspaceId: z.string(), projectId: z.string() });
       const legacySource = workspaceSchema.parse(await createSource());
-      await call("archive_workspace", { workspaceId: legacySource.workspaceId });
+      expect(
+        (
+          await ownerTools.callTool({
+            name: "archive_workspace",
+            arguments: { workspaceId: legacySource.workspaceId, force: true, keepFiles: true },
+          })
+        ).isError,
+      ).toBe(true);
+      expect(
+        await call("archive_workspace", { workspaceId: legacySource.workspaceId, keepFiles: true }),
+      ).toMatchObject({ removedDirectory: false });
       const registered = workspaceSchema.parse(await createSource());
       expect(registered.workspaceId).not.toBe(legacySource.workspaceId);
       expect(registered.projectId).toBe(legacySource.projectId);
@@ -389,6 +400,18 @@ test.each(
           listen: `127.0.0.1:${daemon.port}`,
         }),
       );
+      const review = z.object({ id: z.string() }).parse(
+        await call("work_review", {
+          action: "prepare",
+          brief: {
+            goal: "Inspect native task",
+            baseline: "Local source",
+            references: ["Prior implementation"],
+            direction: "Read only",
+            criteria: [{ kind: "source", expected: "Verify native workspace registration" }],
+          },
+        }),
+      );
       const createdChild = await ownerTools.callTool({
         name: "create_agent",
         arguments: {
@@ -398,6 +421,7 @@ test.each(
           taskKind: "development",
           workspaceId: registered.workspaceId,
           initialPrompt: "Inspect assigned task",
+          workReviewId: review.id,
           notifyOnFinish: true,
         },
       });
@@ -405,6 +429,17 @@ test.each(
       const child = z
         .object({ agentId: z.string(), workspaceId: z.string(), cwd: z.string() })
         .parse(createdChild.structuredContent);
+      await expect
+        .poll(
+          () =>
+            delivered.some(
+              (text) =>
+                text.includes("Inspect assigned task") &&
+                text.includes("Verify native workspace registration"),
+            ),
+          { timeout: 10000 },
+        )
+        .toBe(true);
       const afterCreation = new FileBackedWorkspaceRegistry(
         workspaceRegistryFiles(daemon.paseoHome).filePath,
         createTestLogger(),

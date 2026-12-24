@@ -4906,6 +4906,19 @@ export class VoiceAssistantWebSocketServer {
     };
   }
 
+  private replyRecipients(
+    delivery: NotificationPlan,
+    message: string | null,
+    recipients: { ws: WebSocketLike }[],
+    turnId?: string,
+  ) {
+    const replies = new Map<WebSocketLike, string>();
+    if (!delivery.suppressedByFocus && message?.trim() && turnId) {
+      for (const { ws } of recipients) replies.set(ws, turnId);
+    }
+    return replies;
+  }
+
   private async broadcastAgentAttention(params: AgentAttentionEvent): Promise<void> {
     const agent = this.agentManager.getAgent(params.agentId);
     if (!agent?.workspaceId) {
@@ -4948,14 +4961,20 @@ export class VoiceAssistantWebSocketServer {
       permissionRequest: findLatestPermissionRequest(agent.pendingPermissions),
     });
 
-    const plan = this.planOncePerUnreadFinish(
-      params,
-      computeNotificationPlan({
-        allStates,
-        focusTarget: { kind: "agent", id: params.agentId },
-        pushEligible: isPushEligibleAttentionReason(params.reason),
-        nowMs,
-      }),
+    const delivery = computeNotificationPlan({
+      allStates,
+      focusTarget: { kind: "agent", id: params.agentId },
+      pushEligible: isPushEligibleAttentionReason(params.reason),
+      nowMs,
+    });
+    const plan = this.planOncePerUnreadFinish(params, delivery);
+    // The pinned desktop conversation follows individual replies even after presence expires.
+    // Preserve the existing once-per-unread policy for all other notifications.
+    const replies = this.replyRecipients(
+      delivery,
+      assistantMessage,
+      notificationEntries,
+      params.finishedTurnId,
     );
 
     if (plan.shouldPush) {
@@ -4973,6 +4992,7 @@ export class VoiceAssistantWebSocketServer {
       const timestamp = new Date().toISOString();
       const connection = this.sessions.get(ws);
       const attentionPayload = {
+        replyTurnId: replies.get(ws),
         agentId: params.agentId,
         reason: params.reason,
         timestamp,

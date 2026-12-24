@@ -351,6 +351,12 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.write",
   },
+  work_review: {
+    runtimeApproval: "daemon_authorized_collaboration",
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.write",
+  },
   complete_task: {
     ownerLinkedApproval: "caller_bound",
     group: "orchestration",

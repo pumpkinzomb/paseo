@@ -1,3 +1,4 @@
+import { getIsElectron } from "@/constants/platform";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
@@ -136,6 +137,13 @@ export function NotificationsSection() {
       preferences.hidePreviews &&
       hasConnectedHostMissingPushHidePreviews(hosts, sessions),
     [hosts, preferences.enabled, preferences.hidePreviews, sessions],
+  );
+
+  const handleCoordinatorReplies = useCallback(
+    (coordinatorReplies: boolean) => {
+      void updateSettings(() => ({ coordinatorReplies }));
+    },
+    [updateSettings],
   );
 
   const handleMasterEnabledChange = useCallback(
@@ -279,6 +287,20 @@ export function NotificationsSection() {
       >
         <View style={!preferences.enabled ? styles.disabledCard : undefined}>
           <SettingsCard testID="notifications-events-card">
+            {getIsElectron() ? (
+              <SettingsRow
+                label={t("settings.notifications.events.coordinatorReplies.label")}
+                hint={t("settings.notifications.events.coordinatorReplies.description")}
+              >
+                <Switch
+                  value={settings.coordinatorReplies ?? true}
+                  disabled={!preferences.enabled}
+                  accessibilityLabel={t("settings.notifications.events.coordinatorReplies.label")}
+                  onValueChange={handleCoordinatorReplies}
+                  testID="notifications-coordinator-replies-switch"
+                />
+              </SettingsRow>
+            ) : null}
             {EVENT_KEYS.map((eventKey) => (
               <EventSwitchRow
                 key={eventKey}

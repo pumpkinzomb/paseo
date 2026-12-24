@@ -3152,6 +3152,10 @@ export const ja: TranslationResources = {
           label: "エージェントのエラー",
           description: "エージェントがエラーで停止したとき",
         },
+        coordinatorReplies: {
+          label: "コーディネーターの返信",
+          description: "別の画面を見ているときに新しい返信を通知します。",
+        },
         agentFinished: {
           label: "エージェントが完了",
           description: "エージェントがターンを完了したとき",

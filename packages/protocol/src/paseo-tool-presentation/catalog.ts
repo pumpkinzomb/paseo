@@ -414,6 +414,14 @@ export const PASEO_TOOL_CATALOG = {
     context: field("workspaceId"),
     detail: { inputOrder: ["serverId", "projectId", "workspaceId", "query"] },
   },
+  work_review: {
+    label: "Review work criteria",
+    completedLabel: "Reviewed work criteria",
+    detail: {
+      inputOrder: ["action", "id", "brief", "findings"],
+      outputFields: ["state", "pending"],
+    },
+  },
   inspect_workspace_cleanup: {
     label: "Inspect cleanup candidates",
     completedLabel: "Inspected cleanup candidates",

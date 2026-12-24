@@ -3239,6 +3239,10 @@ export const fr: TranslationResources = {
           label: "Erreur de l’agent",
           description: "Quand un agent s’arrête avec une erreur",
         },
+        coordinatorReplies: {
+          label: "Réponses du coordinateur",
+          description: "Recevoir les nouvelles réponses lorsque la discussion est en arrière-plan.",
+        },
         agentFinished: {
           label: "L’agent a terminé",
           description: "Quand un agent termine un tour",

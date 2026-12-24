@@ -3051,6 +3051,7 @@ class ClaudeAgentSession implements AgentSession {
   private cachedRuntimeInfo: AgentRuntimeInfo | null = null;
   private lastOptionsModel: string | null = null;
   private lastRuntimeModel: string | null = null;
+  private temporaryModel: { selected: string; actual: string } | null = null;
   private readonly resultMeter = new ClaudeResultMeter();
   private compacting = false;
   private compactionOperationId: string | undefined;
@@ -3179,6 +3180,10 @@ class ClaudeAgentSession implements AgentSession {
   }
 
   async getRuntimeInfo(): Promise<AgentRuntimeInfo> {
+    return this.runtimeSnapshot();
+  }
+
+  private runtimeSnapshot(): AgentRuntimeInfo {
     if (this.cachedRuntimeInfo) {
       return { ...this.cachedRuntimeInfo };
     }
@@ -3186,7 +3191,7 @@ class ClaudeAgentSession implements AgentSession {
     const info: AgentRuntimeInfo = {
       provider: "claude",
       sessionId: this.claudeSessionId,
-      model: this.lastOptionsModel ?? this.config.model ?? null,
+      model: this.temporaryModel?.selected ?? this.lastOptionsModel ?? this.config.model ?? null,
       modeId: this.currentMode ?? null,
       ...(this.independentUltracode &&
       this.config.thinkingOptionId === CLAUDE_ULTRACODE_THINKING_OPTION_ID
@@ -3201,6 +3206,7 @@ class ClaudeAgentSession implements AgentSession {
         ? {
             extra: {
               runtimeModel: this.lastRuntimeModel,
+              ...(this.temporaryModel ? { temporaryModel: this.temporaryModel.actual } : {}),
             },
           }
         : {}),
@@ -3228,6 +3234,34 @@ class ClaudeAgentSession implements AgentSession {
     return result;
   }
 
+  private async restoreTemporaryModel() {
+    // Only a new foreground request can restore a session-wide SDK fallback.
+    // Never resubmit the refused prompt, steer a running turn or change a child.
+    const pending = this.temporaryModel;
+    if (pending && this.query) {
+      const query = this.query;
+      try {
+        await query.setModel(pending.selected);
+      } catch {
+        throw Error(
+          `Claude could not restore ${pending.selected} after switching to ${pending.actual}. No message was sent.`,
+        );
+      }
+      if (this.query !== query || this.closed)
+        throw Error("Claude session changed during model restoration");
+      if (this.temporaryModel === pending) {
+        this.temporaryModel = null;
+        this.lastOptionsModel = pending.selected;
+        this.lastRuntimeModel = null;
+        this.cachedRuntimeInfo = null;
+        this.notifySubscribers({
+          type: "model_changed",
+          provider: "claude",
+          runtimeInfo: this.runtimeSnapshot(),
+        });
+      }
+    }
+  }
   async startTurn(
     prompt: AgentPromptInput,
     options?: AgentRunOptions,
@@ -3307,6 +3341,7 @@ class ClaudeAgentSession implements AgentSession {
 
     try {
       await this.ensureQuery();
+      if (!cancelIssued) await this.restoreTemporaryModel();
       if (cancelIssued) {
         // Stopped while Claude was still starting up: withdrawn by never sending it.
         if (sdkUserMessageId) this.unstartedMessages.delete(sdkUserMessageId);
@@ -3572,6 +3607,7 @@ class ClaudeAgentSession implements AgentSession {
     } catch (error) {
       throw normalizeClaudeSdkError(error);
     }
+    this.temporaryModel = null;
     this.config.model = normalizedModelId ?? undefined;
     this.reconcileThinkingOptionForModel(normalizedModelId);
     const ultracode = this.resolveUltracodeSetting();
@@ -6422,6 +6458,26 @@ class ClaudeAgentSession implements AgentSession {
   }
 
   private appendSystemMessageEvents(
+    message: Extract<SDKMessage, { type: "system" }>,
+    events: AgentStreamEvent[],
+  ) {
+    if (message.subtype === "model_refusal_fallback") {
+      if (message.scope === "local" || message.direction !== "retry") return;
+      const selected = this.temporaryModel?.selected ?? this.config.model ?? message.original_model;
+      if (!selected || !message.fallback_model || selected === message.fallback_model) return;
+      this.temporaryModel = { selected, actual: message.fallback_model };
+      this.lastRuntimeModel = message.fallback_model;
+      this.cachedRuntimeInfo = null;
+      events.push({
+        type: "model_changed",
+        provider: "claude",
+        runtimeInfo: this.runtimeSnapshot(),
+      });
+      return;
+    }
+    this.appendSessionEvents(message, events);
+  }
+  private appendSessionEvents(
     message: Extract<SDKMessage, { type: "system" }>,
     events: AgentStreamEvent[],
   ): void {

@@ -933,6 +933,25 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
             .sort(),
         ).toEqual(expected);
         for (const tool of listed) expect(tool.inputSchema.type, tool.name).toBe("object");
+        const prepared = await client.callTool({
+          name: "work_review",
+          arguments: {
+            action: "prepare",
+            brief: {
+              goal: "Check login",
+              baseline: "Login.tsx",
+              references: ["Existing Form"],
+              direction: "Preserve UX",
+              criteria: [{ kind: "behavior", expected: "Submit once" }],
+            },
+          },
+        });
+        expect(prepared.structuredContent, JSON.stringify(prepared.content)).toMatchObject({
+          state: "planned",
+          pending: [1],
+        });
+        const read = await client.callTool({ name: "work_review", arguments: { action: "read" } });
+        expect(read.structuredContent).toEqual(prepared.structuredContent);
         for (const call of macCalls) {
           const result = await client.callTool(call);
           expect(result.isError, JSON.stringify(result)).not.toBe(true);
@@ -948,6 +967,9 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
       expect(prepare).toHaveBeenCalledTimes(2);
       expect(declare).toHaveBeenCalledTimes(2);
       actor.metadata["paseo.coordination-role"] = "worker";
+      expect(
+        (await client.callTool({ name: "work_review", arguments: { action: "read" } })).isError,
+      ).toBe(true);
       for (const call of macCalls) expect((await client.callTool(call)).isError).toBe(true);
       expect(external).toHaveBeenCalledTimes(4);
       expect(desktop).toHaveBeenCalledTimes(2);

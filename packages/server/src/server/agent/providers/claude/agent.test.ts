@@ -783,6 +783,63 @@ describe("ClaudeAgentSession features", () => {
     };
   }
 
+  test.each(["session", "local"] as const)(
+    "keeps Claude %s fallback confined to its turn",
+    async (scope) => {
+      const mock = createStreamingQueryMock();
+      const session = await new ClaudeAgentClient({
+        logger,
+        queryFactory: mock.queryFactory,
+        resolveBinary: async () => "/test/claude/bin",
+      }).createSession({ provider: "claude", cwd: process.cwd(), model: "claude-sonnet-5-6" });
+      try {
+        const events: AgentStreamEvent[] = [];
+        session.subscribe((e) => {
+          events.push(e);
+        });
+        await session.startTurn("first");
+        mock.push({
+          type: "system",
+          subtype: "model_refusal_fallback",
+          session_id: "fallback-session",
+          direction: "retry",
+          trigger: "refusal",
+          scope,
+          original_model: "claude-sonnet-5-6",
+          fallback_model: "claude-sonnet-5",
+          request_id: null,
+          uuid: "00000000-0000-4000-8000-000000000000",
+        } as SDKMessage);
+        mock.push({
+          type: "assistant",
+          message: { content: "ok" },
+          session_id: "fallback-session",
+        } as SDKMessage);
+        mock.push({
+          type: "result",
+          subtype: "success",
+          session_id: "fallback-session",
+          total_cost_usd: 0,
+        } as SDKMessage);
+        await vi.waitFor(() =>
+          expect(events).toContainEqual(expect.objectContaining({ type: "turn_completed" })),
+        );
+        const info = await session.getRuntimeInfo();
+        expect(info.model).toBe("claude-sonnet-5-6");
+        expect(info.extra?.temporaryModel).toBe(
+          scope === "session" ? "claude-sonnet-5" : undefined,
+        );
+        expect(mock.queryMock.setModel).not.toHaveBeenCalled();
+        await session.startTurn("next");
+        expect(mock.queryMock.setModel).toHaveBeenCalledTimes(scope === "session" ? 1 : 0);
+        if (scope === "session")
+          expect(mock.queryMock.setModel).toHaveBeenCalledWith("claude-sonnet-5-6");
+        expect((await session.getRuntimeInfo()).extra?.temporaryModel).toBeUndefined();
+      } finally {
+        await session.close();
+      }
+    },
+  );
   async function startToolForClosure(toolName = "Bash") {
     const mock = createStreamingQueryMock();
     const session = await new ClaudeAgentClient({

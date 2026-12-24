@@ -289,3 +289,29 @@ test("fresh installs respect the global SSH auto-load setting and avoid guessing
   ])
     expect(automaticIdentity(value)).toBeUndefined();
 });
+
+test.skipIf(process.platform !== "darwin")(
+  "keeps temporary output outside the worktree and removes it even on failure",
+  async () => {
+    const dir = await createTempDir("neko-scratch-");
+    try {
+      const root = await realpath(dir);
+      const result = await runReviewedMacWorkspaceCommand({
+        workspaceRoot: root,
+        cwd: root,
+        ownerAuthorizedWorkspace: () => true,
+        canManage: async () => false,
+        command:
+          'mkdir "$TMPDIR/node-compile-cache" && echo "$TMPDIR" && echo kept > result && exit 7',
+      });
+      expect(result.exitCode).toBe(7);
+      const scratch = result.output.trim();
+      expect(scratch).toContain("/neko-command-");
+      expect(scratch.startsWith(root)).toBe(false);
+      await expect(lstat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(join(root, "result"), "utf8")).toBe("kept\n");
+    } finally {
+      await removeTempDir(dir);
+    }
+  },
+);

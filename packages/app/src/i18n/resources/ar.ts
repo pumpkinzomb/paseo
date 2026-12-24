@@ -3187,6 +3187,10 @@ export const ar: TranslationResources = {
           label: "تعطّل الوكيل بخطأ",
           description: "عندما يتوقف الوكيل بسبب خطأ",
         },
+        coordinatorReplies: {
+          label: "ردود المنسق",
+          description: "أبلغني بالردود الجديدة عندما لا أشاهد محادثة المنسق.",
+        },
         agentFinished: {
           label: "انتهى الوكيل",
           description: "عندما يكمل الوكيل دورة عمل",

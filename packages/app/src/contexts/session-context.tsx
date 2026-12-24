@@ -1,7 +1,10 @@
 import { useRef, ReactNode, useCallback, useEffect } from "react";
 import { Buffer } from "buffer";
 import { AppState } from "react-native";
-import { isNative } from "@/constants/platform";
+import { key as coordinatorPinKey, type Pin } from "@/default-assistant/coordinator-pin";
+import { APP_SETTINGS_QUERY_KEY, type AppSettings } from "@/hooks/use-settings/storage";
+import type { AssistantConversation } from "@getpaseo/protocol/messages";
+import { getIsElectron, isNative } from "@/constants/platform";
 import { observeOpenWorkspaceAgentIds } from "@/stores/workspace-layout-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -201,9 +204,38 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       agentId: string;
       reason: "finished" | "error" | "permission";
       timestamp: string;
+      shouldNotify: boolean;
+      replyTurnId?: string;
       notification?: AgentAttentionNotificationPayload;
     }) => {
+      const pin =
+        getIsElectron() && params.reason === "finished"
+          ? queryClient.getQueryData<Pin | null>([coordinatorPinKey])
+          : null;
+      const current =
+        pin?.serverId === serverId
+          ? (queryClient.getQueryData<AssistantConversation>([
+              "assistantLogicalConversation",
+              serverId,
+              pin.agentId,
+            ]) ??
+            queryClient.getQueryData<AssistantConversation>([
+              "coordinator-brief",
+              serverId,
+              pin.agentId,
+            ]))
+          : null;
       deliverAgentAttentionOsNotification({
+        coordinator:
+          pin && pin.serverId === serverId && !current?.archivedAt
+            ? {
+                agentId: current?.activeAgentId ?? pin.agentId,
+                name: pin.name,
+                enabled:
+                  queryClient.getQueryData<AppSettings>(APP_SETTINGS_QUERY_KEY)
+                    ?.coordinatorReplies !== false,
+              }
+            : undefined,
         serverId,
         params,
         appState: appStateRef.current,
@@ -420,7 +452,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     const unsubAgentAttention = onFeed("agent_attention_required", (message) => {
       if (message.type !== "agent_attention_required") return;
       const notification = message.payload;
-      if (notification.shouldNotify) {
+      if (notification.shouldNotify || (getIsElectron() && notification.replyTurnId)) {
         notifyAgentAttention(notification);
       }
     });

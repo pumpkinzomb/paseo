@@ -132,6 +132,7 @@ export interface AppSettings {
   /** Desktop-only preferences for implicit opens into the ordinary side pane. */
   openInSidePane: OpenInSidePanePreferences;
   pullRequestOpenLocation: PullRequestOpenLocation;
+  coordinatorReplies: boolean;
   notifications: NotificationPreferences;
 }
 
@@ -191,6 +192,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   filePanelAssociations: {},
   openInSidePane: DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES,
   pullRequestOpenLocation: "explorer",
+  coordinatorReplies: true,
   notifications: DEFAULT_NOTIFICATION_PREFERENCES,
 };
 
@@ -324,6 +326,7 @@ const StoredAppSettingsSchema = z
         legacyPullRequestsInSidePane: undefined,
       }),
     pullRequestOpenLocation: z.enum(["main", "side", "explorer"]).optional(),
+    coordinatorReplies: z.boolean().catch(true),
     notifications: z
       .unknown()
       .transform((value) => normalizeNotificationPreferences(value))

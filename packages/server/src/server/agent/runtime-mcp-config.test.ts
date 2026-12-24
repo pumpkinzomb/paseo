@@ -389,6 +389,7 @@ const BUILTIN_APPROVAL_MATRIX = {
     "send_agent_prompt",
     "start_delegated_workspace_script",
     "list_terminals",
+    "work_review",
     "session_compaction",
     "set_session_model",
     "update_agent",

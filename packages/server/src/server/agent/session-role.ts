@@ -93,6 +93,7 @@ export const toolPolicies = {
   checkpoint_own_context: "scoped",
   react_to_current_user_message: "scoped",
   ensure_task_dependencies: "task",
+  work_review: "manage",
   complete_task: "manage",
   list_provider_sessions: "scoped",
   connect_provider_session: "scoped",

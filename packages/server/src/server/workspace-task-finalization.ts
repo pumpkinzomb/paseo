@@ -1,5 +1,5 @@
 import { inspectTaskArtifacts } from "@getpaseo/plugin/server";
-import { outputSnapshot } from "./task-output-review.js";
+import { outputSnapshot, verifiedNodeCache } from "./task-output-review.js";
 import { viteOutput } from "./task-vite-output.js";
 import { cargoCache } from "./task-build-output.js";
 import { constants } from "node:fs";
@@ -592,6 +592,12 @@ function isManagedReceipt(entry: string) {
     (entry.startsWith("?? ") || entry.startsWith("!! "))
   );
 }
+async function isDisposableNodeCache(root: string, entry: string) {
+  return (
+    (entry === "?? node-compile-cache/" || entry === "!! node-compile-cache/") &&
+    verifiedNodeCache(root).catch(() => false)
+  );
+}
 async function disposableRoots(
   root: string,
   workspaceId: string,
@@ -660,6 +666,10 @@ async function disposableRoots(
     if (entry === "?? paseo.json") {
       retainedConfigBlob = await requireRetainedConfig(root);
       roots.push("paseo.json");
+      continue;
+    }
+    if (await isDisposableNodeCache(root, entry)) {
+      roots.push(entry.slice(3));
       continue;
     }
     if (!entry.startsWith("!! ")) throw new Error("Task checkout contains unpublished files");

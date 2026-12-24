@@ -3138,6 +3138,10 @@ export const zhCN: TranslationResources = {
           label: "智能体出错",
           description: "当智能体因错误停止时",
         },
+        coordinatorReplies: {
+          label: "协调员回复",
+          description: "未查看协调员对话时，通知我有新回复。",
+        },
         agentFinished: {
           label: "智能体已完成",
           description: "当智能体完成一轮回复时",

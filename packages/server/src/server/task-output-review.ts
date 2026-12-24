@@ -1,3 +1,4 @@
+import { crc32 } from "node:zlib";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { createHash, X509Certificate } from "node:crypto";
@@ -143,6 +144,53 @@ async function checkedRoots(root: string, paths: string[]) {
     pending.push(file);
   }
   return pending;
+}
+
+// Old reviewed commands used the checkout as TMPDIR. Only admit intact Node
+// compile cache records when classifying disposable output. Recheck before retirement.
+export async function verifiedNodeCache(root: string) {
+  const base = path.join(root, "node-compile-cache");
+  const owner = await lstat(root);
+  const directory = async (dir: string) => {
+    const stat = await lstat(dir);
+    if (
+      !stat.isDirectory() ||
+      stat.uid !== owner.uid ||
+      stat.dev !== owner.dev ||
+      (await realpath(dir)) !== dir
+    )
+      throw Error("Unsafe cache");
+    return readdir(dir);
+  };
+  let bytes = 0,
+    count = 0;
+  for (const version of await directory(base)) {
+    if (!/^v\d+\.\d+\.\d+-[a-z0-9_]+-[a-f0-9]{8}(?:-\d+)?$/.test(version)) return false;
+    const dir = path.join(base, version);
+    for (const key of await directory(dir)) {
+      if (!/^[a-f0-9]{8}$/.test(key) || ++count > 4096) return false;
+      const file = path.join(dir, key);
+      const stat = await lstat(file);
+      if (
+        !stat.isFile() ||
+        stat.nlink !== 1 ||
+        stat.dev !== owner.dev ||
+        stat.uid !== owner.uid ||
+        (bytes += stat.size) > 64 * 1024 * 1024
+      )
+        return false;
+      const data = await readRegular(file);
+      if (
+        data.length < 24 ||
+        data.readUInt32LE(0) !== 0x8adfdbb2 ||
+        data.readUInt32LE(8) !== data.length - 20 ||
+        data.readUInt32LE(16) !== crc32(data.subarray(20)) ||
+        data.readUInt16LE(22) !== 0xc0de
+      )
+        return false;
+    }
+  }
+  return count > 0;
 }
 
 // Bind an owning lead's decision to one ignored inventory. Never read file contents

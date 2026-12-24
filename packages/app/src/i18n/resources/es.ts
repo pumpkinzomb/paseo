@@ -3177,6 +3177,10 @@ export const es: TranslationResources = {
           label: "Error del agente",
           description: "Cuando un agente se detiene con un error",
         },
+        coordinatorReplies: {
+          label: "Respuestas del coordinador",
+          description: "Avisarme de las respuestas cuando no esté viendo el chat.",
+        },
         agentFinished: {
           label: "El agente terminó",
           description: "Cuando un agente completa un turno",

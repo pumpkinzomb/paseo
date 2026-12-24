@@ -13,6 +13,8 @@ interface NotificationClickPayload {
   data?: Record<string, unknown>;
 }
 
+// Several renderer windows can observe the same coordinator turn.
+const recentReplies = new Set<string>();
 const activeNotifications = new Set<Notification>();
 
 function toTrimmedString(value: unknown): string | null {
@@ -96,6 +98,12 @@ export function registerNotificationHandlers(): void {
     const data = toRecord(rawInput?.data);
     const icon = getNotificationIcon();
     const settings = await getDesktopSettingsStore().get();
+    if (typeof data?.coordinatorTurnId === "string") {
+      const key = JSON.stringify([data.serverId, data.agentId, data.coordinatorTurnId]);
+      if (recentReplies.has(key)) return true;
+      recentReplies.add(key);
+      if (recentReplies.size > 256) recentReplies.delete(recentReplies.values().next().value!);
+    }
     const notification = new Notification({
       title,
       ...(body ? { body } : {}),

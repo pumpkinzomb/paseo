@@ -3216,6 +3216,10 @@ export const ru: TranslationResources = {
           label: "Ошибка агента",
           description: "Когда агент останавливается из-за ошибки",
         },
+        coordinatorReplies: {
+          label: "Ответы координатора",
+          description: "Уведомлять о новых ответах, когда я не просматриваю чат.",
+        },
         agentFinished: {
           label: "Агент завершил работу",
           description: "Когда агент завершает ход",

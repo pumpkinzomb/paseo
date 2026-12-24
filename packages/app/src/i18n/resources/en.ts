@@ -3354,6 +3354,10 @@ export const en = {
           label: "Agent errored",
           description: "When an agent stops with an error",
         },
+        coordinatorReplies: {
+          label: "Coordinator replies",
+          description: "Notify me of new replies when I’m away from the coordinator chat.",
+        },
         agentFinished: {
           label: "Agent finished",
           description: "When an agent completes a turn",

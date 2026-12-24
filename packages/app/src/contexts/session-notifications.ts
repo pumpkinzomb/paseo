@@ -105,45 +105,42 @@ export function resolveAgentAttentionNotification(
   });
 }
 
-export function deliverAgentAttentionOsNotification(input: {
+interface AttentionInput {
   serverId: string;
   params: {
     agentId: string;
     reason: "finished" | "error" | "permission";
+    shouldNotify?: boolean;
+    replyTurnId?: string;
     timestamp: string;
     notification?: AgentAttentionNotificationPayload;
   };
+  coordinator?: { agentId: string; name: string; enabled: boolean };
   appState?: string;
   isActivelyVisible?: boolean;
   session: SessionState | undefined;
   attentionNotified: Map<string, number>;
   preferences: NotificationPreferences;
   sendNotification: OsNotificationSender;
-}): boolean {
-  const attentionFocusedAgentId = input.session?.focusedAgentId ?? null;
-  const isActivelyVisible =
-    input.isActivelyVisible ?? getIsAppActivelyVisible(input.appState ?? "active");
-  const isAwayFromAgent = !isActivelyVisible || attentionFocusedAgentId !== input.params.agentId;
-  if (!isAwayFromAgent) {
-    return false;
-  }
+}
 
-  if (
-    !shouldDeliverNotification(input.preferences, {
-      kind: "agent",
-      reason: input.params.reason,
-    })
-  ) {
-    return false;
-  }
+function shouldDeliverReply(input: AttentionInput, coordinator: AttentionInput["coordinator"]) {
+  if (coordinator)
+    return (
+      coordinator.enabled &&
+      input.preferences.enabled &&
+      !!input.params.replyTurnId &&
+      !!input.params.notification
+    );
+  return (
+    input.params.shouldNotify !== false &&
+    shouldDeliverNotification(input.preferences, { kind: "agent", reason: input.params.reason })
+  );
+}
 
-  const timestampMs = new Date(input.params.timestamp).getTime();
-  const lastNotified = input.attentionNotified.get(input.params.agentId);
-  if (lastNotified && lastNotified >= timestampMs) {
-    return false;
-  }
-  input.attentionNotified.set(input.params.agentId, timestampMs);
-
+function resolveAttention(input: AttentionInput) {
+  if (input.params.notification)
+    return input.params.notification.data.workspaceId ? input.params.notification : null;
   const head = input.session?.agentStreamHead.get(input.params.agentId) ?? [];
   const tail = input.session?.agentStreamTail.get(input.params.agentId) ?? [];
   const assistantMessage =
@@ -151,7 +148,7 @@ export function deliverAgentAttentionOsNotification(input: {
   const permissionRequest = getLatestPermissionRequest(input.session, input.params.agentId);
   const workspaceId = input.session?.agents?.get(input.params.agentId)?.workspaceId;
 
-  const notification = resolveAgentAttentionNotification({
+  return resolveAgentAttentionNotification({
     notification: input.params.notification,
     reason: input.params.reason,
     serverId: input.serverId,
@@ -160,14 +157,37 @@ export function deliverAgentAttentionOsNotification(input: {
     assistantMessage,
     permissionRequest,
   });
-  if (!notification) {
+}
+
+export function deliverAgentAttentionOsNotification(input: AttentionInput): boolean {
+  const coordinator =
+    input.params.reason === "finished" && input.coordinator?.agentId === input.params.agentId
+      ? input.coordinator
+      : undefined;
+  const attentionFocusedAgentId = input.session?.focusedAgentId ?? null;
+  const isActivelyVisible =
+    input.isActivelyVisible ?? getIsAppActivelyVisible(input.appState ?? "active");
+  const isAwayFromAgent = !isActivelyVisible || attentionFocusedAgentId !== input.params.agentId;
+  if (!isAwayFromAgent) {
     return false;
   }
 
+  if (!shouldDeliverReply(input, coordinator)) return false;
+  const notification = resolveAttention(input);
+  if (!notification) return false;
+  const timestampMs = new Date(input.params.timestamp).getTime();
+  const lastNotified = input.attentionNotified.get(input.params.agentId);
+  if (lastNotified && lastNotified >= timestampMs) {
+    return false;
+  }
+  input.attentionNotified.set(input.params.agentId, timestampMs);
+
   void input.sendNotification({
-    title: notification.title,
-    body: notification.body,
-    data: notification.data,
+    title: coordinator?.name ?? notification.title,
+    body: coordinator && input.preferences.hidePreviews ? undefined : notification.body,
+    data: coordinator
+      ? { ...notification.data, coordinatorTurnId: input.params.replyTurnId }
+      : notification.data,
   });
   return true;
 }

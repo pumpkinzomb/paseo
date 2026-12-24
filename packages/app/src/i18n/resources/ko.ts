@@ -3343,6 +3343,10 @@ export const ko: TranslationResources = {
           label: "에이전트 오류",
           description: "에이전트가 오류로 중단될 때",
         },
+        coordinatorReplies: {
+          label: "코디네이터 답장",
+          description: "다른 화면을 보고 있을 때 코디네이터의 새 답장을 알려요.",
+        },
         agentFinished: {
           label: "에이전트 완료",
           description: "에이전트가 턴을 완료할 때",

@@ -208,7 +208,7 @@ function connectClient(
     appVisible: boolean;
     appVisibilityChangedAt?: Date;
   } | null,
-  options: { subscribed?: boolean; supportsAgentWorkspace?: boolean } = {},
+  options: { subscribed?: boolean; supportsAgentWorkspace?: boolean; dedicated?: boolean } = {},
 ) {
   const ws = createOpenSocket();
   const delivery = new SessionDelivery(() => {});
@@ -222,6 +222,7 @@ function connectClient(
         options.supportsAgentWorkspace ?? true,
       ),
       delivery,
+      supportsForSource: () => options.dedicated === true,
       wantsSourceNotification: () => true,
     },
     clientId: "client-test",
@@ -249,6 +250,37 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
     vi.clearAllMocks();
   });
 
+  it.each([
+    { visible: false, text: "hello", expected: "turn-X" },
+    { visible: false, text: " ", expected: undefined },
+    { visible: true, text: "hello", expected: undefined },
+  ])(
+    "marks only unseen real replies on the desktop feed ($visible, $text)",
+    async ({ visible, text, expected }) => {
+      const { server } = createServer({ getLastAssistantMessage: vi.fn(async () => text) });
+      const ws = connectClient(
+        server,
+        {
+          deviceType: "web",
+          appVisible: visible,
+          focusedAgentId: "agent-X",
+          lastActivityAt: new Date(Date.now() - (visible ? 0 : 300000)),
+        },
+        { dedicated: true },
+      );
+      await asInternals<WebSocketServerInternals>(server).broadcastAgentAttention({
+        agentId: "agent-X",
+        provider: "claude",
+        reason: "finished",
+        finishedTurnId: "turn-X",
+        attentionTimestamp: new Date(),
+      });
+      const frame = JSON.parse(String(ws.send.mock.calls[0]?.[0])).message;
+      expect(frame.type).toBe("agent_attention_required");
+      expect(frame.payload.shouldNotify).toBe(false);
+      expect(frame.payload.replyTurnId).toBe(expected);
+    },
+  );
   it("does not emit attention or include presence without an agent-directory subscription", async () => {
     const { server, pushNotifications } = createServer();
     const now = new Date();

@@ -383,6 +383,7 @@ type AgentControlsSlice = {
   provider: string;
   cwd: string | null;
   runtimeModelId: string | null;
+  temporaryModel?: string;
   model: string | null | undefined;
   options: ProviderOptions | undefined;
   controls: AgentOptionControl[] | undefined;
@@ -402,6 +403,10 @@ function selectAgentControlsSlice(
   return {
     provider: currentAgent.provider,
     cwd: currentAgent.cwd,
+    temporaryModel:
+      typeof currentAgent.runtimeInfo?.extra?.temporaryModel === "string"
+        ? currentAgent.runtimeInfo.extra.temporaryModel
+        : undefined,
     runtimeModelId: currentAgent.runtimeInfo?.model ?? null,
     model: currentAgent.model,
     options: currentAgent.options,
@@ -1222,6 +1227,51 @@ function resolveControlledAgentControlsProps(input: {
   };
 }
 
+function useTemporaryModel(
+  agent: AgentControlsSlice,
+  activeStagedSwitch: SwitchDraft | null,
+  snapshotSelectedEntry: ReturnType<typeof resolveProviderSnapshotEntry>,
+  originalProviders: ProviderSelectorProvider[],
+  effectiveProvider: string | undefined,
+) {
+  const { i18n } = useTranslation();
+  const temporaryModel = activeStagedSwitch ? undefined : agent?.temporaryModel;
+  const visibleModelId = agent?.runtimeModelId;
+  const temporaryLabel = useCallback(
+    (id: string, label: string) => {
+      if (!temporaryModel || id !== visibleModelId) return label;
+      const fallback =
+        snapshotSelectedEntry?.models?.find((m) => m.id === temporaryModel)?.label ??
+        temporaryModel;
+      return (
+        label +
+        " → " +
+        fallback +
+        " · " +
+        (i18n.language?.startsWith("ko") ? "이번 턴" : "this turn")
+      );
+    },
+    [temporaryModel, visibleModelId, snapshotSelectedEntry, i18n.language],
+  );
+  const agentModelSelectorProviders = temporaryModel
+    ? originalProviders.map((p) =>
+        p.id === effectiveProvider && p.modelSelection.kind === "models"
+          ? {
+              ...p,
+              modelSelection: {
+                ...p.modelSelection,
+                rows: p.modelSelection.rows.map((row) => ({
+                  ...row,
+                  modelLabel: temporaryLabel(row.modelId, row.modelLabel),
+                })),
+              },
+            }
+          : p,
+      )
+    : originalProviders;
+  return { agentModelSelectorProviders, temporaryLabel };
+}
+
 export const AgentControls = memo(function AgentControls({
   memoryButton,
   showToolbar,
@@ -1275,7 +1325,7 @@ export const AgentControls = memo(function AgentControls({
     () => buildAgentProviderModels(effectiveProvider, models),
     [effectiveProvider, models],
   );
-  const agentModelSelectorProviders = useMemo(() => {
+  const originalProviders = useMemo(() => {
     if (supportsProviderSwitching && snapshotEntries && snapshotEntries.length > 0) {
       const selectable = buildSelectableProviderSelectorProviders(snapshotEntries, {
         selectedProvider: effectiveProvider ?? null,
@@ -1298,6 +1348,13 @@ export const AgentControls = memo(function AgentControls({
     supportsProviderSwitching,
   ]);
 
+  const { agentModelSelectorProviders, temporaryLabel } = useTemporaryModel(
+    agent,
+    activeStagedSwitch,
+    snapshotSelectedEntry,
+    originalProviders,
+    effectiveProvider,
+  );
   const modelSelection = resolveAgentModelSelectionWithStagedSwitch({
     models,
     agent,
@@ -1305,8 +1362,11 @@ export const AgentControls = memo(function AgentControls({
   });
 
   const modelOptions = useMemo<AgentControlOption[]>(() => {
-    return (models ?? []).map((model) => ({ id: model.id, label: model.label }));
-  }, [models]);
+    return (models ?? []).map((model) => ({
+      id: model.id,
+      label: temporaryLabel(model.id, model.label),
+    }));
+  }, [models, temporaryLabel]);
 
   const thinkingOptions = useMemo<AgentControlOption[]>(() => {
     return (modelSelection.thinkingOptions ?? []).map((option) => ({

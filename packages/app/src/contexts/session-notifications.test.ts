@@ -376,3 +376,79 @@ describe("session OS notification filtering", () => {
     ]);
   });
 });
+
+describe("desktop coordinator replies", () => {
+  function fixture() {
+    const recorder = createNotificationRecorder();
+    const params = {
+      ...makeAgentAttentionParams("finished"),
+      shouldNotify: false,
+      replyTurnId: "first",
+    };
+    const input = {
+      serverId: "srv-1",
+      session: undefined,
+      params,
+      isActivelyVisible: false,
+      coordinator: { agentId: params.agentId, name: "Sunny", enabled: true },
+      preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+      attentionNotified: new Map<string, number>(),
+      sendNotification: recorder.sendNotification,
+    };
+    return { input, recorder };
+  }
+  it("alerts away from the chat even without desktop presence and targets the correct chat", () => {
+    const { input, recorder } = fixture();
+    expect(deliverAgentAttentionOsNotification(input)).toBe(true);
+    expect(deliverAgentAttentionOsNotification(input)).toBe(false);
+    expect(recorder.sent).toEqual([
+      {
+        title: "Sunny",
+        body: input.params.notification.body,
+        data: { ...input.params.notification.data, coordinatorTurnId: "first" },
+      },
+    ]);
+  });
+  it("honors preview privacy, global mute and coordinator opt-out independently", () => {
+    const { input, recorder } = fixture();
+    expect(
+      deliverAgentAttentionOsNotification({
+        ...input,
+        preferences: { ...input.preferences, enabled: false },
+      }),
+    ).toBe(false);
+    expect(
+      deliverAgentAttentionOsNotification({
+        ...input,
+        coordinator: { ...input.coordinator, enabled: false },
+      }),
+    ).toBe(false);
+    expect(
+      deliverAgentAttentionOsNotification({
+        ...input,
+        preferences: { ...input.preferences, hidePreviews: true },
+      }),
+    ).toBe(true);
+    expect(recorder.sent[0].body).toBeUndefined();
+  });
+  it("does not turn other agents, missing replies or focused chats into banners", () => {
+    const { input, recorder } = fixture();
+    expect(deliverAgentAttentionOsNotification({ ...input, coordinator: undefined })).toBe(false);
+    expect(
+      deliverAgentAttentionOsNotification({
+        ...input,
+        params: { ...input.params, replyTurnId: undefined, shouldNotify: true },
+      }),
+    ).toBe(false);
+    expect(
+      deliverAgentAttentionOsNotification({
+        ...input,
+        isActivelyVisible: true,
+        session: {
+          focusedAgentId: input.params.agentId,
+        } as import("@/stores/session-store").SessionState,
+      }),
+    ).toBe(false);
+    expect(recorder.sent).toHaveLength(0);
+  });
+});

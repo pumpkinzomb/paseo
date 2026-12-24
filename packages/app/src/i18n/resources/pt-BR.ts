@@ -3159,6 +3159,10 @@ export const ptBR: TranslationResources = {
           label: "Erro no agente",
           description: "Quando um agente para com erro",
         },
+        coordinatorReplies: {
+          label: "Respostas do coordenador",
+          description: "Avisar sobre novas respostas quando eu não estiver vendo a conversa.",
+        },
         agentFinished: {
           label: "Agente concluiu",
           description: "Quando um agente conclui um turno",

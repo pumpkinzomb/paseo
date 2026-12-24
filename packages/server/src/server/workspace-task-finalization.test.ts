@@ -1,4 +1,5 @@
 import { prepareTaskArtifactDirectory } from "@getpaseo/plugin/server";
+import { crc32 } from "node:zlib";
 import { createHash } from "node:crypto";
 import { writePaseoWorktreeMetadata } from "../utils/worktree-metadata.js";
 import { WorkspaceSetupRuntime } from "./workspace-setup-runtime.js";
@@ -3607,4 +3608,37 @@ it("accepts only the exact workspace's marked task artifacts and protects siblin
   expect((await f.service.inspect({}, "task")).blockers).toContain(
     "Task artifacts have missing or mixed ownership",
   );
+});
+
+it("automatically retires accepted tasks with only intact Node cache after restart", async () => {
+  const f = await fixture(false);
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  const dir = path.join(f.task, "node-compile-cache", "v24.2.0-arm64-7b018323-501");
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, "1234abcd");
+  const data = Buffer.alloc(128);
+  data.writeUInt32LE(0x8adfdbb2, 0);
+  data.writeUInt32LE(data.length - 20, 8);
+  data.writeUInt16LE(0xc0de, 22);
+  data.writeUInt32LE(crc32(data.subarray(20)), 16);
+  await writeFile(file, data);
+  await service.declareComplete("task", f.head);
+  expect(await service.inspectAcceptedOutputs("task", f.head)).toEqual({ readyForRetry: true });
+  await writeFile(path.join(dir, "notes"), "do not discard");
+  expect(await service.inspectAcceptedOutputs("task", f.head)).toHaveProperty("inventoryBlocker");
+  await rename(path.join(dir, "notes"), path.join(f.root, "kept"));
+  await writeFile(file, Buffer.concat([data, Buffer.of(0)]));
+  expect(await service.inspectAcceptedOutputs("task", f.head)).toHaveProperty("inventoryBlocker");
+  await writeFile(file, data);
+  const restarted = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  await restarted.reconcileCompletions(Date.now() + 60000);
+  const done = (await f.registry.get("task"))?.taskCompletion;
+  expect(done?.state, done?.reason).toBe("retired");
+  expect(await readFile(path.join(f.root, "kept"), "utf8")).toBe("do not discard");
 });

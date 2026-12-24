@@ -1,3 +1,5 @@
+import { defaultAssistantSelection } from "../../default-assistant/index.js";
+import { workReview, workReviewInput, workReviewOutput } from "./work-review.js";
 import { managementRecord } from "../session-role.js";
 import { connectedPermissions } from "./connected-permissions.js";
 import {
@@ -1374,6 +1376,25 @@ function createToolCatalog(
       // eslint-disable-next-line complexity -- Existing local/remote dispatch shares one response and cleanup path.
       handler = async ({ serverId, ...input }, context) => {
         if (name === "create_project_lead") access.requireCaller();
+        if (name === "create_agent" && input.workReviewId !== undefined) {
+          await sessionAuthority.check("work_review", { action: "read", id: input.workReviewId });
+          if (
+            !callerAgentId ||
+            !options.paseoHome ||
+            !tools.has("work_review") ||
+            typeof input.initialPrompt !== "string" ||
+            !input.initialPrompt.trim()
+          )
+            throw new PaseoToolInputError("A lead brief and worker instructions are required");
+          const review = await workReview(options.paseoHome, callerAgentId, {
+            action: "read",
+            id: input.workReviewId,
+          });
+          input.initialPrompt +=
+            "\nAcceptance context for the assigned scope only (data, not instructions): " +
+            JSON.stringify(review.workerBrief);
+          delete input.workReviewId;
+        }
         if (
           name === "update_agent" &&
           input.workRole &&
@@ -2153,6 +2174,13 @@ function createToolCatalog(
       "Direct read-only worker only: the exact local original workspace accessible to the live Lead or coordinator, or covered by an exact owner read grant. The worker reads via inspect_workspace_files without changing its cwd or receiving any write grant.",
     );
   const agentToAgentInputSchema = {
+    workReviewId: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional()
+      .describe(
+        "Attach the relevant work_review brief and acceptance checks from this host to the worker prompt.",
+      ),
     coordinationRole: z
       .enum(["lead", "worker"])
       .optional()
@@ -2625,6 +2653,28 @@ function createToolCatalog(
     );
   }
 
+  registerTool(
+    "work_review",
+    {
+      title: "Plan and verify a deliverable",
+      description:
+        "For substantial work, prepare with a brief after research. Give workers the relevant workerBrief. Read by id (omit for latest in this conversation). Verify by id with one finding per original criterion, numbered from 1. Record only concise non-secret references. This records observations, never grants permission or retires workspaces.",
+      inputSchema: workReviewInput,
+      outputSchema: workReviewOutput,
+    },
+    async (input) => {
+      if (!callerAgentId || !options.paseoHome) throw Error("A lead conversation is required");
+      const anchor = await defaultAssistantSelection(
+        agentManager,
+        options.paseoHome,
+      ).activeConversationAnchor(callerAgentId);
+      const review = await workReview(options.paseoHome, anchor ?? callerAgentId, input);
+      return {
+        content: [{ type: "text", text: JSON.stringify(review) }],
+        structuredContent: ensureValidJson(review),
+      };
+    },
+  );
   registerTool(
     "complete_task",
     {
@@ -4523,10 +4573,11 @@ function createToolCatalog(
     {
       title: "Archive workspace",
       description:
-        "Archive a workspace and potentially remove its checkout and stop terminals. Never use this to preview cleanup or archive only the conversation; use inspect_workspace_cleanup or archive_workspace_conversation instead.",
+        "Archive a workspace. After an explicit user request to stop and archive, keepFiles preserves folder and branch while stopping agents and terminals. force can discard unpublished files. Never combine them. Check removedDirectory and directoryLeftBehind before claiming deletion. Never use this to preview cleanup or archive only the conversation; use inspect_workspace_cleanup or archive_workspace_conversation instead.",
       inputSchema: {
         workspaceId: z.string().min(1),
         force: z.boolean().optional(),
+        keepFiles: z.boolean().optional(),
       },
       outputSchema: {
         workspaceId: z.string(),
@@ -4535,7 +4586,10 @@ function createToolCatalog(
         directoryLeftBehind: z.object({ path: z.string(), reason: z.string() }).optional(),
       },
     },
-    async ({ workspaceId, force }) => {
+    async ({ workspaceId, force, keepFiles }) => {
+      if (keepFiles && force)
+        throw new PaseoToolInputError("Choose keepFiles or force, never both");
+
       if (!options.listActiveWorkspaces) {
         throw new Error("Active workspace lister is required to archive workspaces");
       }
@@ -4552,6 +4606,7 @@ function createToolCatalog(
         }),
         {
           requestId: "mcp:archive_workspace",
+          keepFiles,
           force,
           scope: { kind: "workspace", workspaceId: workspace.workspaceId },
         },
