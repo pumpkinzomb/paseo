@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { lstat, realpath } from "node:fs/promises";
 import { projectGitRoots } from "../project-git-roots.js";
 import { macToolPath } from "./mac-tool-path.js";
@@ -89,16 +90,16 @@ export function macWorkspaceCommandProfile(
   return [
     "(version 1)",
     "(allow default)",
-    "(deny network*)",
-    // Both local and linked commands get the live management decision from session authority.
-    ...(managed
-      ? [
-          '(allow network-bind network-inbound (local tcp "localhost:*"))',
-          '(allow network-outbound (remote tcp "localhost:*"))',
-        ]
-      : []),
+    // Local and linked execution share the live management decision. Don't
+    // reclassify a network operation by command name or destination.
+    ...(managed ? [] : ["(deny network*)"]),
     `(deny file-read-data ${PRIVATE_READ_PATHS.map(path).join(" ")})`,
     `(allow file-read-data ${path(workspaceRoot)})`,
+    // OpenSSH verifies server keys against the target user's existing host list.
+    // Do not grant the directory, identity files, or a writable trust store.
+    ...(managed
+      ? [`(allow file-read-data (literal ${JSON.stringify(homedir() + "/.ssh/known_hosts")}))`]
+      : []),
     // Git reads the shared refs/config, but only writes the registered branch,
     // its own worktree metadata and the object paths derived by projectGitRoots.
     ...(git.length ? [`(allow file-read-data ${path(dirname(dirname(git[0]!)))})`] : []),
@@ -200,10 +201,13 @@ export async function runReviewedMacWorkspaceCommand(input: {
       env: {
         PATH: commandPath,
         HOME: boundary.workspaceRoot,
+        ...(managed && process.env.SSH_AUTH_SOCK
+          ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK }
+          : {}),
         TMPDIR: boundary.workspaceRoot,
         TERM: "dumb",
         GIT_TERMINAL_PROMPT: "0",
-        GIT_NO_LAZY_FETCH: "1",
+        ...(managed ? {} : { GIT_NO_LAZY_FETCH: "1" }),
       },
     });
     let used = 0;

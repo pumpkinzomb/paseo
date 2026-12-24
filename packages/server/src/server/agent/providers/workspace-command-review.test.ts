@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { expect, test } from "vitest";
 import {
+  macWorkspaceCommandProfile,
   buildReviewedMacWorkspaceCommand,
   resolveProjectCommandBoundary,
   runReviewedMacWorkspaceCommand,
@@ -182,4 +183,44 @@ test.skipIf(process.platform !== "darwin")(
     }
   },
   30000,
+);
+
+test("managers have normal network access without exposing SSH key files", () => {
+  const profile = macWorkspaceCommandProfile("/tmp/project", true);
+  expect(profile).not.toMatch(/deny network|localhost:/);
+  expect(profile).toContain("/.ssh/known_hosts");
+  expect(profile).not.toMatch(/allow file-read-data .*\/.ssh"/);
+  expect(macWorkspaceCommandProfile("/tmp/project", false)).toContain("(deny network*)");
+});
+
+test.skipIf(process.platform !== "darwin")(
+  "live management controls SSH agent socket access across role changes",
+  async () => {
+    const root = await realpath(await createTempDir("neko-managed-socket-"));
+    const socketPath = join(root, "agent.sock");
+    const server = createServer((socket) => socket.end("connected"));
+    const previous = process.env.SSH_AUTH_SOCK;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(socketPath, resolve);
+      });
+      process.env.SSH_AUTH_SOCK = socketPath;
+      for (const managed of [false, true, false]) {
+        const result = await runReviewedMacWorkspaceCommand({
+          workspaceRoot: root,
+          cwd: root,
+          canManage: async () => managed,
+          ownerAuthorizedWorkspace: () => true,
+          command: 'test -n "$SSH_AUTH_SOCK" && /usr/bin/nc -w 2 -U "$SSH_AUTH_SOCK"',
+        });
+        expect(result.output.includes("connected"), JSON.stringify(result)).toBe(managed);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.SSH_AUTH_SOCK;
+      else process.env.SSH_AUTH_SOCK = previous;
+      server.close();
+      await removeTempDir(root);
+    }
+  },
 );
