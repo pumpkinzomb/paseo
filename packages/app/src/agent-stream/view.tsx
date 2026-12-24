@@ -1951,10 +1951,12 @@ function PermissionActionButton({
   );
 }
 
-function PermissionRequestCard({
+export function PermissionRequestCard({
   permission,
   client,
+  onResolved,
 }: {
+  onResolved?: () => void;
   permission: PendingPermission;
   client: DaemonClient | null;
 }) {
@@ -2053,11 +2055,13 @@ function PermissionRequestCard({
         agentId: permission.agentId,
         requestId: permission.request.id,
         response,
-      }).catch((error) => {
-        console.error("[PermissionRequestCard] Failed to respond to permission:", error);
-      });
+      })
+        .then(() => onResolved?.())
+        .catch((error) => {
+          console.error("[PermissionRequestCard] Failed to respond to permission:", error);
+        });
     },
-    [permission.agentId, permission.request.id, respondToPermission],
+    [permission.agentId, permission.request.id, respondToPermission, onResolved],
   );
   const handleActionPress = useCallback(
     (action: AgentPermissionAction) => {

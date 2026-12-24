@@ -4,6 +4,29 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const ko: TranslationResources = {
+  permissionCenter: {
+    title: "권한 관리",
+    subtitle: "모든 호스트의 승인 요청과 실행 차단 이력",
+    open: "열기",
+    hint: "대기 중인 도구 요청을 검토하거나 항목을 눌러 해당 대화를 여세요. 과거 오류는 현재 대기 건에 포함되지 않아요.",
+    offline: "연결되지 않아 확인할 수 없어요.",
+    failed: "이력을 확인할 수 없어요. 새로고침해 주세요.",
+    loading: "확인 중…",
+    upgrade: "호스트를 업데이트하면 이력을 확인할 수 있어요.",
+    full: "Codex 관리 세션 전체 접근 설정 켜짐",
+    limited: "Codex 관리 세션 전체 접근 설정 꺼짐",
+    pending: "승인·응답 대기",
+    history: "차단 관련 기록",
+    coverage: "최근 실행·알림 {{total}}건 중 {{skipped}}건 제외 · 세션과 도구별로 묶음",
+    scope: "위임 또는 작업 범위",
+    network: "네트워크 접근",
+    sandbox: "샌드박스",
+    review: "승인 거절",
+    access: "시스템 접근 권한",
+    signal: "성공 출력에 포함된 네트워크 오류",
+    more: "전체 기록 보기",
+    less: "접기",
+  },
   dotLink: {
     sharedGuide:
       "리드와 코디네이터가 함께 사용할 Mac 연결 방식을 선택하세요. 전송에 실패해도 다른 방식으로 자동 전환하지 않아요.",

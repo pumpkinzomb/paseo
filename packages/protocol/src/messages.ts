@@ -2069,6 +2069,7 @@ export const HubManagementDaemonPermissionsUpdateRequestSchema = z.object({
 
 export const DiagnosticsRequestSchema = z.object({
   type: z.literal("diagnostics.request"),
+  permissions: z.literal(true).optional(),
   requestId: z.string(),
 });
 
@@ -8377,12 +8378,34 @@ export const DaemonConfigReloadResponseSchema = z.object({
     .passthrough(),
 });
 
+const PermissionSourceSchema = z.object({
+  agentId: z.string(),
+  workspaceId: z.string().optional(),
+  provider: z.string(),
+  tool: z.string(),
+});
+const PermissionCenterSchema = z.object({
+  scanned: z.number(),
+  skipped: z.number(),
+  unavailable: z.boolean().optional(),
+  pending: z.array(PermissionSourceSchema.extend({ requestId: z.string() })),
+  history: z.array(
+    PermissionSourceSchema.extend({
+      kind: z.enum(["scope", "review", "network", "access", "sandbox", "signal"]),
+      count: z.number(),
+      last: z.number(),
+    }),
+  ),
+});
+export type PermissionCenter = z.infer<typeof PermissionCenterSchema>;
+
 export const DiagnosticsResponseSchema = z.object({
   type: z.literal("diagnostics.response"),
   payload: z
     .object({
       requestId: z.string(),
       diagnostic: z.string(),
+      permissions: PermissionCenterSchema.optional(),
     })
     .passthrough(),
 });

@@ -61,7 +61,7 @@ test.skipIf(process.platform !== "darwin")(
 );
 
 test.skipIf(process.platform !== "darwin")(
-  "project commands cannot reach a service without separate network permission",
+  "non-manager project commands cannot reach a local service",
   async () => {
     const home = await createTempDir("neko-review-network-");
     const project = join(home, "project");

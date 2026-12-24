@@ -4,6 +4,7 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const zhCN: TranslationResources = {
+  permissionCenter: en.permissionCenter,
   dotLink: en.dotLink,
   macControl: {
     dot: "在你撤销授权之前，负责人和协调员可以读取个人 Dot 对话、与模型分享内容并发送消息。",

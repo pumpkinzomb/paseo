@@ -686,13 +686,21 @@ const OUTBOUND_PERMISSION = {
   write_project_config_response: "workspace.write",
 } as const satisfies Record<OutboundOperation, PermissionRequirement>;
 
-export function requiredPermissionForInbound(operation: InboundOperation): PermissionRequirement {
+// Permission history exposes the same session identifiers as the agent directory.
+const permissionHistoryAccess = { all: ["daemon.read", "workspace.read"] } as const;
+export function requiredPermissionForInbound(
+  operation: InboundOperation,
+  permissionHistory = false,
+): PermissionRequirement {
+  if (operation === "diagnostics.request" && permissionHistory) return permissionHistoryAccess;
   return INBOUND_PERMISSION[operation];
 }
 
 export function requiredPermissionForOutbound(
   message: SessionOutboundMessage,
 ): PermissionRequirement {
+  if (message.type === "diagnostics.response" && message.payload?.permissions)
+    return permissionHistoryAccess;
   // The legacy status envelope carries both agent RPC results and daemon configuration.
   if (
     message.type === "status" &&

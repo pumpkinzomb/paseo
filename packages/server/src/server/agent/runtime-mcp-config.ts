@@ -201,6 +201,10 @@ export function isOwnerLinkedToolReviewable(
 
 // A live manager can decide one provider prompt for an authenticated built-in.
 // No persistent grant. The daemon still checks the original caller at execution.
+const verifiedReadRequests = new WeakSet<AgentPermissionRequest>();
+export function isVerifiedManagerRead(request: AgentPermissionRequest) {
+  return verifiedReadRequests.has(request);
+}
 const managerToolReviews = new WeakMap<
   AgentPermissionRequest,
   Partial<Record<"allow" | "deny", string>>
@@ -213,7 +217,11 @@ export function bindManagerReview(
 ) {
   if (request.kind !== "tool" || !once.allow) return;
   managerToolReviews.set(request, Object.freeze({ ...once }));
-  request.metadata = { ...request.metadata, nekoToolReview: "manager_once" };
+  request.metadata = {
+    ...request.metadata,
+    nekoToolReview: "manager_once",
+    ...(isVerifiedManagerRead(request) ? { nekoVerifiedRead: true } : {}),
+  };
 }
 // Native prompts and configured MCP servers support the same one-shot review.
 
@@ -230,6 +238,8 @@ export function markManagerMcpReview(
     !authenticatedBuiltin(config, identity.server, identity.tool, nativeCatalog)
   )
     return;
+  if (identity?.server === PASEO_MCP_SERVER_NAME && isReadOnlyDiscovery(identity.tool))
+    verifiedReadRequests.add(request);
   bindManagerReview(request, { allow, deny });
 }
 export function markLinkedLeadToolReview(
@@ -251,6 +261,8 @@ export function markLinkedLeadToolReview(
         request.mcp?.server === server &&
         request.mcp.tool === tool)
   ) {
+    if (server === PASEO_MCP_SERVER_NAME && isReadOnlyDiscovery(tool))
+      verifiedReadRequests.add(request);
     bindManagerReview(request, actions);
   }
   if (isOwnerLinkedToolReviewable(config, registeredServers, server, tool, modeId)) {

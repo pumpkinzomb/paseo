@@ -1,3 +1,4 @@
+import { permissionCenter } from "./permission-center.js";
 import type { createDaemonListeners } from "../../listeners.js";
 import type { DaemonConfigStore } from "../../daemon-config-store.js";
 import type pino from "pino";
@@ -465,6 +466,14 @@ export class DaemonSession {
     msg: Extract<SessionInboundMessage, { type: "diagnostics.request" }>,
   ): Promise<void> {
     try {
+      if (msg.permissions) {
+        const permissions = await permissionCenter(this.paseoHome, this.listAgents);
+        this.host.emit({
+          type: "diagnostics.response",
+          payload: { requestId: msg.requestId, diagnostic: "", permissions },
+        });
+        return;
+      }
       const diagnostic = await collectDaemonDiagnostics({
         paseoHome: this.paseoHome,
         serverId: this.serverId,

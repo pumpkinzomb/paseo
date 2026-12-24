@@ -51,8 +51,15 @@ export class SessionAuthorization {
     this.permissions = new Set(permissions);
   }
 
-  allowsInbound(message: Pick<SessionInboundMessage, "type">): boolean {
-    return this.allows(requiredPermissionForInbound(message.type));
+  allowsInbound(message: Pick<SessionInboundMessage, "type"> | SessionInboundMessage): boolean {
+    return this.allows(
+      requiredPermissionForInbound(
+        message.type,
+        message.type === "diagnostics.request" &&
+          "permissions" in message &&
+          message.permissions === true,
+      ),
+    );
   }
 
   allowsOutbound(message: SessionOutboundMessage): boolean {

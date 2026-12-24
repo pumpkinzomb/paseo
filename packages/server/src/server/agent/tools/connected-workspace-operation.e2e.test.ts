@@ -107,6 +107,37 @@ test.skipIf(process.platform !== "darwin")(
       ).toBe(true);
       expect((await command(workerMcp)).isError).toBe(true);
       await expect(readFile(join(repo, "check.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+      const localTarget = (await source.findWorkspace(local.id))!;
+      const httpCommand = `/usr/bin/python3 -B - <<'PY'
+from http.server import HTTPServer,BaseHTTPRequestHandler
+from http.client import HTTPConnection
+class Handler(BaseHTTPRequestHandler):
+ def do_GET(self):
+  self.send_response(200)
+  self.end_headers()
+  self.wfile.write(b"neko-http-ok")
+with HTTPServer(("127.0.0.1",0), Handler) as server:
+ server.timeout=3
+ client=HTTPConnection(*server.server_address,timeout=3)
+ client.request("GET","/api/director")
+ server.handle_request()
+ print(client.getresponse().read().decode())
+ client.close()
+PY`;
+      for (const targetScope of [
+        { projectId: localTarget.projectId, workspaceId: local.id },
+        ids,
+      ]) {
+        const http = await bound.callTool({
+          name: "run_reviewed_workspace_command",
+          arguments: { ...targetScope, command: httpCommand },
+        });
+        expect(http.structuredContent, JSON.stringify(http)).toMatchObject({
+          ...targetScope,
+          exitCode: 0,
+          output: expect.stringContaining("neko-http-ok"),
+        });
+      }
       const reply = await command(bound);
       expect(reply.structuredContent, JSON.stringify(reply)).toMatchObject({ ...ids, exitCode: 0 });
       expect(await readFile(join(repo, "check.txt"), "utf8")).toBe("updated");

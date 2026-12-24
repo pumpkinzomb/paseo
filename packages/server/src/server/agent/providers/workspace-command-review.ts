@@ -1,5 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
-import { isAbsolute, relative, sep } from "node:path";
+import { projectGitRoots } from "../project-git-roots.js";
+import { macToolPath } from "./mac-tool-path.js";
+import { isAbsolute, relative, sep, dirname } from "node:path";
 
 // Preserve system runtime reads (including the OS shell resolver), not
 // other workspaces, user profiles, removable drives, or temporary files.
@@ -58,7 +60,11 @@ export async function resolveProjectCommandBoundary(input: {
 
 // The child receives this profile, not the network-connected ACP harness.
 // Writes may run in a registered project, but this mode never expands access.
-export function macWorkspaceCommandProfile(workspaceRoot: string, managed = false): string {
+export function macWorkspaceCommandProfile(
+  workspaceRoot: string,
+  managed = false,
+  taskRoots: readonly string[] = [],
+): string {
   if (
     !isAbsolute(workspaceRoot) ||
     BLACKLISTED_ROOTS.has(workspaceRoot) ||
@@ -78,14 +84,26 @@ export function macWorkspaceCommandProfile(workspaceRoot: string, managed = fals
         ".git/modules",
       ]
     : [".git"];
+  const git = managed && taskRoots.length ? taskRoots : [];
   const path = (p: string) => `(subpath ${JSON.stringify(p)})`;
   return [
     "(version 1)",
     "(allow default)",
     "(deny network*)",
+    // Both local and linked commands get the live management decision from session authority.
+    ...(managed
+      ? [
+          '(allow network-bind network-inbound (local tcp "localhost:*"))',
+          '(allow network-outbound (remote tcp "localhost:*"))',
+        ]
+      : []),
     `(deny file-read-data ${PRIVATE_READ_PATHS.map(path).join(" ")})`,
     `(allow file-read-data ${path(workspaceRoot)})`,
+    // Git reads the shared refs/config, but only writes the registered branch,
+    // its own worktree metadata and the object paths derived by projectGitRoots.
+    ...(git.length ? [`(allow file-read-data ${path(dirname(dirname(git[0]!)))})`] : []),
     "(deny file-write*)",
+    ...git.map((file) => `(allow file-write* ${path(file)})`),
     `(allow file-write* ${path(workspaceRoot)} (literal "/dev/null"))`,
     ...(managed ? [] : ['(deny file-read-data file-write* (regex #"/[.][Ee][Nn][Vv]([./]|$)"))']),
     `(deny file-write* ${[...protectedPaths, ".cursor", ".paseo", ".ssh"].map((name) => path(workspaceRoot + "/" + name)).join(" ")})`,
@@ -95,13 +113,14 @@ export function macWorkspaceCommandProfile(workspaceRoot: string, managed = fals
 export function buildReviewedMacWorkspaceCommand(input: {
   workspaceRoot: string;
   managed?: boolean;
+  taskRoots?: readonly string[];
   program: string;
   args: readonly string[];
 }) {
   return [
     "/usr/bin/sandbox-exec",
     "-p",
-    macWorkspaceCommandProfile(input.workspaceRoot, input.managed),
+    macWorkspaceCommandProfile(input.workspaceRoot, input.managed, input.taskRoots),
     input.program,
     ...input.args,
   ] as const;
@@ -119,6 +138,11 @@ export async function runReviewedMacWorkspaceCommand(input: {
   cwd: string;
   command: string;
   canManage: () => Promise<boolean>;
+  registered?: {
+    workspaceRegistry: Parameters<typeof projectGitRoots>[0];
+    workspaceId: string;
+    projectId: string;
+  };
   ownerAuthorizedWorkspace: () => boolean;
   signal?: AbortSignal;
   maxOutputBytes?: number;
@@ -142,12 +166,28 @@ export async function runReviewedMacWorkspaceCommand(input: {
       throw Error("The owner-selected project directory changed.");
   }
   const { spawn } = await import("node:child_process");
+  const registration = input.registered;
+  const taskRoots =
+    registration && (await input.canManage())
+      ? await projectGitRoots(
+          registration.workspaceRegistry,
+          registration.workspaceId,
+          boundary.workspaceRoot,
+          undefined,
+          async (id) => id === registration.projectId,
+          true,
+        )
+      : [];
+  const commandPath = await macToolPath(
+    "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+  );
   const managed = await input.canManage();
   input.signal?.throwIfAborted();
   if (!input.ownerAuthorizedWorkspace()) throw Error("Workspace execution authorization changed");
   const [program, ...args] = buildReviewedMacWorkspaceCommand({
     workspaceRoot: boundary.workspaceRoot,
     managed,
+    taskRoots,
     program: "/bin/sh",
     args: ["-c", input.command],
   });
@@ -158,7 +198,7 @@ export async function runReviewedMacWorkspaceCommand(input: {
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
       env: {
-        PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        PATH: commandPath,
         HOME: boundary.workspaceRoot,
         TMPDIR: boundary.workspaceRoot,
         TERM: "dumb",

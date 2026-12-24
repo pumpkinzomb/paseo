@@ -1,3 +1,4 @@
+import { PermissionCenterSheet } from "@/components/permission-center";
 import { ConnectedAppVersionStatus } from "@/components/app-version-status";
 import { registerRouteLeaveGuard } from "@/navigation/route-leave-guard";
 import { AppearanceText as Text } from "@/appearance/text";
@@ -565,13 +566,22 @@ function DiagnosticsSection({
   handlePlaybackTest,
 }: DiagnosticsSectionProps) {
   const { t } = useTranslation();
+  const [showPermissions, showCenter] = useState(false);
+  const hideCenter = useCallback(() => showCenter(false), []);
+  const openCenter = useCallback(() => showCenter(true), []);
   const openAppDiagnostic = useAppDiagnosticStore((state) => state.open);
   const handlePlayPress = useCallback(() => {
     void handlePlaybackTest();
   }, [handlePlaybackTest]);
   return (
     <SettingsSection title={t("settings.diagnostics.title")}>
+      {showPermissions && <PermissionCenterSheet close={hideCenter} />}
       <SettingsCard>
+        <SettingsRow label={t("permissionCenter.title")} hint={t("permissionCenter.subtitle")}>
+          <Button variant="secondary" onPress={openCenter}>
+            {t("permissionCenter.open")}
+          </Button>
+        </SettingsRow>
         <SettingsRow
           label={t("settings.diagnostics.app.rowTitle")}
           hint={t("settings.diagnostics.app.rowHint")}

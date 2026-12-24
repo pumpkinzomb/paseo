@@ -3,6 +3,30 @@ import { mcpServer } from "./mcp-server";
 import { pluginGallery } from "./plugin-gallery";
 
 export const en = {
+  permissionCenter: {
+    title: "Permission center",
+    subtitle: "Review approvals and blocked operations across hosts",
+    open: "Open",
+    hint: "Review pending tool requests or select an entry to open its conversation. Historical errors are separate from pending requests.",
+    offline: "Host offline. Status unavailable.",
+    failed: "History unavailable. Refresh to retry.",
+    loading: "Checking…",
+    upgrade: "Update this host to view permission history.",
+    full: "Codex manager full access enabled",
+    limited: "Codex manager full access disabled",
+    pending: "Pending",
+    history: "Block history",
+    coverage:
+      "Last {{total}} tool calls and alerts, {{skipped}} skipped · grouped by session and tool",
+    scope: "Delegation or task scope",
+    network: "Network access",
+    sandbox: "Sandbox",
+    review: "Approval denied",
+    access: "System access",
+    signal: "Network error in successful output",
+    more: "Show all",
+    less: "Show less",
+  },
   dotLink: {
     sharedGuide:
       "Choose a Mac connection shared by leads and coordinators. Failed sends never switch methods automatically.",

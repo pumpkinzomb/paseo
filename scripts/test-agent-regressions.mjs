@@ -43,6 +43,7 @@ const tests = [
   "authorization/index",
   "agent/host-operations/index",
   "agent/session-role",
+  "session/daemon/permission-center",
   "persistence-hooks",
   "agent/tools/tool-registry",
   "agent/tools/connected-workspace-operation.e2e",
@@ -213,7 +214,7 @@ function runTests() {
         "run",
         "src/server/agent/providers/codex-app-server-agent.local.e2e.test.ts",
         "-t",
-        "external coordinator",
+        "external coordinator|native Codex manager turn",
       ],
       { cwd: server, env, stdio: "inherit" },
     );

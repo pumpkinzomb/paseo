@@ -1,3 +1,4 @@
+import { codexLeadRuntimePaths } from "./codex/lead-runtime.js";
 import { describe, expect, test, vi } from "vitest";
 import { viaCodex } from "../external/transports.js";
 import { WebSocket, type RawData } from "ws";
@@ -190,7 +191,7 @@ async function startMockResponsesServer(sequence: string[]): Promise<{
 function writeMockCodexConfig(
   codexHome: string,
   serverUrl: string,
-  options: { streamMaxRetries?: number } = {},
+  options: { streamMaxRetries?: number; requireAuth?: boolean } = {},
 ): void {
   writeFileSync(
     path.join(codexHome, "config.toml"),
@@ -205,6 +206,7 @@ model_provider = "mock_provider"
 name = "Mock provider for test"
 base_url = "${serverUrl}/v1"
 wire_api = "responses"
+requires_openai_auth = ${options.requireAuth ?? false}
 request_max_retries = 0
 stream_max_retries = ${options.streamMaxRetries ?? 0}
 `,
@@ -783,4 +785,110 @@ test.skipIf(process.platform === "win32" || !isCodexInstalled())(
     }
   },
   30000,
+);
+
+test
+  .runIf(process.platform === "darwin" && isCodexInstalled())
+  .each(["lead", "coordinator", "promoted", "worker"] as const)(
+  "native Codex manager turn policy and private scratch for %s before and after reload",
+  async (role) => {
+    const root = await createTempDir("nc-");
+    const cwd = path.join(root, "project");
+    const home = path.join(root, "codex");
+    mkdirSync(cwd);
+    mkdirSync(home);
+    const worker = role === "worker" || role === "promoted";
+    const command =
+      role === "worker"
+        ? 'test -n "$TMPDIR" && case "$TMPDIR" in */nk-cdx-*) mkdir "$TMPDIR/test" && git --version 2>err && ! grep -q xcrun_db err && printf ok >> http-ok;; esac'
+        : `/usr/bin/python3 -B - <<'PY'
+from http.server import HTTPServer,BaseHTTPRequestHandler
+from http.client import HTTPConnection
+class Handler(BaseHTTPRequestHandler):
+ def do_GET(self):
+  self.send_response(200)
+  self.end_headers()
+  self.wfile.write(b"neko-http-ok")
+with HTTPServer(("127.0.0.1",0), Handler) as server:
+ server.timeout=3
+ client=HTTPConnection(*server.server_address,timeout=3)
+ client.request("GET","/api/director")
+ server.handle_request()
+ assert client.getresponse().read()==b"neko-http-ok"
+ with open("http-ok","a") as marker:
+  marker.write("ok")
+ client.close()
+PY`;
+    const request = (id: string) =>
+      sse([
+        responseCreated(id),
+        functionCallEvent(
+          id + "-shell",
+          "exec_command",
+          JSON.stringify({ cmd: command, login: false }),
+        ),
+        responseCompleted(id),
+      ]);
+    const mock = await startMockResponsesServer([
+      request("first"),
+      assistantMessageSse("done"),
+      request("second"),
+      assistantMessageSse("done"),
+    ]);
+    const logger = createTestLogger();
+    const storage = new AgentStorage(path.join(root, "agents"), logger);
+    const manager = new AgentManager({
+      clients: {
+        codex: new CodexAppServerAgentClient(logger, undefined, { leadRuntimePaseoHome: root }),
+      },
+      registry: storage,
+      logger,
+      codexManagerFullAccess: async (id) => id === "wks_http",
+    });
+    let id: string | undefined;
+    try {
+      const managed = await codexLeadRuntimePaths(root);
+      expect(managed.codexHome.startsWith(root + path.sep)).toBe(true);
+      mkdirSync(managed.codexHome, { recursive: true });
+      writeMockCodexConfig(managed.codexHome, mock.url, { requireAuth: true });
+      writeFileSync(
+        path.join(managed.codexHome, "auth.json"),
+        JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "local-test-only" }),
+      );
+      writeMockCodexConfig(home, mock.url);
+      vi.stubEnv("CODEX_HOME", home);
+      vi.stubEnv("HOME", root);
+      const created = await manager.createAgent(
+        {
+          provider: "codex",
+          cwd,
+          modeId: worker ? "project-write" : "auto-review",
+          model: "mock-model",
+        },
+        undefined,
+        {
+          workspaceId: "wks_http",
+          labels: worker
+            ? { "paseo.parent-agent-id": "parent", "paseo.project-auto-review": "true" }
+            : { "paseo.role": "assistant", "neko.coordinator": String(role === "coordinator") },
+        },
+      );
+      id = created.id;
+      if (role === "promoted") await manager.setSessionCoordinationRole(id, "lead", () => true);
+      for (const round of [1, 2]) {
+        if (round === 2) await manager.reloadAgentSession(id);
+        await manager.runAgent(id, "Run the loopback test");
+        const marker = await stat(path.join(worker ? cwd : managed.cwd, "http-ok")).catch(
+          () => null,
+        );
+        expect(marker?.size, "Expected local HTTP response in round " + round).toBe(round * 2);
+      }
+    } finally {
+      if (id && manager.getAgent(id)) await manager.closeAgent(id);
+      await storage.flush();
+      vi.unstubAllEnvs();
+      await mock.close();
+    }
+  },
+  45000,
 );

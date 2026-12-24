@@ -3178,6 +3178,47 @@ describe("Codex app-server provider", () => {
     },
   );
 
+  test("a promoted auto-reviewed project worker gets full access only while managing", async () => {
+    let managing = false;
+    const session = createSession(
+      { cwd: "/workspace", modeId: "project-write", projectAutoReview: true },
+      {
+        autoReviewEnabled: true,
+        managerAutoTools: (mode) => managing && mode === "project-write",
+        managerFullAccess: async () => managing,
+      },
+    );
+    const turns: unknown[] = [];
+    session.client = {
+      request: vi.fn(async (method: string, params: unknown) => {
+        if (method === "thread/loaded/list") return { data: ["test-thread"] };
+        if (method === "turn/start") {
+          turns.push(params);
+          return {};
+        }
+        throw Error(method);
+      }),
+    };
+    for (managing of [false, true, false]) {
+      session.activeForegroundTurnId = null;
+      await session.startTurn("check policy");
+    }
+    const limited = {
+      approvalPolicy: "on-request",
+      sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
+      config: { sandbox_mode: "workspace-write" },
+    };
+    expect(turns[0]).toMatchObject(limited);
+    expect(turns[1]).toMatchObject({
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "dangerFullAccess" },
+      config: { "features.request_permissions_tool": false },
+    });
+    expect(turns[1]).not.toHaveProperty("config.sandbox_mode");
+    expect(turns[1]).not.toHaveProperty("config.sandbox_workspace_write");
+    expect(turns[2]).toMatchObject(limited);
+  });
+
   test.each(["auto", "auto-review", undefined] as const)(
     "adds verified task roots for %s without altering thread defaults",
     async (modeId) => {
@@ -4385,6 +4426,42 @@ describe("Codex app-server provider", () => {
     await session.close();
   });
 
+  test("extended shell approval is visible to a live manager for this callback only", async () => {
+    const appServer = createFakeCodexAppServer();
+    const session = new CodexAppServerAgentSession(
+      createConfig({ cwd: "/workspace", modeId: "project-write" }),
+      null,
+      createTestLogger(),
+      async () => appServer.child,
+    );
+    try {
+      await session.connect();
+      const next = waitForNextPermission(session);
+      appServer.requestCommandApproval({
+        itemId: "extended",
+        threadId: "thread",
+        turnId: "turn",
+        command: "pnpm test",
+        cwd: "/workspace",
+        reason: "local server",
+        additionalPermissions: { network: { enabled: true } },
+      });
+      const { request } = await next;
+      expect(request.input?.additionalPermissions).toEqual({ network: { enabled: true } });
+      expect(delegatedToolDecision(request, "project-write", "allow")).toBeUndefined();
+      expect(
+        delegatedToolDecision({ ...request }, "project-write", "allow", undefined, true),
+      ).toBeUndefined();
+      const answer = delegatedToolDecision(request, "project-write", "allow", undefined, true);
+      expect(answer?.selectedActionId).toBe("allow_once");
+      await session.respondToPermission(request.id, answer!);
+      expect(await appServer.waitForCommandApprovalDecision("extended")).toEqual({
+        decision: "accept",
+      });
+    } finally {
+      await session.close();
+    }
+  });
   test("requires explicit approval for requested permissions and grants only the displayed turn scope", async () => {
     const appServer = createFakeCodexAppServer({
       initialize: () => ({}),

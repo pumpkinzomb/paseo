@@ -264,3 +264,26 @@ test("exact-agent Gmail diagnosis requires daemon.manage; agent or workspace acc
   expect(owner.allowsInbound(request)).toBe(true);
   expect(owner.allowsOutbound(response)).toBe(true);
 });
+
+test("permission diagnostics use directory and daemon read access and recheck on delivery", () => {
+  const request = SessionInboundMessageSchema.parse({
+    type: "diagnostics.request",
+    permissions: true,
+    requestId: "permission-test",
+  });
+  const response = SessionOutboundMessageSchema.parse({
+    type: "diagnostics.response",
+    payload: {
+      requestId: "permission-test",
+      diagnostic: "",
+      permissions: { scanned: 0, skipped: 0, pending: [], history: [] },
+    },
+  });
+  const session = new SessionAuthorization(["workspace.read", "daemon.read"]);
+  expect(session.allowsInbound(request)).toBe(true);
+  expect(session.allowsOutbound(response)).toBe(true);
+  session.replacePermissions(["daemon.read"]);
+  expect(session.allowsInbound(request)).toBe(false);
+  expect(session.allowsOutbound(response)).toBe(false);
+  expect(session.allowsInbound({ type: "diagnostics.request" })).toBe(true);
+});

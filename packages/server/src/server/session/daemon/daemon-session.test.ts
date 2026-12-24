@@ -669,3 +669,23 @@ describe("DaemonSession", () => {
     expect(message.payload.diagnostic).toContain("Agent lifecycle: idle=8, running=2");
   });
 });
+
+test("permission center skips the generic diagnostic log and preserves unavailable status", async () => {
+  const { subsystem, paseoHome, emitted } = makeSubsystem({});
+  writeFileSync(join(paseoHome, "daemon.log"), "private-log-data");
+  await subsystem.handleDiagnosticsRequest({
+    type: "diagnostics.request",
+    permissions: true,
+    requestId: "permissions",
+  });
+  expect(emitted).toEqual([
+    {
+      type: "diagnostics.response",
+      payload: {
+        requestId: "permissions",
+        diagnostic: "",
+        permissions: { scanned: 0, skipped: 0, history: [], pending: [], unavailable: true },
+      },
+    },
+  ]);
+});

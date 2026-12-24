@@ -77,6 +77,7 @@ export async function runLocalWorkspaceOperation(
   if (operation.kind === "command") {
     const result = await runReviewedMacWorkspaceCommand({
       workspaceRoot: root,
+      registered: { workspaceRegistry: regs.workspaceRegistry, workspaceId, projectId },
       cwd: root,
       expectedProjectIdentity: identity,
       command: operation.command,

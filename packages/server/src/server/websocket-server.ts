@@ -4350,6 +4350,7 @@ export class VoiceAssistantWebSocketServer {
           if (request.type === "workspace.linked.command.request") {
             assertProjectWrite();
             const result = await runReviewedMacWorkspaceCommand({
+              registered: { workspaceRegistry: regs.workspaceRegistry, workspaceId, projectId },
               workspaceRoot: root,
               cwd: root,
               expectedProjectIdentity: identity,

@@ -4,6 +4,7 @@ import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const es: TranslationResources = {
+  permissionCenter: en.permissionCenter,
   dotLink: en.dotLink,
   macControl: {
     dot: "Los líderes y coordinadores pueden leer tu conversación personal con Dot, compartirla con el modelo y enviar mensajes hasta que revoques el acceso.",

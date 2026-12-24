@@ -131,6 +131,8 @@ export interface FakeCodexAppServer {
   typesIntoTerminal(params: FakeTerminalInput): void;
   says(params: { threadId: string; itemId?: string; text: string; chunks?: string[] }): void;
   requestCommandApproval(params: {
+    additionalPermissions?: Record<string, unknown>;
+    networkApprovalContext?: Record<string, unknown>;
     itemId: string;
     approvalId?: string;
     threadId: string;

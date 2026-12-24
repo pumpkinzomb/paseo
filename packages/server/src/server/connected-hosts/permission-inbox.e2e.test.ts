@@ -53,7 +53,7 @@ async function online(paseo: ReturnType<typeof createPaseoApi>): Promise<HostDir
   return directory;
 }
 
-async function connectedLead() {
+async function connectedLead(coordinator = false) {
   const bindings: { url: string; headers?: Record<string, string> }[] = [];
   const a = await daemon({
     agentClients: createTestAgentClients({
@@ -75,12 +75,29 @@ async function connectedLead() {
   const remote = await destination.paseo.workspaces.create({
     source: { kind: "directory", path: b.workDir },
   });
-  const lead = await origin.client.createAgent({
-    provider: "claude",
-    cwd: a.workDir,
-    workspaceId: local.id,
-    labels: { "paseo.role": "assistant" },
-  });
+  const lead = coordinator
+    ? (await origin.client.ensureDefaultAssistant()).agent!
+    : await origin.client.createAgent({
+        provider: "claude",
+        cwd: a.workDir,
+        workspaceId: local.id,
+        labels: { "paseo.role": "assistant" },
+      });
+  if (coordinator) {
+    await origin.client.updateAgent(lead.id, { labels: { "neko.coordinator": "true" } });
+    await origin.client.sendMessage(lead.id, "Initialize coordinator");
+    await expect
+      .poll(
+        () =>
+          bindings.some(
+            (entry) =>
+              entry.headers?.Authorization ===
+              "Bearer " + a.daemon.agentManager.getAgentMcpToken(lead.id),
+          ),
+        { timeout: 10000 },
+      )
+      .toBe(true);
+  }
   const mcp = new Client({ name: "inbox-test", version: "1" });
   cleanup.push(() => mcp.close());
   const token = a.daemon.agentManager.getAgentMcpToken(lead.id);
@@ -135,84 +152,116 @@ test("an unrelated lead operates a real terminal only in the selected connected 
     success: true,
   });
 });
-test("one unrelated lead reviews remote shell, dependency, messaging and completion requests", async () => {
-  const { mcp, b, serverId, remote, destination } = await connectedLead();
-  const list = async () =>
-    (await mcp.callTool({ name: "list_pending_permissions", arguments: {} })).structuredContent;
-  for (const command of [
-    "cargo test",
-    "vite build",
-    "ensure_task_dependencies",
-    "send_agent_prompt",
-    "complete_task",
-    "delete_owned_worker_session",
-  ]) {
-    const worker = await destination.client.createAgent({
-      provider: "codex",
-      cwd: b.workDir,
-      workspaceId: remote.id,
-      modeId: "always-ask",
-      initialPrompt: "Run echo hello",
-    });
-    const pending = () => b.daemon.agentManager.getAgent(worker.id)!.pendingPermissions;
-    await expect.poll(() => pending().size, { timeout: 10000 }).toBe(1);
-    const request = pending().values().next().value!;
-    const cwd = b.workDir + "/web";
-    request.name = "CodexBash";
-    request.input = { cwd, command };
-    const review = () =>
-      mcp.callTool({
-        name: "review_remote_permission",
-        arguments: { serverId, agentId: worker.id, requestId: request.id, decision: "allow" },
+test.each(["lead", "coordinator"])(
+  "%s reviews remote shell, inspection, dependency, messaging and completion requests",
+  async (role) => {
+    const { a, lead, mcp, b, serverId, remote, destination } = await connectedLead(
+      role === "coordinator",
+    );
+    const list = async () =>
+      (await mcp.callTool({ name: "list_pending_permissions", arguments: {} })).structuredContent;
+    for (const command of [
+      "cargo test",
+      "vite build",
+      "inspect_workspace",
+      "ensure_task_dependencies",
+      "send_agent_prompt",
+      "complete_task",
+      "delete_owned_worker_session",
+    ]) {
+      const worker = await destination.client.createAgent({
+        provider: "codex",
+        cwd: b.workDir,
+        workspaceId: remote.id,
+        modeId: "always-ask",
+        initialPrompt: "Run echo hello",
       });
-    expect(await list()).toMatchObject({
-      permissions: [{ serverId, agentId: worker.id, request: { id: request.id } }],
-    });
-    expect((await review()).isError).toBe(true);
-    if (command === "ensure_task_dependencies") {
-      const setup = await mcp.callTool({
-        name: command,
-        arguments: { serverId, agentId: worker.id },
+      const pending = () => b.daemon.agentManager.getAgent(worker.id)!.pendingPermissions;
+      await expect.poll(() => pending().size, { timeout: 10000 }).toBe(1);
+      const request = pending().values().next().value!;
+      const cwd = b.workDir + "/web";
+      request.name = "CodexBash";
+      request.input = { cwd, command };
+      const review = () =>
+        mcp.callTool({
+          name: "review_remote_permission",
+          arguments: { serverId, agentId: worker.id, requestId: request.id, decision: "allow" },
+        });
+      expect(await list()).toMatchObject({
+        permissions: [{ serverId, agentId: worker.id, request: { id: request.id } }],
       });
-      // A plain folder is not a task. The remote native handler must receive it and refuse setup.
-      expect(setup.structuredContent, JSON.stringify(setup)).toMatchObject({
-        status: "blocked",
-        code: "task_scope_unavailable",
-      });
-    }
-    if (
-      [
-        "ensure_task_dependencies",
-        "send_agent_prompt",
-        "complete_task",
-        "delete_owned_worker_session",
-      ].includes(command)
-    ) {
-      request.name = "paseo." + command;
-      request.metadata = { nekoToolReview: "manager_once" };
       expect((await review()).isError).toBe(true);
-      const config = withRuntimePaseoMcpServer({
-        config: { provider: "codex", cwd: b.workDir },
-        mcpBaseUrl: "http://127.0.0.1:3179/mcp/agents",
-        mcpAuthToken: "fixture",
+      if (command === "ensure_task_dependencies") {
+        const setup = await mcp.callTool({
+          name: command,
+          arguments: { serverId, agentId: worker.id },
+        });
+        // A plain folder is not a task. The remote native handler must receive it and refuse setup.
+        expect(setup.structuredContent, JSON.stringify(setup)).toMatchObject({
+          status: "blocked",
+          code: "task_scope_unavailable",
+        });
+      }
+      if (
+        [
+          "ensure_task_dependencies",
+          "inspect_workspace",
+          "send_agent_prompt",
+          "complete_task",
+          "delete_owned_worker_session",
+        ].includes(command)
+      ) {
+        if (command === "inspect_workspace")
+          b.daemon.agentManager.getAgent(worker.id)!.currentModeId = "read-only";
+        request.name = "paseo." + command;
+        request.metadata = { nekoToolReview: "manager_once" };
+        expect((await review()).isError).toBe(true);
+        const config = withRuntimePaseoMcpServer({
+          config: { provider: "codex", cwd: b.workDir },
+          mcpBaseUrl: "http://127.0.0.1:3179/mcp/agents",
+          mcpAuthToken: "fixture",
+        });
+        markLinkedLeadToolReview(request, config, "paseo", command, {
+          allow: "allow_once",
+          deny: "deny",
+        });
+      } else {
+        recordProjectCommand(request, cwd, command);
+        request.metadata = { nekoCommandReview: "manager_once" };
+      }
+      expect(await list()).toMatchObject({
+        permissions: [
+          {
+            serverId,
+            reviewScope: "manager_once",
+            agentId: worker.id,
+            request: { id: request.id },
+          },
+        ],
       });
-      markLinkedLeadToolReview(request, config, "paseo", command, {
-        allow: "allow_once",
-        deny: "deny",
-      });
-    } else {
-      recordProjectCommand(request, cwd, command);
-      request.metadata = { nekoCommandReview: "manager_once" };
+      if (role === "lead" && command === "inspect_workspace") {
+        // A pending request must survive a role change on the same live connection.
+        await a.daemon.agentManager.setSessionCoordinationRole(lead.id, "worker", () => true);
+        expect((await review()).isError).toBe(true);
+        expect(pending().get(request.id)).toBe(request);
+        await a.daemon.agentManager.setSessionCoordinationRole(lead.id, "lead", () => true);
+        expect(await list()).toMatchObject({
+          permissions: [
+            {
+              serverId,
+              agentId: worker.id,
+              reviewScope: "manager_once",
+              request: { id: request.id },
+            },
+          ],
+        });
+      }
+      const response = await review();
+      expect(response.structuredContent, JSON.stringify(response)).toEqual({ success: true });
+      await expect.poll(() => pending().size, { timeout: 10000 }).toBe(0);
+      expect((await review()).isError).toBe(true);
     }
-    expect(await list()).toMatchObject({
-      permissions: [
-        { serverId, reviewScope: "manager_once", agentId: worker.id, request: { id: request.id } },
-      ],
-    });
-    const response = await review();
-    expect(response.structuredContent, JSON.stringify(response)).toEqual({ success: true });
-    await expect.poll(() => pending().size, { timeout: 10000 }).toBe(0);
-    expect((await review()).isError).toBe(true);
-  }
-  expect(await list()).toEqual({ permissions: [] });
-}, 45000);
+    expect(await list()).toEqual({ permissions: [] });
+  },
+  45000,
+);

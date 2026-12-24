@@ -1,3 +1,4 @@
+import { macToolPath } from "./mac-tool-path.js";
 import { recordProjectCommand } from "../tools/project-git-review.js";
 import { ACCOUNT_PROFILE_ENV } from "../account-profile.js";
 import { readCodexTaskDeletionScope } from "./codex/native-task-deletion-scope.js";
@@ -446,6 +447,9 @@ interface CodexAppServerAgentDeps {
   ) => Promise<{ commandName: string; args?: string } | null>;
 }
 
+// Each bounded worker gets a private scratch directory for build and test tools.
+// Only the live child can register this path, never a provider environment override.
+const workerScratch = new WeakMap<object, string>();
 function hasExtraCommandScope(params: unknown) {
   const fields = params as Record<string, unknown>;
   return (
@@ -4529,6 +4533,9 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.config.cwd
     ) {
       this.projectWriteRoots = await this.deps.projectGitRoots(this.config.cwd);
+      const scratch = this.deps.environment && workerScratch.get(this.deps.environment);
+      if (scratch && this.currentMode === "project-write")
+        this.projectWriteRoots = [...this.projectWriteRoots, scratch];
     }
   }
   // Re-evaluate the registry on each turn. Never write per-task roots back to thread defaults.
@@ -5718,7 +5725,15 @@ export class CodexAppServerAgentSession implements AgentSession {
 
     const codexConfig = this.buildCodexInnerConfig();
     if (codexConfig) {
-      if (this.previousManagerGrant) codexConfig["features.request_permissions_tool"] = false;
+      if (this.previousManagerGrant) {
+        // A project thread keeps its bounded defaults on disk. Do not send those
+        // defaults alongside a different, explicitly authorized turn policy.
+        delete codexConfig.sandbox_workspace_write;
+        delete codexConfig.sandbox_mode;
+        delete codexConfig.approval_policy;
+        delete codexConfig.approvals_reviewer;
+        codexConfig["features.request_permissions_tool"] = false;
+      }
       params.config = codexConfig;
     }
 
@@ -5763,7 +5778,12 @@ export class CodexAppServerAgentSession implements AgentSession {
     return (
       !this.config.internal &&
       !this.planModeEnabled &&
-      (this.currentMode === "auto" || this.currentMode === "auto-review") &&
+      (this.currentMode === "auto" ||
+        this.currentMode === "auto-review" ||
+        // A promoted project worker can keep its original mode. Only the live
+        // central policy knows whether that mode inherited automatic review.
+        (this.currentMode === "project-write" &&
+          this.deps.managerAutoTools?.(this.currentMode) === true)) &&
       this.providerOptions.sandbox_mode === undefined &&
       this.providerOptions.approval_policy === undefined &&
       !this.deps.customCodexConfig
@@ -9844,12 +9864,25 @@ export class CodexAppServerAgentSession implements AgentSession {
         turnId: parsed.turnId,
       },
     };
+    // An extended command is still a live one-shot approval. Show its extra
+    // scope to the reviewer, without making it eligible for delegated Git.
     if (
       this.currentMode !== "read-only" &&
-      parsed.cwd &&
       parsed.command &&
-      !hasExtraCommandScope(params)
+      (hasExtraCommandScope(params) || !parsed.cwd)
     ) {
+      const { additionalPermissions, networkApprovalContext, proposedNetworkPolicyAmendments } =
+        params as Record<string, unknown>;
+      const scope = {
+        additionalPermissions,
+        networkApprovalContext,
+        proposedNetworkPolicyAmendments,
+      };
+      request.input = { ...request.input, ...scope };
+      if (hasExtraCommandScope(params))
+        request.description = [parsed.reason, JSON.stringify(scope)].filter(Boolean).join("\n");
+      bindManagerReview(request, { allow: "allow_once", deny: "deny" });
+    } else if (this.currentMode !== "read-only" && parsed.cwd && parsed.command) {
       recordProjectCommand(request, parsed.cwd, parsed.command);
       // A display hint only. Decisions require the original registered callback.
       request.metadata = {
@@ -10548,6 +10581,31 @@ export class CodexAppServerAgentClient implements AgentClient {
     }
   }
 
+  private async spawnSessionChild(
+    spawn: () => ChildProcessWithoutNullStreams,
+    environment: Record<string, string>,
+    privateScratch: boolean,
+  ) {
+    if (!privateScratch) return spawn();
+    const scratch = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "nk-cdx-"));
+    workerScratch.set(environment, scratch);
+    const cleanup = () => {
+      if (workerScratch.get(environment) === scratch) workerScratch.delete(environment);
+      void fs
+        .rm(scratch, { recursive: true, force: true, maxRetries: 3 })
+        .catch((error) => this.logger.warn({ err: error }, "Codex scratch cleanup failed"));
+    };
+
+    try {
+      const child = spawn();
+      child.once("close", cleanup);
+      return child;
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
+  }
+
   private async prepareAppServerSpawn(options: {
     environment: Record<string, string>;
     goalsEnabled?: boolean;
@@ -10556,6 +10614,7 @@ export class CodexAppServerAgentClient implements AgentClient {
     cwd?: string;
     extraArgs?: string[];
     namedAccount?: CodexLeadRuntime;
+
     restrictedLaunchPrefix?: CodexAppServerLaunchPrefix;
   }): Promise<() => ChildProcessWithoutNullStreams> {
     const processPort = this.deps.appServerProcess ?? defaultCodexAppServerProcess;
@@ -10601,6 +10660,9 @@ export class CodexAppServerAgentClient implements AgentClient {
     if (options.goalsEnabled) {
       args.push("--enable", "goals");
     }
+    const toolPath = await macToolPath(
+      options.environment.PATH ?? process.env.PATH ?? "/usr/bin:/bin",
+    );
     return () => {
       this.logger.trace(
         {
@@ -10614,18 +10676,32 @@ export class CodexAppServerAgentClient implements AgentClient {
       );
       // Every spawn from this closure, including reconnects and startup retries, carries the wrap.
       const detached = process.platform !== "win32";
+      const scratch = workerScratch.get(options.environment);
+      const baseEnv = { ...options.environment };
+      if (scratch) {
+        Object.assign(baseEnv, {
+          TMPDIR: scratch,
+          TMP: scratch,
+          TEMP: scratch,
+          PATH: toolPath,
+        });
+      }
+
       const child = processPort.spawn({
         command: launchPrefix.command,
-        args,
+        args: scratch
+          ? [...args, "-c", `shell_environment_policy.set.TMPDIR=${JSON.stringify(scratch)}`]
+          : args,
         options: {
           wrap: options.wrap,
           cwd: options.cwd,
           detached,
           stdio: ["pipe", "pipe", "pipe"],
-          baseEnv: options.environment,
+          baseEnv,
         },
       });
       assertChildWithPipes(child);
+
       if (detached) {
         ownedProcessGroupChildren.add(child);
       }
@@ -10691,7 +10767,14 @@ export class CodexAppServerAgentClient implements AgentClient {
       sessionConfig,
       null,
       this.logger,
-      async () => spawn(),
+      () =>
+        this.spawnSessionChild(
+          spawn,
+          environment,
+          process.platform === "darwin" &&
+            scope.config.modeId === "project-write" &&
+            !!launchContext?.projectGitRoots,
+        ),
       {
         ...this.sessionDeps(environment),
         ...sessionLaunchCapabilities(launchContext),
@@ -10775,7 +10858,14 @@ export class CodexAppServerAgentClient implements AgentClient {
       scope.config,
       handle,
       this.logger,
-      async () => spawn(),
+      () =>
+        this.spawnSessionChild(
+          spawn,
+          environment,
+          process.platform === "darwin" &&
+            scope.config.modeId === "project-write" &&
+            !!launchContext?.projectGitRoots,
+        ),
       {
         ...this.sessionDeps(environment),
         ...(scope.status === "legacy-unisolated" && usesDefaultLeadAccount(environment)

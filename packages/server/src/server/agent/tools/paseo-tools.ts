@@ -2746,7 +2746,7 @@ function createToolCatalog(
     {
       title: "Run a workspace command or manage files on this Mac or a connected Mac",
       description:
-        "Supply exactly one command or fileAction. To target a registered workspace include projectId and workspaceId together. Add serverId for a connected Mac. Commands run for up to 30 seconds in the registered workspace without network or inherited credentials. Check exitCode and inspect the destination before retrying uncertain work. File actions use relative paths: list, read, create, replace, copy, delete or deleteDirectory. For explicitly targeted replace, copy and delete pass expectedSha256 from a fresh read. Use deleteDirectory with recursive true only to remove a requested directory and its contents. For a local owner-selected project include projectTaskId.",
+        "Supply exactly one command or fileAction. To target a registered workspace include projectId and workspaceId together. Add serverId for a connected Mac. Commands run for up to 30 seconds in the registered workspace without inherited credentials. Leads and coordinators can run local TCP servers and clients on the target Mac. Bind test servers to 127.0.0.1 or ::1. Other network access is restricted. Check exitCode and inspect the destination before retrying uncertain work. File actions use relative paths: list, read, create, replace, copy, delete or deleteDirectory. For explicitly targeted replace, copy and delete pass expectedSha256 from a fresh read. Use deleteDirectory with recursive true only to remove a requested directory and its contents. For a local owner-selected project include projectTaskId.",
       inputSchema: z.strictObject({
         command: z.string().trim().min(1).max(8192).optional(),
         fileAction: workspaceFileActionSchema.optional(),
@@ -2864,6 +2864,14 @@ function createToolCatalog(
         const workspaceRoot = commandScope?.root ?? target.worktreeRoot ?? target.cwd;
         const result = await runReviewedMacWorkspaceCommand({
           workspaceRoot,
+          registered:
+            !commandScope && options.workspaceRegistry && lead.workspaceId
+              ? {
+                  workspaceRegistry: options.workspaceRegistry,
+                  workspaceId: lead.workspaceId,
+                  projectId: target.projectId,
+                }
+              : undefined,
           cwd: commandScope?.root ?? lead.cwd,
           canManage: canManageSessions,
           ...(commandScope ? { expectedProjectIdentity: commandScope.identity } : {}),
@@ -9383,31 +9391,22 @@ function createToolCatalog(
         const payload = toAgentPayload(target);
         for (const request of payload.pendingPermissions) {
           const live = target.pendingPermissions.get(request.id);
+          const management = !legacy && (await canManageSessions());
           if (!legacy) {
             const verified = await reviewedProjectGit(live, target, options.workspaceRegistry);
-            if (
-              !delegatedToolDecision(
-                live,
-                target.currentModeId,
-                "allow",
-                verified,
-                await canManageSessions(),
-              )
-            ) {
+            if (!delegatedToolDecision(live, target.currentModeId, "allow", verified, management)) {
               permissions.push(...ownerOnlySummary(target, request.id, payload.status));
               continue;
             }
-            if (
-              verified &&
-              (await reviewTarget(candidate.id))?.pendingPermissions.get(request.id) !== verified
-            )
+            if ((await reviewTarget(candidate.id))?.pendingPermissions.get(request.id) !== live)
               continue;
           }
-          const actions = live && linkedLeadToolReview(live, await canManageSessions());
+          if (!live) continue;
+          const actions = linkedLeadToolReview(live, management);
           permissions.push({
             agentId: target.id,
             status: payload.status,
-            ...(actions ? { reviewScope: "manager_once" as const } : {}),
+            ...(actions || management ? { reviewScope: "manager_once" as const } : {}),
             request: sanitizePermissionRequest({
               ...request,
               actions: actions

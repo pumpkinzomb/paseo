@@ -2,7 +2,11 @@ import type { DelegatedOperationScope } from "../delegated-operation-grants.js";
 import { createHash } from "node:crypto";
 import { isNativeCommand } from "./project-git-review.js";
 import type { AgentPermissionRequest, AgentPermissionResponse } from "../agent-sdk-types.js";
-import { isRuntimePaseoDelegablePermission, linkedLeadToolReview } from "../runtime-mcp-config.js";
+import {
+  isVerifiedManagerRead,
+  isRuntimePaseoDelegablePermission,
+  linkedLeadToolReview,
+} from "../runtime-mcp-config.js";
 import type { BuiltInToolName } from "./tool-metadata.js";
 import {
   sessionRole,
@@ -210,7 +214,7 @@ export function connectedReviewScope(
     (provider === "codex" &&
       name === "CodexBash" &&
       metadata?.nekoCommandReview === "manager_once");
-  return known && modeAllowsToolApproval(mode)
+  return known && (modeAllowsToolApproval(mode) || metadata?.nekoVerifiedRead === true)
     ? ("manager_once" as const)
     : ("check_on_host" as const);
 }
@@ -227,7 +231,12 @@ export function delegatedToolDecision(
     (request.kind !== "tool" && !(request.kind === "plan" && mode === PROJECT_WORKER_MODE))
   )
     return;
-  if (behavior === "allow" && !modeAllowsToolApproval(mode)) return;
+  if (
+    behavior === "allow" &&
+    !modeAllowsToolApproval(mode) &&
+    !(management && isVerifiedManagerRead(request))
+  )
+    return;
   const actions = linkedLeadToolReview(request, management);
   if (actions) {
     const selectedActionId = actions[behavior];

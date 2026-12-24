@@ -7685,11 +7685,12 @@ export class DaemonClientCore {
     });
   }
 
-  async collectDiagnostics(requestId?: string): Promise<DiagnosticsPayload> {
+  async collectDiagnostics(requestId?: string, scope?: "permissions"): Promise<DiagnosticsPayload> {
     return this.sendNamespacedCorrelatedSessionRequest({
       requestId,
       message: {
         type: "diagnostics.request",
+        ...(scope === "permissions" ? { permissions: true as const } : {}),
       },
     });
   }

@@ -20362,7 +20362,7 @@ describe("tool policy", () => {
     }
   });
 
-  test("host Codex access follows live managers and is revoked on demotion", async () => {
+  test("live management automation grants Codex access to live managers and revokes it on demotion", async () => {
     let enabled = true;
     const h = createPermissionPromptHarness(async (id) => enabled && id === "wks_studio");
     try {

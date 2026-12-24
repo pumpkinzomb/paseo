@@ -498,10 +498,10 @@ test.each(["cursor", "claude", "codex", "opencode", "muse"] as const)(
         behavior: "deny",
         selectedActionId: "reject",
       });
-      expect(
-        delegatedToolDecision(request, "plan", "allow", undefined, true),
-        name,
-      ).toBeUndefined();
+      const planDecision = delegatedToolDecision(request, "plan", "allow", undefined, true);
+      if (isRuntimePaseoDiscoveryTool(config, "paseo", name)) {
+        expect(planDecision, name).toEqual({ behavior: "allow", selectedActionId: "once" });
+      } else expect(planDecision, name).toBeUndefined();
       expect(linkedLeadToolReview({ ...request }, true), name).toBeUndefined();
       const excluded = { ...request };
       markLinkedLeadToolReview(excluded, config, "untrusted", name, { allow: "once" });
@@ -569,6 +569,16 @@ test("live native manager review covers every registered agent builtin and rejec
   expect(linkedLeadToolReview(prompt("inspect_workspace", catalog, narrowed), true)?.allow).toBe(
     "allow_once",
   );
+  const inspect = prompt("inspect_workspace");
+  expect(
+    delegatedToolDecision(inspect, "read-only", "allow", undefined, true)?.selectedActionId,
+  ).toBe("allow_once");
+  expect(
+    delegatedToolDecision({ ...inspect }, "read-only", "allow", undefined, true),
+  ).toBeUndefined();
+  expect(
+    delegatedToolDecision(prompt("archive_workspace"), "read-only", "allow", undefined, true),
+  ).toBeUndefined();
   tools.delete("inspect_workspace");
   expect(linkedLeadToolReview(prompt("inspect_workspace"), true)).toBeUndefined();
 });

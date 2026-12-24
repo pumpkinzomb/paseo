@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createTempDir } from "../../test-utils/temp-dir.js";
 import type { PersistedWorkspaceRecord } from "../workspace-registry.js";
+import { runReviewedMacWorkspaceCommand } from "./providers/workspace-command-review.js";
 import { projectGitRoots } from "./project-git-roots.js";
 
 async function fixture() {
@@ -111,4 +112,40 @@ it.runIf(process.platform === "darwin" && process.env.NEKO_TEST_CODEX_SANDBOX ==
     expect(git("rev-parse", "main")).toBe(main);
     expect(repo).not.toBe(cwd);
   },
+);
+
+it.runIf(process.platform === "darwin")(
+  "reviewed commands can merge and commit only to the registered task checkout",
+  async () => {
+    const { cwd, record, git, repo, branch } = await fixture();
+    const run = (command: string, managed = true) =>
+      runReviewedMacWorkspaceCommand({
+        workspaceRoot: cwd,
+        cwd,
+        command,
+        registered: {
+          workspaceId: "w",
+          projectId: "p",
+          workspaceRegistry: { get: async () => record },
+        },
+        canManage: async () => managed,
+        ownerAuthorizedWorkspace: () => true,
+      });
+    const main = git("rev-parse", "main");
+    expect((await run("git status", false)).exitCode).not.toBe(0);
+    const result = await run(
+      "git merge --ff-only " +
+        main +
+        " && echo ok > example && git add example && git commit -m test",
+    );
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).not.toContain("xcrun_db");
+    expect(git("rev-parse", branch + "^")).toBe(main);
+    expect((await run("git update-ref refs/heads/main HEAD")).exitCode).not.toBe(0);
+    expect((await run("git config --local user.name changed")).exitCode).not.toBe(0);
+    expect(git("rev-parse", "main")).toBe(main);
+    expect(git("config", "--get", "user.name")).toBe("Test");
+    expect((await run("cat '" + repo + "/tracked'")).exitCode).not.toBe(0);
+  },
+  30000,
 );
