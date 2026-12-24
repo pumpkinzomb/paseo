@@ -232,3 +232,60 @@ test.skipIf(process.platform !== "darwin")(
     }
   },
 );
+
+test.skipIf(process.platform !== "darwin")(
+  "restores only the enrolled identity in an isolated empty SSH agent",
+  async () => {
+    const { enrolledIdentity, restoreEmptyAgent } = await import("./mac-login-identity.js");
+    const home = await realpath(await createTempDir("nk-ssh-"));
+    const dir = join(home, ".ssh");
+    const name = "id_test";
+    const file = join(dir, name);
+    const pin = join(dir, "neko-agent-identity.json");
+    const uid = process.getuid!();
+    const socket = join(home, "s");
+    const env = { PATH: "/usr/bin:/bin", HOME: home, SSH_AUTH_SOCK: socket };
+    const exec = (bin: string, args: string[]) =>
+      spawnSync("/usr/bin/" + bin, args, { env, encoding: "utf8", timeout: 5000 });
+    let pid = 0;
+    try {
+      await mkdir(dir, { mode: 0o700 });
+      expect(exec("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", file]).status).toBe(0);
+      const { dev, ino, mtimeMs, size } = await lstat(file);
+      await writeFile(pin, JSON.stringify({ name, dev, ino, mtimeMs, size }), { mode: 0o600 });
+      expect(await enrolledIdentity(home, uid)).toBe(file);
+      const start = exec("ssh-agent", ["-s", "-a", socket]);
+      pid = Number(start.stdout.match(/SSH_AGENT_PID=(\d+)/)?.[1]);
+      expect(pid, start.stderr).toBeGreaterThan(1);
+      expect(exec("ssh-add", ["-l"]).status).toBe(1);
+      await restoreEmptyAgent(socket, file);
+      expect(exec("ssh-add", ["-l"]).status).toBe(0);
+      await restoreEmptyAgent(socket, join(dir, "does-not-exist"));
+      await rename(file, file + ".old");
+      await writeFile(file, "replacement", { mode: 0o600 });
+      expect(await enrolledIdentity(home, uid)).toBeUndefined();
+      await writeFile(pin, JSON.stringify({ name: "../other", dev, ino, mtimeMs, size }));
+      expect(await enrolledIdentity(home, uid)).toBeUndefined();
+    } finally {
+      if (pid > 1) process.kill(pid, "SIGTERM");
+      await removeTempDir(home);
+    }
+  },
+  20000,
+);
+
+test("fresh installs respect the global SSH auto-load setting and avoid guessing keys", async () => {
+  const { automaticIdentity } = await import("./mac-login-identity.js");
+  const global = "Host *\n AddKeysToAgent yes\n IdentityFile ~/.ssh/id_work";
+  expect(automaticIdentity(global)).toBe("id_work");
+  for (const value of [
+    "",
+    global.replace("yes", "no"),
+    global.replace("*", "work"),
+    global + "\n IdentityFile ~/.ssh/id_other",
+    global + "\nMatch exec something",
+    global + "\n Include file",
+    global.replace("id_work", "../foreign"),
+  ])
+    expect(automaticIdentity(value)).toBeUndefined();
+});

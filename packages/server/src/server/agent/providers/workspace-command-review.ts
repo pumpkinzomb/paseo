@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { homedir } from "node:os";
 import { lstat, realpath } from "node:fs/promises";
 import { projectGitRoots } from "../project-git-roots.js";
+import { ensureLoginIdentity } from "./mac-login-identity.js";
 import { macToolPath } from "./mac-tool-path.js";
 import { isAbsolute, relative, sep, dirname } from "node:path";
 
@@ -151,6 +152,33 @@ export async function macLoginAgentSocket(
   return (await valid(current)) ? current : undefined;
 }
 
+async function resolveManagerSocket(input: {
+  canManage: () => Promise<boolean>;
+  ownerAuthorizedWorkspace: () => boolean;
+}) {
+  const socket = await macLoginAgentSocket();
+  if (socket && input.ownerAuthorizedWorkspace() && (await input.canManage()))
+    await ensureLoginIdentity(socket);
+  return socket;
+}
+
+function withGitHint(output: string, managed: boolean, socket?: string) {
+  if (!managed) return output;
+  if (/Permission denied \(publickey/i.test(output))
+    return (
+      output +
+      "\n" +
+      (socket
+        ? "SSH server reached. Check ssh-add -l and repository access on the target Mac. If no identity is loaded, use ssh-add in its login terminal. Do not retry a write until the remote state is verified."
+        : "SSH server reached, but no login agent socket was found on the target Mac.")
+    );
+  if (/Host key verification failed/i.test(output))
+    return (
+      output + "\nVerify the Git server host key in the target Mac login terminal before retrying."
+    );
+  return output;
+}
+
 export interface ReviewedWorkspaceResult {
   output: string;
   exitCode: number | null;
@@ -207,7 +235,7 @@ export async function runReviewedMacWorkspaceCommand(input: {
   const commandPath = await macToolPath(
     "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
   );
-  const socket = wasManaged ? await macLoginAgentSocket() : undefined;
+  const socket = wasManaged ? await resolveManagerSocket(input) : undefined;
   const managed = wasManaged && (await input.canManage());
   input.signal?.throwIfAborted();
   if (!input.ownerAuthorizedWorkspace()) throw Error("Workspace execution authorization changed");
@@ -275,7 +303,11 @@ export async function runReviewedMacWorkspaceCommand(input: {
     child.once("close", (exitCode) => {
       cleanup();
       resolve({
-        output: Buffer.concat(output).toString("utf8"),
+        output: withGitHint(
+          Buffer.concat(output).toString("utf8"),
+          managed && exitCode !== 0,
+          socket,
+        ),
         exitCode,
         truncated,
         boundary: "workspace",
