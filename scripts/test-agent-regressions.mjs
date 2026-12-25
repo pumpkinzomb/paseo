@@ -1,7 +1,8 @@
+import { regressionReceipt } from "./regression-receipt.mjs";
 import { withBuildScratch } from "./build-scratch.mjs";
 import { spawnSync } from "node:child_process";
 import { availableParallelism, loadavg } from "node:os";
-import { statSync, mkdirSync } from "node:fs";
+import { statSync, mkdirSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -123,6 +124,28 @@ if (process.platform === "darwin") {
     const profile = join(dir, "zsh");
     mkdirSync(profile, { mode: 0o700 });
     Object.assign(env, { TMPDIR: dir, TMP: dir, TEMP: dir, ZDOTDIR: profile });
+    // Resolve Apple's developer-tool shim once for Git-heavy fixtures.
+    // Leave custom Git installations and other tools on their original PATH.
+    const probe = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8", env, timeout: 5000 });
+    if (probe("/usr/bin/which", ["git"]).stdout?.trim() === "/usr/bin/git") {
+      const found = probe("/usr/bin/xcrun", ["--find", "git"]);
+      const binary = found.stdout?.trim();
+      if (
+        found.status === 0 &&
+        binary?.startsWith("/") &&
+        binary.endsWith("/git") &&
+        binary !== "/usr/bin/git"
+      ) {
+        const actual = probe(binary, ["--version"]);
+        const system = probe("/usr/bin/git", ["--version"]);
+        if (actual.status === 0 && system.status === 0 && actual.stdout === system.stdout) {
+          const bin = join(dir, "bin");
+          mkdirSync(bin, { mode: 0o700 });
+          symlinkSync(binary, join(bin, "git"));
+          env.PATH = bin + ":" + env.PATH;
+        }
+      }
+    }
     runTests();
   });
 } else runTests();
@@ -163,7 +186,11 @@ function runTests() {
   if (!checkDesktop()) return;
   const runtimeTest = spawnSync(
     process.execPath,
-    ["--test", fileURLToPath(new URL("./managed-dependency-package.test.mjs", import.meta.url))],
+    [
+      "--test",
+      fileURLToPath(new URL("./managed-dependency-package.test.mjs", import.meta.url)),
+      fileURLToPath(new URL("./regression-receipt.test.mjs", import.meta.url)),
+    ],
     { env, stdio: "inherit" },
   );
   if (runtimeTest.error) throw runtimeTest.error;
@@ -184,6 +211,36 @@ function runTests() {
     process.exitCode = docker.status ?? 1;
     return;
   }
+  if (process.env.NEKO_REGRESSION_MODE === "record") env.CI = "1";
+  const receipt = regressionReceipt({
+    root: dirname(dirname(fileURLToPath(import.meta.url))),
+    env,
+    mode: process.platform === "darwin" ? process.env.NEKO_REGRESSION_MODE : undefined,
+  });
+  if (receipt.reuse)
+    console.log(
+      "Verified matching local server regression result. Running package and live checks separately.",
+    );
+  else if (!runServerTests()) return;
+  if (env.NEKO_TEST_CODEX_SANDBOX === "1") {
+    const live = spawnSync(
+      process.execPath,
+      [
+        vitest,
+        "run",
+        "src/server/agent/providers/codex-app-server-agent.local.e2e.test.ts",
+        "-t",
+        "external coordinator|native Codex manager turn",
+      ],
+      { cwd: server, env, stdio: "inherit" },
+    );
+    if (live.error) throw live.error;
+    process.exitCode = live.status ?? 1;
+  }
+  receipt.finish(!process.exitCode);
+}
+
+function runServerTests() {
   // Real shell startup competes with the other suites on busy macOS build hosts.
   const workers = process.platform === "darwin" && loadavg()[0] >= availableParallelism() ? 2 : 3;
   console.log("Agent regression workers:", workers);
@@ -213,19 +270,5 @@ function runTests() {
       return;
     }
   }
-  if (result.status === 0 && env.NEKO_TEST_CODEX_SANDBOX === "1") {
-    const live = spawnSync(
-      process.execPath,
-      [
-        vitest,
-        "run",
-        "src/server/agent/providers/codex-app-server-agent.local.e2e.test.ts",
-        "-t",
-        "external coordinator|native Codex manager turn",
-      ],
-      { cwd: server, env, stdio: "inherit" },
-    );
-    if (live.error) throw live.error;
-    process.exitCode = live.status ?? 1;
-  }
+  return result.status === 0;
 }

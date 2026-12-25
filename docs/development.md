@@ -772,3 +772,9 @@ Always run typecheck after changes:
 ```bash
 pnpm run typecheck
 ```
+
+### Local macOS regression checks
+
+Commit and merge hooks always run the agent suite. On success they may record one local result for six hours under `~/Library/Caches/NekoAgent/agent-tests`. Only the managed build can consume this result. It compares the staged Git tree with the clean release tree, installed pnpm lock, pinned server Vitest, Node, OS, Git, test environment files and selected runtime flags. Dirty trees, mismatches and missing or unreadable results trigger the full suite. The cache assumes an intact dependency installation. Run `pnpm run test:agent-regressions` directly for a fresh check after changing local dependencies.
+
+Desktop, CLI, packaged dependency and native Codex checks still run at release time. The signed app is verified separately. Hosted CI runs the full suite.

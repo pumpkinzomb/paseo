@@ -3,6 +3,8 @@ pre-commit:
   jobs:
     - name: agent-regressions
       glob: "*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,yml,yaml}"
+      env:
+        NEKO_REGRESSION_MODE: "record"
       run: node scripts/task-pnpm.mjs run test:agent-regressions
     - name: format
       glob: "*.{css,js,json,jsonc,jsx,md,ts,tsx,yaml,yml}"
@@ -16,6 +18,8 @@ pre-commit:
 pre-merge-commit:
   jobs:
     - name: agent-regressions
+      env:
+        NEKO_REGRESSION_MODE: "record"
       run: node scripts/task-pnpm.mjs run test:agent-regressions
 post-merge:
   jobs:
