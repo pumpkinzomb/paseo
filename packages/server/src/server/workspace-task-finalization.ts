@@ -599,6 +599,70 @@ async function isDisposableNodeCache(root: string, entry: string) {
     verifiedNodeCache(root).catch(() => false)
   );
 }
+async function isGeneratedSourceMap(root: string, name: string) {
+  const map = JSON.parse(await generatedFile(root, name, true));
+  return (
+    map?.version === 3 &&
+    typeof map.mappings === "string" &&
+    map.mappings.length > 0 &&
+    Array.isArray(map.sources) &&
+    map.sources.length > 0 &&
+    map.sources.every((v: unknown) => typeof v === "string") &&
+    Array.isArray(map.names) &&
+    Array.isArray(map.sourcesContent) &&
+    map.sources.length === map.sourcesContent.length
+  );
+}
+
+// Older runners exported the checkout as TMPDIR. These signatures admit
+// generated files to snapshot review only, never to automatic deletion.
+async function legacyBuildCandidate(root: string, name: string) {
+  const regular = async (file: string) => {
+    const stat = await lstat(path.join(root, file));
+    if (!stat.isFile() || stat.nlink !== 1) throw Error("Not a generated file");
+    return stat.size;
+  };
+  if (/^esbuild-[a-f0-9]{64}\.map$/.test(name)) {
+    await regular(name);
+    return isGeneratedSourceMap(root, name);
+  }
+  if (!/^[\w-]{16,64}\/$/.test(name)) return false;
+  const base = path.join(root, name.slice(0, -1)),
+    ssr = path.join(base, "ssr");
+  if (
+    (await realpath(base)) !== base ||
+    (await readdir(base)).join() !== "ssr" ||
+    (await realpath(ssr)) !== ssr
+  )
+    return false;
+  const entries = await readdir(ssr);
+  if (!entries.length || entries.length > 512) return false;
+  let bytes = 0;
+  for (const key of entries) {
+    const file = name + "ssr/" + key;
+    if (
+      !/^[a-f0-9]{40}$/.test(key) ||
+      (bytes += await regular(file)) > 32 * 1024 * 1024 ||
+      !(await generatedFile(root, file)).includes("__vite_ssr_")
+    )
+      return false;
+  }
+  return true;
+}
+
+class UnpublishedTaskDataError extends Error {
+  constructor(readonly paths: string[]) {
+    super("Task checkout contains unpublished files");
+  }
+}
+
+async function reviewableUntracked(root: string, entry: string) {
+  if (!entry.startsWith("?? ")) throw new Error("Task checkout contains unpublished files");
+  const relative = entry.slice(3);
+  if (await legacyBuildCandidate(root, relative).catch(() => false)) return relative;
+  throw new UnpublishedTaskDataError([relative]);
+}
+
 async function disposableRoots(
   root: string,
   workspaceId: string,
@@ -673,7 +737,12 @@ async function disposableRoots(
       roots.push(entry.slice(3));
       continue;
     }
-    if (!entry.startsWith("!! ")) throw new Error("Task checkout contains unpublished files");
+    if (!entry.startsWith("!! ")) {
+      const relative = await reviewableUntracked(root, entry);
+      blockedPaths.push(relative);
+      blockers.push("Legacy build output requires review: " + relative);
+      continue;
+    }
     const name = entry.slice(3);
     try {
       if (
@@ -1610,9 +1679,9 @@ export class WorkspaceTaskFinalizer {
     relevant: ReadonlySet<string>,
   ) {
     if (intent.state === "retired") return false;
-    if (relevant.has(workspaceId)) return true;
     if (this.waitingOutputs.has(workspaceId))
       return !(await this.unchangedOutput(workspaceId, intent, now));
+    if (relevant.has(workspaceId)) return true;
     // A restart drops the in-memory stamp. Rebuild it instead of sleeping for the long interval.
     const remaining = Date.parse(intent.nextAttemptAt) - now;
     return !(remaining > 0 && remaining <= 300_000);
@@ -1944,11 +2013,7 @@ export class WorkspaceTaskFinalizer {
       }
     } catch (error) {
       reason = error instanceof Error ? error.message : String(error);
-      if (
-        error instanceof IgnoredTaskDataError &&
-        intent.reason === reason &&
-        intent.attempts >= 2
-      ) {
+      if (error instanceof IgnoredTaskDataError || error instanceof UnpublishedTaskDataError) {
         const stamp = await blockerStamp(intent.task.root, error.paths).catch(() => undefined);
         if (stamp)
           this.waitingOutputs.set(record.workspaceId, {

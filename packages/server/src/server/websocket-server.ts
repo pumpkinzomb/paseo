@@ -1780,6 +1780,7 @@ export class VoiceAssistantWebSocketServer {
   hasPendingTaskDelivery: (agentId: string) => boolean = () => true;
 
   private readonly completionRechecks = new Set<string>();
+  private readonly completionRunningAgents = new Set<string>();
   private unsubscribeCompletionEvents?: () => void;
   private completionSession?: Session;
   private completionTimer?: ReturnType<typeof setTimeout>;
@@ -1977,10 +1978,13 @@ export class VoiceAssistantWebSocketServer {
       this.proactiveSuggestions.start();
       this.unsubscribeCompletionEvents = this.agentManager.subscribe(
         (event) => {
-          if (
-            event.type === "agent_state" &&
-            event.agent.workspaceId &&
-            event.agent.lifecycle !== "running"
+          // Idle metadata broadcasts must not override the cleanup retry timer.
+          if (event.type !== "agent_state") return;
+          if (event.agent.lifecycle === "running") {
+            this.completionRunningAgents.add(event.agent.id);
+          } else if (
+            this.completionRunningAgents.delete(event.agent.id) &&
+            event.agent.workspaceId
           ) {
             this.completionRechecks.add(event.agent.workspaceId);
           }

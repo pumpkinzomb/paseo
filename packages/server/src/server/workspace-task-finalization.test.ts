@@ -3374,7 +3374,7 @@ it("retires a new build format selected in the clone without matching siblings",
   expect((await f.registry.get("task"))?.taskCompletion?.reason).toContain("game/outputs/");
   const now = Date.now();
   for (const seconds of [60, 120, 240]) await service.reconcileCompletions(now + seconds * 1000);
-  expect((await f.registry.get("task"))?.taskCompletion?.attempts).toBe(3);
+  expect((await f.registry.get("task"))?.taskCompletion?.attempts).toBe(1);
   f.git("config", "--local", "--add", "neko.disposableOutput", "game/outputs");
   await service.reconcileCompletions(now + 360000);
   expect((await service.status("task"))?.phase).toBe("retired");
@@ -3659,4 +3659,71 @@ it("automatically retires accepted tasks with only intact Node cache after resta
   const done = (await f.registry.get("task"))?.taskCompletion;
   expect(done?.state, done?.reason).toBe("retired");
   expect(await readFile(path.join(f.root, "kept"), "utf8")).toBe("do not discard");
+});
+
+it("reviews legacy test caches as a single inventory, protecting mixed data and edits", async () => {
+  const f = await fixture(false);
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  const key = "XyZ0123456789abcdef012";
+  const dir = path.join(f.task, key, "ssr");
+  await mkdir(dir, { recursive: true });
+  const compiled = path.join(dir, "d".repeat(40));
+  await writeFile(compiled, "const __vite_ssr_import_0__ = await __vite_ssr_import__('test');");
+  const map = "esbuild-" + "a".repeat(64) + ".map";
+  const json = JSON.stringify({
+    version: 3,
+    sources: ["x.js"],
+    sourcesContent: ["x"],
+    names: [],
+    mappings: "AAAA",
+  });
+  await writeFile(path.join(f.task, map), json);
+  await service.declareComplete("task", f.head);
+  const inspect = () => service.inspectAcceptedOutputs("task", f.head);
+  const first = await inspect();
+  if (!("reviewRequired" in first)) throw Error("Expected snapshot review");
+  expect(first.reviewRequired.paths.sort()).toEqual([key + "/", map].sort());
+  await writeFile(path.join(dir, "notes"), "keep");
+  expect(await inspect()).toHaveProperty("inventoryBlocker");
+  await rm(path.join(dir, "notes"));
+  await writeFile(path.join(f.task, map), "unrelated");
+  expect(await inspect()).toHaveProperty("inventoryBlocker");
+  await writeFile(path.join(f.task, map), json + " ");
+  await expect(
+    service.retryAcceptedCleanup("task", f.head, {
+      snapshot: first.reviewRequired.snapshot,
+      evidence: "Verified test outputs",
+    }),
+  ).rejects.toThrow("changed");
+  const last = await inspect();
+  if (!("reviewRequired" in last)) throw Error("Expected fresh inventory");
+  const done = await service.retryAcceptedCleanup("task", f.head, {
+    snapshot: last.reviewRequired.snapshot,
+    evidence: "Verified both generated outputs after the final test run",
+  });
+  expect(done.state, done.reason).toBe("retired");
+});
+
+it("does not retry unchanged unpublished files on repeated idle events and notices removal", async () => {
+  const f = await fixture(false);
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  const file = path.join(f.task, "notes.txt");
+  await writeFile(file, "retain");
+  await service.declareComplete("task", f.head);
+  const now = Date.now() + 1000;
+  await service.reconcileCompletions(now);
+  const before = (await f.registry.get("task"))!.taskCompletion!;
+  expect(before.reason).toMatch(/unpublished/);
+  for (const seconds of [5, 15, 65, 90])
+    await service.reconcileCompletions(now + seconds * 1000, new Set(["task"]));
+  expect((await f.registry.get("task"))!.taskCompletion!.attempts).toBe(before.attempts);
+  await rename(file, path.join(f.root, "saved.txt"));
+  await service.reconcileCompletions(now + 130000);
+  expect((await f.registry.get("task"))!.taskCompletion!.state).toBe("retired");
 });
