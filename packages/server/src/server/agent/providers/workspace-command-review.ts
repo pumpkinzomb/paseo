@@ -1,3 +1,4 @@
+import { buildDefaults, classifyWork, hostWorkload } from "../../host-workload.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { homedir, tmpdir } from "node:os";
@@ -195,6 +196,8 @@ export async function runReviewedMacWorkspaceCommand(input: {
   cwd: string;
   command: string;
   canManage: () => Promise<boolean>;
+  /** Trusted runtime context, never supplied by MCP arguments. Requires live management too. */
+  execution?: "terminal" | "workspace";
   registered?: {
     workspaceRegistry: Parameters<typeof projectGitRoots>[0];
     workspaceId: string;
@@ -208,10 +211,24 @@ export async function runReviewedMacWorkspaceCommand(input: {
 }): Promise<ReviewedWorkspaceResult> {
   if (!input.command.trim() || input.command.length > 8192 || input.command.includes("\0"))
     throw Error("Invalid workspace command");
+  const kind = classifyWork(input.command);
+  if (!kind) return executeWorkspaceCommand(input, {});
   const boundary = await resolveProjectCommandBoundary(input);
-  input.signal?.throwIfAborted();
   if (!boundary || !input.ownerAuthorizedWorkspace())
     throw Error("Workspace execution is not currently authorized");
+  // Check again inside executeWorkspaceCommand after any queue delay.
+  return hostWorkload.run(
+    kind,
+    input.signal,
+    (jobs) =>
+      executeWorkspaceCommand(input, { ...buildDefaults(jobs, {}), GOMAXPROCS: String(jobs) }),
+    { cwd: boundary.cwd, immediate: /^\s*NEKO_RUN_NOW=1\s/.test(input.command) },
+  );
+}
+async function verifyProjectIdentity(
+  input: Parameters<typeof runReviewedMacWorkspaceCommand>[0],
+  boundary: { workspaceRoot: string },
+) {
   if (input.expectedProjectIdentity) {
     const observed = await lstat(boundary.workspaceRoot);
     if (
@@ -222,11 +239,21 @@ export async function runReviewedMacWorkspaceCommand(input: {
     )
       throw Error("The owner-selected project directory changed.");
   }
+}
+async function executeWorkspaceCommand(
+  input: Parameters<typeof runReviewedMacWorkspaceCommand>[0],
+  resources: Record<string, string>,
+): Promise<ReviewedWorkspaceResult> {
+  const boundary = await resolveProjectCommandBoundary(input);
+  input.signal?.throwIfAborted();
+  if (!boundary || !input.ownerAuthorizedWorkspace())
+    throw Error("Workspace execution is not currently authorized");
+  await verifyProjectIdentity(input, boundary);
   const { spawn } = await import("node:child_process");
   const registration = input.registered;
   const wasManaged = await input.canManage();
   const taskRoots =
-    registration && wasManaged
+    registration && wasManaged && input.execution !== "terminal"
       ? await projectGitRoots(
           registration.workspaceRegistry,
           registration.workspaceId,
@@ -243,19 +270,27 @@ export async function runReviewedMacWorkspaceCommand(input: {
   const managed = wasManaged && (await input.canManage());
   input.signal?.throwIfAborted();
   if (!input.ownerAuthorizedWorkspace()) throw Error("Workspace execution authorization changed");
-  // Keep temporary files, package-manager caches and per-command HOME out of Git.
+  // Use the existing terminal authority for management commands. Structured edits
+  // and project-only grants keep their narrower execution contract.
+  const terminal = managed && input.execution === "terminal";
+  // Keep temporary files and per-command caches out of Git.
   const scratch = await mkdtemp(join(await realpath(tmpdir()), "neko-command-"));
   try {
     input.signal?.throwIfAborted();
     if (!input.ownerAuthorizedWorkspace()) throw Error("Workspace execution authorization changed");
-    const [program, ...args] = buildReviewedMacWorkspaceCommand({
-      scratch,
-      workspaceRoot: boundary.workspaceRoot,
-      managed,
-      taskRoots,
-      program: "/bin/sh",
-      args: ["-c", input.command],
-    });
+    if (terminal && (!(await input.canManage()) || !input.ownerAuthorizedWorkspace()))
+      throw Error("Terminal session authority changed");
+    input.signal?.throwIfAborted();
+    const [program, ...args] = terminal
+      ? (["/bin/sh", "-c", input.command] as const)
+      : buildReviewedMacWorkspaceCommand({
+          scratch,
+          workspaceRoot: boundary.workspaceRoot,
+          managed,
+          taskRoots,
+          program: "/bin/sh",
+          args: ["-c", input.command],
+        });
     return await new Promise<ReviewedWorkspaceResult>((resolve, reject) => {
       const limit = Math.min(input.maxOutputBytes ?? 4_200, 8_400);
       const child = spawn(program, args, {
@@ -263,8 +298,9 @@ export async function runReviewedMacWorkspaceCommand(input: {
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
         env: {
+          ...resources,
           PATH: commandPath,
-          HOME: scratch,
+          HOME: terminal ? homedir() : scratch,
           ...(managed && socket ? { SSH_AUTH_SOCK: socket } : {}),
           TMPDIR: scratch,
           TMP: scratch,
@@ -296,12 +332,28 @@ export async function runReviewedMacWorkspaceCommand(input: {
         }
       };
       const timeout = setTimeout(stop, Math.min(input.timeoutMs ?? 30_000, 60_000));
+      let finished = false;
+      let checking = false;
+      const checkManagement = async () => {
+        try {
+          const allowed = await input.canManage();
+          if (!allowed && !finished) stop();
+        } catch {
+          if (!finished) stop();
+        } finally {
+          checking = false;
+        }
+      };
       const recheck = setInterval(() => {
-        if (!input.ownerAuthorizedWorkspace()) stop();
+        if (!input.ownerAuthorizedWorkspace()) return stop();
+        if (!terminal || checking) return;
+        checking = true;
+        void checkManagement();
       }, 250);
       input.signal?.addEventListener("abort", stop, { once: true });
       if (input.signal?.aborted) stop();
       const cleanup = () => {
+        finished = true;
         clearTimeout(timeout);
         clearInterval(recheck);
         input.signal?.removeEventListener("abort", stop);

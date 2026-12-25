@@ -1847,7 +1847,12 @@ test("an existing bound lead discovers and creates an independent lead on a newl
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     return z.record(z.string(), z.unknown()).parse(response.structuredContent);
   };
-  expect(await call("list_hosts")).toMatchObject({ hosts: [] });
+  const ordinary = await call("list_hosts");
+  expect(ordinary).toMatchObject({ hosts: [] });
+  expect(ordinary).not.toHaveProperty("resources");
+  expect(await call("list_hosts", { includeResources: true })).toMatchObject({
+    resources: { slots: expect.any(Number), jobs: expect.any(Number), waiting: 0 },
+  });
   const {
     self: { serverId },
   } = await bApi.paseo.hosts.list();

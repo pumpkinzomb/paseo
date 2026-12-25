@@ -4374,7 +4374,9 @@ export class VoiceAssistantWebSocketServer {
               cwd: root,
               expectedProjectIdentity: identity,
               command: request.command,
-              canManage: async () => request.managedSession === true,
+              execution: "terminal",
+              canManage: async () =>
+                request.managedSession === true && session.allowsPermission("workspace.write"),
               ownerAuthorizedWorkspace: () => {
                 try {
                   assertProjectWrite();

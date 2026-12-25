@@ -1,3 +1,4 @@
+import { ConnectionRow, CalendarSource } from "./coordinator-connection";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useSessionStore } from "@/stores/session-store";
@@ -46,7 +47,8 @@ interface Props {
   pendingMail?: number;
   section?: "activity" | "interests" | "connections";
   needsMail?: boolean;
-  connect?: () => void;
+  connect?: (target: "calendar" | "mail") => void;
+  initialCalendar?: boolean;
 }
 
 export function CoordinatorAgenda({ serverId, conversation, ...options }: Props) {
@@ -94,6 +96,7 @@ function supportsNews() {
   return !!getDesktopHost()?.briefNews;
 }
 function AgendaBody({
+  initialCalendar,
   section,
   pendingMail,
   needsMail,
@@ -156,22 +159,23 @@ function AgendaBody({
         {news}
       </Activity>
     );
-  return (
-    <View style={styles.card}>
-      <Text style={styles.title}>{t("defaultAssistant.agenda")}</Text>
-      {section === "connections" && calendars}
-      {!!desktop && (
-        <ReminderSettings
-          room={agendaKey(serverId, conversation.logicalId)}
-          prefs={prefs}
-          busy={busy}
-          update={update}
-        />
-      )}
-      {!section && news}
-      {failure}
-      {!section && calendars}
-      <Text style={styles.title}>{t("defaultAssistant.promises")}</Text>
+  const count = prefs.calendars.length + prefs.google.length;
+
+  const sources = calendars && (
+    <CalendarConnection count={count} initialCalendar={initialCalendar}>
+      {calendars}
+    </CalendarConnection>
+  );
+  const reminders = !!desktop && (
+    <ReminderSettings
+      room={agendaKey(serverId, conversation.logicalId)}
+      prefs={prefs}
+      busy={busy}
+      update={update}
+    />
+  );
+  const promises = (
+    <>
       <Text style={styles.detail}>{t("defaultAssistant.promiseScope")}</Text>
       {prefs.history && (
         <TaskList
@@ -187,7 +191,55 @@ function AgendaBody({
       <Button variant="outline" disabled={busy} onPress={toggle}>
         {t(prefs.history ? "defaultAssistant.promisesOff" : "defaultAssistant.promisesOn")}
       </Button>
+    </>
+  );
+  if (section === "connections")
+    return (
+      <View style={styles.flat}>
+        {failure}
+        {sources}
+        <Text style={styles.section}>{t("defaultAssistant.rail.preferences")}</Text>
+        {reminders && (
+          <ConnectionRow kind="reminders" title={t("defaultAssistant.rail.notifications")}>
+            {reminders}
+          </ConnectionRow>
+        )}
+        <ConnectionRow kind="promises" title={t("defaultAssistant.promises")}>
+          {promises}
+        </ConnectionRow>
+      </View>
+    );
+  return (
+    <View style={styles.card}>
+      <Text style={styles.title}>{t("defaultAssistant.agenda")}</Text>
+      {sources}
+      {reminders}
+      {news}
+      {failure}
+      <Text style={styles.title}>{t("defaultAssistant.promises")}</Text>
+      {promises}
     </View>
+  );
+}
+function CalendarConnection({
+  count,
+  initialCalendar,
+  children: calendars,
+}: {
+  count: number;
+  initialCalendar?: boolean;
+  children: React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ConnectionRow
+      kind="calendar"
+      title={t(count ? "defaultAssistant.rail.manageCalendar" : "defaultAssistant.rail.calendar")}
+      initial={initialCalendar}
+      detail={count ? t("defaultAssistant.rail.selected", { count }) : undefined}
+    >
+      {calendars}
+    </ConnectionRow>
   );
 }
 function ReminderSettings({ room, prefs, busy, update }: Options & { room: string }) {
@@ -446,21 +498,7 @@ function Calendars({
   const data = [cloud, local].flatMap((q) => (q.data && !q.error ? [q.data] : []));
   return (
     <>
-      {selected.length > 0 && data.length > 0 && (
-        <Schedule
-          googleIds={prefs.google}
-          rows={organizeEvents(
-            data.flatMap((d) => d.events),
-            selected,
-            Date.now(),
-          )}
-          tasks={tasks}
-          partial={data.some((d) => d.partial) || !!local.error || !!cloud.error}
-        />
-      )}
-      {(local.isLoading || cloud.isLoading) && (
-        <Text style={styles.detail}>{t("common.loading")}</Text>
-      )}
+      <Text style={styles.detail}>{t("defaultAssistant.rail.source")}</Text>
       {google && (
         <GooglePicker
           read={google}
@@ -476,18 +514,34 @@ function Calendars({
           {(picker.error || local.error) && (
             <Text style={styles.detail}>{t("defaultAssistant.calendarFailed")}</Text>
           )}
-          <Text style={styles.detail}>{t("defaultAssistant.calendarScope")}</Text>
-          <Button
-            variant="outline"
-            disabled={busy || picker.isPending}
+
+          <CalendarSource
+            mac
+            title={t("defaultAssistant.rail.macCalendar")}
+            count={prefs.calendars.length}
+            open={!!options}
             onPress={options ? close : choose}
-          >
-            {options
-              ? t("common.actions.close")
-              : t("defaultAssistant.pickCalendars", { count: prefs.calendars.length })}
-          </Button>
+            disabled={busy || picker.isPending}
+          />
+          {options && <Text style={styles.detail}>{t("defaultAssistant.calendarScope")}</Text>}
           {options && <Picker options={options} busy={busy} prefs={prefs} update={update} />}
         </>
+      )}
+      {!!selected.length && <Text style={styles.title}>{t("defaultAssistant.agenda")}</Text>}
+      {selected.length > 0 && data.length > 0 && (
+        <Schedule
+          googleIds={prefs.google}
+          rows={organizeEvents(
+            data.flatMap((d) => d.events),
+            selected,
+            Date.now(),
+          )}
+          tasks={tasks}
+          partial={data.some((d) => d.partial) || !!local.error || !!cloud.error}
+        />
+      )}
+      {(local.isLoading || cloud.isLoading) && (
+        <Text style={styles.detail}>{t("common.loading")}</Text>
       )}
       {!!selected.length && (
         <>
@@ -549,11 +603,13 @@ function GooglePicker({
   const disabled = busy || picker.isPending;
   return (
     <>
-      <Button variant="outline" onPress={toggle} disabled={disabled}>
-        {open
-          ? t("common.actions.close")
-          : t("defaultAssistant.googleCalendars", { count: prefs.google.length })}
-      </Button>
+      <CalendarSource
+        title={t("defaultAssistant.rail.googleCalendar")}
+        count={prefs.google.length}
+        open={open}
+        onPress={toggle}
+        disabled={disabled}
+      />
       {(error || picker.error) && (
         <Text style={styles.detail}>{t("defaultAssistant.googleCalendarError")}</Text>
       )}
@@ -901,13 +957,15 @@ function Connections({
   connect,
 }: Pick<Props, "needsMail" | "connect"> & { needsCalendar: boolean }) {
   const { t } = useTranslation();
+  const mail = useCallback(() => connect?.("mail"), [connect]);
+  const calendar = useCallback(() => connect?.("calendar"), [connect]);
   if (!needsMail && !needsCalendar) return null;
   return (
     <View style={styles.linkRow}>
       {needsMail && (
         <PressHighlight
           accessibilityRole="button"
-          onPress={connect}
+          onPress={mail}
           style={styles.link}
           highlightStyle={styles.hover}
         >
@@ -919,7 +977,7 @@ function Connections({
       {needsCalendar && (
         <PressHighlight
           accessibilityRole="button"
-          onPress={connect}
+          onPress={calendar}
           style={styles.link}
           highlightStyle={styles.hover}
         >

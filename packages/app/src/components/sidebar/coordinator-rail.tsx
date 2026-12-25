@@ -74,14 +74,23 @@ function Profile({ workspaceId, serverId, conversation, name }: Target & { name:
     staleTimeMs: 60000,
     gcTime: 0,
   });
-  const connect = useCallback(() => setTab("connections"), []);
+  const [entry, setEntry] = useState<"calendar" | "mail">();
+  const selectTab = useCallback((value: Tab) => {
+    setEntry(undefined);
+    setTab(value);
+  }, []);
+  const connect = useCallback((target?: "calendar" | "mail") => {
+    setEntry(target);
+    setTab("connections");
+  }, []);
+  const settings = useCallback(() => connect(), [connect]);
   const settingsControl = useMemo(
     () => (
-      <ToolbarButton label={t("defaultAssistant.rail.connections")} onPress={connect}>
+      <ToolbarButton label={t("defaultAssistant.rail.connections")} onPress={settings}>
         <Settings size={ICON_SIZE.sm} />
       </ToolbarButton>
     ),
-    [connect, t],
+    [settings, t],
   );
   return (
     <ScrollView
@@ -111,7 +120,7 @@ function Profile({ workspaceId, serverId, conversation, name }: Target & { name:
         <SegmentedControl
           options={options}
           value={tab}
-          onValueChange={setTab}
+          onValueChange={selectTab}
           variant="pills"
           size="sm"
         />
@@ -121,7 +130,13 @@ function Profile({ workspaceId, serverId, conversation, name }: Target & { name:
           <LeadProfileShortcuts serverId={serverId} memoryAgentId={agentId} embedded />
         )}
         {tab === "connections" && (
-          <Mail serverId={serverId} agentId={agentId} anchor={conversation.segments[0].agentId} />
+          <Mail
+            compact
+            initial={entry === "mail"}
+            serverId={serverId}
+            agentId={agentId}
+            anchor={conversation.segments[0].agentId}
+          />
         )}
         {tab === "activity" && <Teams serverId={serverId} agentId={agentId} />}
         {tab !== "profile" && (
@@ -134,6 +149,7 @@ function Profile({ workspaceId, serverId, conversation, name }: Target & { name:
             serverId={serverId}
             conversation={conversation}
             section={tab}
+            initialCalendar={entry === "calendar"}
             connect={connect}
             needsMail={
               !!mail.error ||

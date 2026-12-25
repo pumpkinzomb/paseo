@@ -128,6 +128,15 @@ PY`;
         { projectId: localTarget.projectId, workspaceId: local.id },
         ids,
       ]) {
+        const processView = await bound.callTool({
+          name: "run_reviewed_workspace_command",
+          arguments: { ...targetScope, command: "ps -p $$ -o pid=" },
+        });
+        expect(processView.structuredContent, JSON.stringify(processView)).toMatchObject({
+          ...targetScope,
+          exitCode: 0,
+          output: expect.stringMatching(/^\s*\d+\s*$/),
+        });
         const http = await bound.callTool({
           name: "run_reviewed_workspace_command",
           arguments: { ...targetScope, command: httpCommand },

@@ -81,6 +81,7 @@ export async function runLocalWorkspaceOperation(
       cwd: root,
       expectedProjectIdentity: identity,
       command: operation.command,
+      execution: input.fileAction ? "workspace" : "terminal",
       signal,
       canManage,
       ownerAuthorizedWorkspace: allowed,
@@ -156,6 +157,8 @@ export async function runConnectedWorkspaceOperation(
         return { serverId, ...target, result };
       }
       if (operation.kind === "command") {
+        if (managed && !(await canManageSessions()))
+          throw new PaseoToolInputError("Session role changed.");
         const result = checked(
           await client.runLinkedWorkspaceCommand({ ...writeTarget, command: operation.command }),
         );

@@ -1,3 +1,4 @@
+import { CoordinatorAvatar } from "@/components/sidebar/coordinator-avatar";
 import { avatarExpressionDelivery } from "@/runtime/avatar-expression-delivery";
 import { profileGlassPalette } from "./profile-glass-palette";
 import { contrastRatio } from "@/utils/color";
@@ -190,6 +191,7 @@ function pane(agentId: string): PaneContextValue {
     openImportSheet: noOp,
   };
 }
+const coordinatorSize = { width: 300 };
 function show(agentId = "a", active = true) {
   return (
     <QueryClientProvider client={query}>
@@ -738,7 +740,7 @@ describe("app-native avatar binding", () => {
     await waitFor(() => expect(requestedPresence()).toBe(true));
   }, 30000);
 
-  it("restores an archived logical anchor without using lookup snapshots as live activity", async () => {
+  function setupCoordinatorHandoff() {
     const anchor = useSessionStore.getState().sessions.host.agents.get("a")!;
     projection.applyDelta({ kind: "remove", agentId: "a" });
     publish("next", {
@@ -777,6 +779,49 @@ describe("app-native avatar binding", () => {
       ],
     };
     useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), { packId: "sunny" });
+  }
+  it("sends a coordinator head stroke to the live successor and requests a contextual reply", async () => {
+    setupCoordinatorHandoff();
+    render(
+      <QueryClientProvider client={query}>
+        <div style={coordinatorSize}>
+          <CoordinatorAvatar
+            serverId="host"
+            workspaceId="workspace"
+            anchor="a"
+            agentId="next"
+            settingsControl={null}
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+    await ready();
+    await commands.pointerPath('[data-testid="coordinator-avatar"] canvas', [
+      { x: 0.46, y: 0.29 },
+      { x: 0.5, y: 0.29 },
+      { x: 0.56, y: 0.29 },
+    ]);
+    await waitFor(() => expect(transport.client.sendAvatarAction).toHaveBeenCalledOnce());
+    const input = transport.client.sendAvatarAction.mock.calls[0][0];
+    expect(
+      transport.client.updateAvatarPresence.mock.calls.find(
+        ([lease]) => lease.leaseId === input.leaseId && lease.active,
+      )?.[0],
+    ).toMatchObject({
+      agentId: "next",
+      workspaceId: "replacement",
+      leadAgentId: "a",
+      interactionOnly: true,
+    });
+    await waitFor(() => expect(canvas().dataset.touchProfile).toBeTruthy());
+    expect(input).toMatchObject({
+      contextualReply: true,
+      gesture: { kind: "head_stroke" },
+    });
+    expect(transport.client.sendAvatarGesture).not.toHaveBeenCalled();
+  }, 30000);
+  it("restores an archived logical anchor without using lookup snapshots as live activity", async () => {
+    setupCoordinatorHandoff();
     useWorkspaceLayoutStore.getState().openTab({
       workspaceKey: "host:workspace",
       target: { kind: "agent", agentId: "a" },

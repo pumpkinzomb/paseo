@@ -115,6 +115,7 @@ import {
   formatPipelineEvidence,
   selectPipelineModel,
 } from "./model-pipeline.js";
+import { hostWorkload } from "../../host-workload.js";
 import { HostDirectorySchema } from "@getpaseo/protocol/hosts";
 import { ensureValidJson } from "../../json-utils.js";
 import { CompactUsageReportSchema, projectCompactUsageReport } from "./usage-projection.js";
@@ -2837,7 +2838,7 @@ function createToolCatalog(
     {
       title: "Run a workspace command or manage files on this Mac or a connected Mac",
       description:
-        "Supply exactly one command or fileAction. To target a registered workspace include projectId and workspaceId together. Add serverId for a connected Mac. Commands run for up to 30 seconds in the registered workspace on the target Mac. Leads and coordinators have network access and may authenticate using the target Mac's existing SSH agent. No private key files or user Git settings are inherited. Other sessions run offline with an isolated home. Check exitCode and inspect the destination before retrying uncertain work. File actions use relative paths: list, read, create, replace, copy, delete or deleteDirectory. For explicitly targeted replace, copy and delete pass expectedSha256 from a fresh read. Use deleteDirectory with recursive true only to remove a requested directory and its contents. For a local owner-selected project include projectTaskId.",
+        "Supply exactly one command or fileAction. To target a registered workspace include projectId and workspaceId together. Add serverId for a connected Mac. Builds and tests share the destination host budget. For explicitly urgent work, prefix a command with NEKO_RUN_NOW=1 to skip the brief queue. Commands run for up to 30 seconds in the registered workspace on the target Mac. Live leads and coordinators run shell commands with the target user's normal terminal file, process and network access. Project-only grants and structured file operations retain workspace boundaries. Other sessions run offline with an isolated home. Check exitCode and inspect the destination before retrying uncertain work. File actions use relative paths: list, read, create, replace, copy, delete or deleteDirectory. For explicitly targeted replace, copy and delete pass expectedSha256 from a fresh read. Use deleteDirectory with recursive true only to remove a requested directory and its contents. For a local owner-selected project include projectTaskId.",
       inputSchema: z.strictObject({
         command: z.string().trim().min(1).max(8192).optional(),
         fileAction: workspaceFileActionSchema.optional(),
@@ -2965,6 +2966,7 @@ function createToolCatalog(
               : undefined,
           cwd: commandScope?.root ?? lead.cwd,
           canManage: canManageSessions,
+          execution: commandScope || fileAction ? "workspace" : "terminal",
           ...(commandScope ? { expectedProjectIdentity: commandScope.identity } : {}),
           command: fileAction ? compileWorkspaceFileAction(fileAction) : command!,
           signal: context.signal,
@@ -3149,10 +3151,28 @@ function createToolCatalog(
     {
       title: "List hosts",
       description:
-        "Discover registered hosts. homeLeadReport is a separate upstream inbox route, usable even when Home is absent from hosts.",
-      inputSchema: {},
+        "Discover registered hosts. Use includeResources for the local host load, parallelism and heavy job queue before planning parallel builds. homeLeadReport is a separate upstream inbox route, usable even when Home is absent from hosts.",
+      inputSchema: { includeResources: z.boolean().optional() },
       outputSchema: {
         ...HostDirectorySchema.shape,
+        resources: z
+          .object({
+            cpuPercent: z.number().nullable(),
+            memoryPressure: z.enum(["normal", "warning", "critical"]).nullable(),
+            swapOutMiBps: z.number().nullable(),
+            freeDiskGiB: z.number().nullable(),
+            slots: z.number(),
+            jobs: z.number(),
+            constrained: z.boolean(),
+            cores: z.number(),
+            memoryGiB: z.number(),
+            running: z.number(),
+            workloads: z.array(z.string()),
+            waiting: z.number(),
+            delayed: z.number(),
+            overflow: z.number(),
+          })
+          .optional(),
         homeLeadReport: z
           .object({
             serverId: z.string(),
@@ -3163,14 +3183,16 @@ function createToolCatalog(
           .optional(),
       },
     },
-    async () => {
+    async ({ includeResources }) => {
       const directory = await hostResolver.directory();
       const homeLeadReport = await homeReportRoute();
       return {
         content: [],
-        structuredContent: ensureValidJson(
-          homeLeadReport ? { ...directory, homeLeadReport } : directory,
-        ),
+        structuredContent: ensureValidJson({
+          ...directory,
+          ...(homeLeadReport ? { homeLeadReport } : {}),
+          ...(includeResources ? { resources: await hostWorkload.status() } : {}),
+        }),
       };
     },
   );

@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 // Keep explicit paths. Vitest accepts a partially missing filter list after a merge.
 const server = fileURLToPath(new URL("../packages/server/", import.meta.url));
 const tests = [
+  "host-workload",
+  "host-resources",
   "agent/agent-docker-path",
   "agent/create-agent/create",
   "agent/agent-mcp.e2e",
@@ -170,6 +172,7 @@ function checkDesktop() {
         "src/features/personal-chat.test.ts",
         "src/features/google-agenda.test.ts",
         "src/features/calendar-brief.test.ts",
+        "src/features/resource-monitor.test.ts",
       ],
       { cwd: desktop, env, stdio: "inherit" },
     );

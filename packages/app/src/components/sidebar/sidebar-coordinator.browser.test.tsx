@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   fetchAgentTimeline: vi.fn(),
   saved: null as string | null,
   connected: true,
+  platform: "win32",
   google: vi.fn(),
   mac: vi.fn(),
   open: vi.fn(),
@@ -36,7 +37,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@/desktop/host", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/desktop/host")>()),
   getDesktopHost: () => ({
-    platform: "win32",
+    platform: state.platform,
     notification: { sendNotification: state.notify },
     googleCalendar: state.google,
     calendarBrief: state.mac,
@@ -170,6 +171,7 @@ function mount() {
   );
 }
 beforeEach(() => {
+  state.platform = "win32";
   vi.stubGlobal("React", React);
   state.storage.clear();
   state.fetchAgentTimeline.mockImplementation(async (agentId: string) => ({
@@ -388,7 +390,8 @@ it("selects two Google accounts on Windows without invoking EventKit or reading 
   );
   mount();
   fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
-  const button = await screen.findByText("defaultAssistant.googleCalendars");
+  fireEvent.click(await screen.findByText("defaultAssistant.rail.calendar"));
+  const button = await screen.findByText("defaultAssistant.rail.googleCalendar");
   expect(state.google).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByText("defaultAssistant.reminderOff"));
   await screen.findByText("defaultAssistant.reminderOn");
@@ -539,7 +542,8 @@ it("routes a new event to the chosen calendar and confirms deletion", async () =
   });
   mount();
   fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
-  fireEvent.click(await screen.findByText("defaultAssistant.googleCalendars"));
+  fireEvent.click(await screen.findByText("defaultAssistant.rail.calendar"));
+  fireEvent.click(await screen.findByText("defaultAssistant.rail.googleCalendar"));
   fireEvent.click(await screen.findByText(/○ Home/));
   fireEvent.click(await screen.findByText("defaultAssistant.addEvent"));
   fireEvent.change(screen.getAllByRole("textbox")[0]!, { target: { value: "Demo" } });
@@ -665,7 +669,17 @@ it("keeps the profile on the pinned conversation across handoffs and opens accou
   fireEvent.click(await screen.findByRole("checkbox", { checked: false }));
   await screen.findByRole("checkbox", { checked: true });
   fireEvent.click(await screen.findByText("defaultAssistant.connectMail"));
-  await screen.findByText("defaultAssistant.googleCalendars");
+  await screen.findByText("defaultAssistant.rail.googleAccount");
+  expect(screen.queryByText("defaultAssistant.rail.googleCalendar")).toBeNull();
+  expect(screen.queryByText("defaultAssistant.promiseScope")).toBeNull();
+  fireEvent.click(screen.getByText("defaultAssistant.rail.calendar"));
+  await screen.findByText("defaultAssistant.rail.googleCalendar");
+  expect(screen.queryByText("defaultAssistant.rail.macCalendar")).toBeNull();
+  fireEvent.click(screen.getByText("defaultAssistant.rail.activity"));
+  fireEvent.click(await screen.findByText("defaultAssistant.rail.calendar"));
+  await screen.findByText("defaultAssistant.rail.googleCalendar");
+  expect(screen.queryByText("defaultAssistant.rail.googleAccount")).toBeNull();
+  expect(state.mac).not.toHaveBeenCalled();
   expect(state.google).not.toHaveBeenCalled();
   expect(state.open).not.toHaveBeenCalled();
   view.rerender(
@@ -777,3 +791,21 @@ it.each([
     expect(state.manageOwnerMemory).toHaveBeenCalledTimes(shouldStart ? 2 : 1);
   },
 );
+
+it("opens one calendar entry on Mac and only requests the selected source", async () => {
+  state.platform = "darwin";
+  state.mac.mockResolvedValue({ status: "ready", calendars: [] });
+  mount();
+  fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  const entry = await screen.findByText("defaultAssistant.rail.calendar");
+  expect(screen.queryByText("defaultAssistant.rail.googleCalendar")).toBeNull();
+  expect(screen.queryByText("defaultAssistant.rail.macCalendar")).toBeNull();
+  fireEvent.click(entry);
+  await screen.findByText("defaultAssistant.rail.googleCalendar");
+  const local = await screen.findByText("defaultAssistant.rail.macCalendar");
+  expect(state.mac).not.toHaveBeenCalled();
+  fireEvent.click(local);
+  await screen.findByText("defaultAssistant.calendarEmpty");
+  expect(state.mac).toHaveBeenCalledWith("choose");
+  expect(state.google).not.toHaveBeenCalled();
+});

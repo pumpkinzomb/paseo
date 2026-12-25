@@ -1,3 +1,4 @@
+import { ConnectionRow } from "./coordinator-connection";
 import { router } from "expo-router";
 import { buildPluginSettingsRoute } from "@/plugins/settings/routes";
 import type { HostWatch } from "@/schedules/aggregated-schedules";
@@ -312,7 +313,13 @@ export function Teams({ serverId, agentId }: Target) {
     </View>
   );
 }
-export function Mail({ serverId, agentId, anchor }: Target & { anchor: string }) {
+export function Mail({
+  serverId,
+  agentId,
+  anchor,
+  compact,
+  initial,
+}: Target & { anchor: string; compact?: boolean; initial?: boolean }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const { data, error, isFetching, refetch } = useFetchQuery({
@@ -350,25 +357,84 @@ export function Mail({ serverId, agentId, anchor }: Target & { anchor: string })
     change.reset();
     void refetch();
   }, [change, refetch]);
+  const content = (
+    <MailContent
+      compact={compact}
+      data={data}
+      error={!!error}
+      failed={!!change.error}
+      busy={isFetching || change.isPending}
+      change={change.mutate}
+      connect={connect}
+      refresh={refresh}
+    />
+  );
+  if (compact)
+    return (
+      <ConnectionRow
+        kind="mail"
+        title={data?.grant ? "Gmail" : t("defaultAssistant.connectMail")}
+        detail={
+          data?.grant && data.stage === "ready" && !error && !data.failed
+            ? t("defaultAssistant.mailPending", { count: data.grant.pending })
+            : undefined
+        }
+        initial={initial}
+      >
+        {content}
+      </ConnectionRow>
+    );
   return (
     <View style={styles.card}>
       <Text style={styles.title}>Gmail</Text>
-      {error || change.error || data?.failed ? (
+      {content}
+    </View>
+  );
+}
+function needsMailSetup(data: Inbox | undefined, error: boolean) {
+  return error || !!(data && data.stage !== "ready" && data.stage !== "agent-not-granted");
+}
+function MailContent({
+  compact,
+  data,
+  error,
+  failed,
+  busy,
+  change,
+  connect,
+  refresh,
+}: {
+  compact?: boolean;
+  data?: Inbox;
+  error: boolean;
+  failed: boolean;
+  busy: boolean;
+  change: (action: Change) => void;
+  connect: () => void;
+  refresh: () => void;
+}) {
+  const { t } = useTranslation();
+  const setup = needsMailSetup(data, error);
+  return (
+    <>
+      {error || failed || data?.failed ? (
         <Text style={styles.detail}>{t("defaultAssistant.mailError")}</Text>
       ) : null}
-      {data && !error ? (
-        <MailOptions data={data} busy={isFetching || change.isPending} change={change.mutate} />
+      {data && !error && (!compact || data.grant || !setup) ? (
+        <MailOptions data={data} busy={busy} change={change} />
       ) : null}
-      {(error || (data && data.stage !== "ready" && data.stage !== "agent-not-granted")) && (
+      {setup && (
         <Button variant="outline" onPress={connect}>
-          {t("defaultAssistant.connectMail")}
+          {t(compact ? "defaultAssistant.rail.googleAccount" : "defaultAssistant.connectMail")}
         </Button>
       )}
       {!data && !error && <Text style={styles.detail}>{t("common.loading")}</Text>}
-      <Button variant="outline" disabled={isFetching || change.isPending} onPress={refresh}>
-        {t("common.actions.reload")}
-      </Button>
-    </View>
+      {(!compact || error || data?.failed || data?.grant) && (
+        <Button variant="outline" disabled={busy} onPress={refresh}>
+          {t("common.actions.reload")}
+        </Button>
+      )}
+    </>
   );
 }
 function MailOptions({

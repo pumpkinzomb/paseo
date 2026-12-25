@@ -1,3 +1,4 @@
+import { providerBuildDefaults } from "../host-workload.js";
 import { isAbsolute } from "node:path";
 import {
   executableExists,
@@ -339,6 +340,13 @@ function collectProviderEnvOverlays(
 export function createProviderEnvSpec(options: ProviderEnvOptions = {}): ProviderEnvSpec {
   const overlays = collectProviderEnvOverlays(options.runtimeSettings, options.overlays ?? []);
   const envOverlay: ProcessEnvRecord = Object.assign({}, ...overlays);
+  if (envOverlay.PASEO_AGENT_ID) {
+    for (const [key, value] of Object.entries(
+      providerBuildDefaults(options.baseEnv ?? process.env),
+    )) {
+      if (!(key in envOverlay)) envOverlay[key] = value;
+    }
+  }
   for (const key of PARENT_SESSION_ENV_VARS) {
     envOverlay[key] = undefined;
   }

@@ -13,7 +13,7 @@ interface Target {
 }
 const portrait = { uri: sunnyAssets.portrait };
 function Portrait() {
-  return <Image source={portrait} style={styles.face} accessible={false} />;
+  return <Image resizeMode="contain" source={portrait} style={styles.face} accessible={false} />;
 }
 export function CoordinatorAvatar(props: Target) {
   return (
@@ -55,5 +55,5 @@ const styles = StyleSheet.create({
     backgroundColor: "#050708",
     justifyContent: "center",
   },
-  face: { width: "100%", height: "100%", resizeMode: "contain" },
+  face: { width: "100%", height: "100%" },
 });

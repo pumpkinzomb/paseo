@@ -6,6 +6,7 @@ import { createLiveInstalledUpdateCoordinator } from "./local-update/installed-u
 import { openInstalledRendererUpdates } from "./local-update/installed-renderer-update.js";
 import { registerLocalUpdateIpc } from "./local-update/ipc.js";
 import { isTrustedLocalUpdateSender } from "./local-update/trusted-sender.js";
+import { startResourceMonitor } from "./features/resource-monitor.js";
 import { dotLink, disposeDot } from "./features/dot-link.js";
 import { briefNews } from "./features/brief-news.js";
 import { googleCalendar } from "./features/google-calendar.js";
@@ -1399,6 +1400,17 @@ async function bootstrap(): Promise<void> {
   installedUpdate?.onServerConnected?.();
 
   await app.whenReady();
+  const stopResourceMonitor = startResourceMonitor(
+    () => app.getAppMetrics(),
+    (detail) => {
+      const surfaces = webContents
+        .getAllWebContents()
+        .filter((item) => !item.isDestroyed() && item.getOSProcessId() === detail.pid)
+        .map((item) => item.getType());
+      log.info("[desktop] sustained process load", { ...detail, surfaces });
+    },
+  );
+  app.once("will-quit", stopResourceMonitor);
   installAppSessionPermissions(session.defaultSession, {
     trustedOrigin: APP_TRUSTED_ORIGIN,
     externalProtocolPolicy,

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { lstat, mkdir, readFile, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
@@ -313,5 +314,90 @@ test.skipIf(process.platform !== "darwin")(
     } finally {
       await removeTempDir(dir);
     }
+  },
+);
+
+test.skipIf(process.platform !== "darwin")(
+  "only heavy reviewed commands inherit the host job budget",
+  async () => {
+    const temp = await createTempDir("neko-resource-");
+    try {
+      const root = await realpath(temp);
+      const run = (command: string) =>
+        runReviewedMacWorkspaceCommand({
+          workspaceRoot: root,
+          cwd: root,
+          command,
+          canManage: async () => false,
+          ownerAuthorizedWorkspace: () => true,
+        });
+      const read = 'printf "%s/%s" "$CARGO_BUILD_JOBS" "$RAYON_NUM_THREADS"';
+      expect((await run(read)).output.trim()).toBe("/");
+      expect((await run("cargo() { " + read + "; }; cargo build")).output.trim()).toMatch(
+        /^([1-6])\/\1$/,
+      );
+    } finally {
+      await removeTempDir(temp);
+    }
+  },
+);
+
+test.skipIf(process.platform !== "darwin")(
+  "the terminal route follows the live role for processes, temporary files and files outside the project",
+  async () => {
+    const root = await createTempDir("neko-shell-");
+    const other = await createTempDir("neko-other-");
+    const folder = join("/private/tmp", "neko-terminal-" + randomUUID());
+    await mkdir(folder, { mode: 0o700 });
+    try {
+      const log = join(folder, "build log");
+      const alias = log.replace("/private/tmp/", "/tmp/");
+      const sibling = join(other, "output");
+      await writeFile(log, "build ok\n");
+      await writeFile(sibling, "ready\n");
+      let managed = false;
+      const run = (command: string) =>
+        runReviewedMacWorkspaceCommand({
+          workspaceRoot: root,
+          cwd: root,
+          execution: "terminal",
+          command,
+          ownerAuthorizedWorkspace: () => true,
+          canManage: async () => managed,
+        });
+      for (managed of [false, true, false]) {
+        const read = await run('tail -n 1 "' + alias + '" && cat "' + sibling + '"');
+        expect(read.exitCode === 0).toBe(managed);
+        if (managed) {
+          expect(read.output).toBe("build ok\nready\n");
+          expect((await run("ps -p $$ -o pid=")).output.trim()).toMatch(/^\d+$/);
+          expect((await run('echo ok > "' + sibling + '"')).exitCode).toBe(0);
+          expect(await readFile(sibling, "utf8")).toBe("ok\n");
+        } else expect((await run('echo no > "' + sibling + '"')).exitCode).not.toBe(0);
+      }
+    } finally {
+      await removeTempDir(folder);
+    }
+  },
+);
+test.skipIf(process.platform !== "darwin")(
+  "revocation stops an active manager terminal command",
+  async () => {
+    const root = await createTempDir("neko-role-");
+    let managed = true;
+    const pending = runReviewedMacWorkspaceCommand({
+      workspaceRoot: root,
+      cwd: root,
+      execution: "terminal",
+      command: "touch ready && sleep 5 && touch stale",
+      ownerAuthorizedWorkspace: () => true,
+      canManage: async () => managed,
+    });
+    for (let n = 0; n < 100 && !(await lstat(join(root, "ready")).catch(() => null)); n++)
+      await new Promise((r) => setTimeout(r, 25));
+    await lstat(join(root, "ready"));
+    managed = false;
+    expect((await pending).exitCode).not.toBe(0);
+    await expect(lstat(join(root, "stale"))).rejects.toMatchObject({ code: "ENOENT" });
   },
 );

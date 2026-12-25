@@ -1,3 +1,4 @@
+import { hostWorkload } from "./host-workload.js";
 import { constants } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
@@ -846,7 +847,17 @@ export async function prepareRegisteredTaskDependencies(options: {
         import.meta.url,
       ),
     );
-  await runAdmittedKernelWorker(options, preparation, entry, file);
+  await hostWorkload.run(
+    "dependencies",
+    options.signal,
+    async () => {
+      await options.validateCurrent?.();
+      assertCurrentRecipe(options.current);
+      assertPreparationNotCanceled(options.signal);
+      await runAdmittedKernelWorker(options, preparation, entry, file);
+    },
+    { cwd: preparation.root },
+  );
   assertPreparationNotCanceled(options.signal, true);
   await options.validateCurrent?.();
   assertCurrentRecipe(options.current);
