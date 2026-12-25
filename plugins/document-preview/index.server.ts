@@ -161,13 +161,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(liveWorkbookPreviewRpc, (bytes) => renderLiveWorkbook(bytes));
   const scratch = new TurnScratch();
   const tool = createTaskArtifactsTool(scratch);
-  const start = server.addHook("agent.turn.before", ({ agent, turnId }) =>
+  const start = server.addHook("agent.turn.before", async ({ agent, turnId }) =>
     scratch.begin(agent, turnId),
   );
   const finish = server.addHook("agent.turn.after", ({ agent, turnId, outcome }) =>
     scratch.end(agent, turnId, outcome.kind === "completed"),
   );
-  const close = server.addHook("agent.close.after", ({ agent }) => scratch.forget(agent));
+  const close = server.addHook("agent.close.after", async ({ agent }) => scratch.forget(agent));
   const remove = server.addHook("agent.open.before", async ({ request }) => {
     if (request.purpose !== "interactive") return;
     return {
