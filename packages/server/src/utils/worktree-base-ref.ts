@@ -104,12 +104,12 @@ export async function resolveRepositoryDefaultBaseRef(
 ): Promise<string | null> {
   return defaultRef(cwd, await readRefs(cwd, git), git);
 }
-/** An owner's repository-local development branch is only a branch-off default.
- * It does not affect tracking, PR bases, explicit targets or existing worktrees. */
+/** Resolve local development and integration defaults without switching branches.
+ * Tracking, PR bases and explicit branch-off targets are independent. */
 export async function resolveDevelopmentWorktreeBaseRef(
   cwd: string,
   git: RunGitCommand = runGitCommand,
-  preferLocal = false,
+  preferLocal: boolean | "integration" = false,
 ): Promise<string | null> {
   const configured = await git(["config", "--local", "--get-all", "paseo.developmentBaseRef"], {
     cwd,
@@ -120,6 +120,7 @@ export async function resolveDevelopmentWorktreeBaseRef(
     if (preferLocal) {
       const local = conventional.find((name) => snapshot.refs.has("refs/heads/" + name));
       if (local) return "refs/heads/" + local;
+      if (preferLocal === "integration") return null;
       const current = await currentBranch(cwd, git);
       if (current && snapshot.refs.has("refs/heads/" + current)) return "refs/heads/" + current;
     }
@@ -129,6 +130,14 @@ export async function resolveDevelopmentWorktreeBaseRef(
   if (!/^refs\/heads\/[^\s]+$/u.test(ref) || isInvalidBaseInput(ref))
     throw new Error("paseo.developmentBaseRef must name one exact local branch (refs/heads/...)");
   return resolveBaseRefInput(cwd, ref, git);
+}
+
+// Cleanup must never infer integration from the task checkout's own HEAD.
+export async function taskIntegrationRef(cwd: string): Promise<string> {
+  const ref = await resolveDevelopmentWorktreeBaseRef(cwd, runGitCommand, "integration");
+  if (!ref?.startsWith("refs/heads/"))
+    throw Error("Set paseo.developmentBaseRef to the local integration branch.");
+  return ref;
 }
 
 function isInvalidBaseInput(input: string): boolean {

@@ -97,7 +97,8 @@ export async function isolateDevelopmentTask(
 
 export function developmentTaskPrompt(workspace: TaskWorkspace, prompt: string): string {
   return [
-    "This is a separate Paseo-managed development task." + originGuidance(workspace),
+    "Neko Agent created a separate workspace for this development task." +
+      originGuidance(workspace),
     `Work only in your assigned checkout ${JSON.stringify(workspace.cwd)} on branch ${JSON.stringify(workspace.branchName)}.`,
     "The checkout starts at the selected committed task base. Parent uncommitted edits are not copied. Do not switch to the shared lab or modify another agent's worktree.",
     "Do not prepare dependencies just because a worktree was created. Skip setup for work that does not need a dependency-backed command. Before the first such command, inspect the assigned project's docs, manifests and lockfiles, including the relevant subproject in a monorepo.",
@@ -108,7 +109,7 @@ export function developmentTaskPrompt(workspace: TaskWorkspace, prompt: string):
     "For setup failures, report the first failed stage and its exact error. Check the actual task and configured project IDs before saying they differ. After verified task-local preparation, rebuild the workspace package that produces a missing declaration before diagnosing a source or type defect. Label unverified causes as hypotheses and say which checks did not run.",
     "For a long-lived development or preview server, use list_workspace_scripts in your assigned workspace and reuse a matching running service or call start_workspace_script. If no service is configured, add the authorized project service to paseo.json before launching it. Do not leave a provider background shell running as the service; only managed workspace services are eligible for automatic restart recovery.",
     "When done, review your diff, run relevant tests, and commit only your task changes. Report the full tested candidate commit SHA, changed files and overlap risks, exact tests and results (including checks not run), and any blockers to the lead. Do not merge, deploy, restart or delete the source workspace as a side effect of finishing.",
-    "For further editing delegation use Paseo create_agent, not a native provider child sharing this directory. Only the owning lead integrates into the shared target; keep your commits on the task branch. Finishing a turn is not proof of integration. Managed maintenance reclaims completed, integrated dependencies after usage checks; source commits and user data remain.",
+    "For further editing delegation use Neko Agent’s create_agent, not a native provider child sharing this directory. Only the owning lead integrates into the shared target; keep your commits on the task branch. Finishing a turn is not proof of integration. Managed maintenance reclaims completed, integrated dependencies after usage checks; source commits and user data remain.",
     TASK_RECOVERY,
     "Task:",
     prompt,

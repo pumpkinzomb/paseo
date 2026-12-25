@@ -26,7 +26,7 @@ import {
 } from "./agent/project-retrospectives.js";
 import { isRegisteredMaintenanceLead } from "./agent/tools/paseo-product-gap.js";
 import { isLiveSessionManager } from "./agent/tools/live-session-manager.js";
-import { delegatedToolDecision } from "./agent/tools/project-tool-access.js";
+import { delegatedToolDecision, ownsArchiveDescendant } from "./agent/tools/project-tool-access.js";
 import { allowsProjectWorker, PROJECT_WORKER_MODE } from "./agent/project-worker-delegation.js";
 import { verifyTaskFailedDependencyScratch } from "./workspace-managed-dependencies.js";
 import {
@@ -385,6 +385,8 @@ import { DaemonStateGuard } from "./daemon-state-guard.js";
 import { checkoutFromPersistedWorkspacePlacement } from "./workspace-registry-model.js";
 import { resolveWorkspaceIdForPath } from "./resolve-workspace-id-for-path.js";
 import {
+  canHostProjectLead,
+  sessionDeletionScope,
   resolveProjectDisplayName,
   resolveWorkspaceDisplayName,
   resolveWorkspaceName,
@@ -7563,16 +7565,10 @@ export class Session {
           const workspaceId = request.workspaceId;
           return await serializeProjectLeadCreation(this.agentManager, workspaceId, async () => {
             const workspace = await this.workspaceRegistry.get(workspaceId);
-            if (
-              !workspace ||
-              workspace.archivedAt ||
-              workspace.background ||
-              workspace.untrustedSource ||
-              workspace.workspacePurpose === "task" ||
-              workspace.workspacePurpose === "preparation" ||
-              workspace.leadAssociation ||
-              workspace.parentWorkspaceId
-            ) {
+            const project = workspace?.projectId
+              ? await this.projectRegistry?.get(workspace.projectId)
+              : null;
+            if (!canHostProjectLead(workspace, project)) {
               throw new Error(
                 "Choose an active, visible project workspace on the destination host.",
               );
@@ -8151,18 +8147,11 @@ export class Session {
       const resolveScope = async () => {
         if (!cascade) return [request.workspaceId];
         const workspaces = await this.workspaceRegistry.listAll();
-        const ids = new Set([request.workspaceId]);
-        for (let previousSize = -1; previousSize !== ids.size; ) {
-          previousSize = ids.size;
-          for (const workspace of workspaces) {
-            if (workspace.parentWorkspaceId && ids.has(workspace.parentWorkspaceId))
-              ids.add(workspace.workspaceId);
-          }
-        }
-        const root = workspaces.find((workspace) => workspace.workspaceId === request.workspaceId);
-        if (root?.parentWorkspaceId && ids.has(root.parentWorkspaceId))
-          throw new Error("Invalid cyclic session group relationship. No session was removed.");
-        return [...ids].sort();
+        return sessionDeletionScope(
+          request.workspaceId,
+          workspaces,
+          await this.projectRegistry.list(),
+        );
       };
       const workspaceIds = await resolveScope();
       let frozenRecordRevision: string | undefined;
@@ -10101,27 +10090,44 @@ export class Session {
     agentId: string,
     lead: { leadId: string; serverId: string; management?: true },
   ): Promise<void> {
+    if (!this.serverId) throw new Error("Host identity unavailable");
     const initial = this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId));
-    if (!initial?.workspaceId) throw new Error("This worker has no registered workspace.");
-    const projectId = await this.requireDelegatedReviewProject(
-      initial.workspaceId,
-      lead.management,
-    );
+    if (!initial) throw new Error("Worker session not found.");
+    const descendant =
+      !lead.management &&
+      (await ownsArchiveDescendant(
+        {
+          serverId: this.serverId,
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+        },
+        { agentId: lead.leadId, serverId: lead.serverId },
+        initial,
+      ));
+    // Archiving only changes session history. The task folder may already be retired.
+    if (!lead.management && !descendant) {
+      if (!initial.workspaceId || initial.background)
+        throw new Error("Select a delegated worker or a descendant.");
+      await this.requireDelegatedReviewProject(initial.workspaceId);
+    }
     const stored = await this.agentStorage.get(agentId);
     const live = this.agentManager.getAgent(agentId);
     const target = live ?? stored;
     if (
       agentId === lead.leadId ||
       lead.serverId === this.serverId ||
-      target?.workspaceId !== initial.workspaceId
+      !target ||
+      target.workspaceId !== initial.workspaceId ||
+      target.background !== initial.background ||
+      (descendant &&
+        JSON.stringify(getParentAddressFromLabels(target.labels, this.serverId)) !==
+          JSON.stringify(getParentAddressFromLabels(initial.labels, this.serverId)))
     ) {
       throw new Error("The remote worker or its workspace changed.");
     }
     if (
       !this.authorization.allowsPermission("access.manage") ||
-      !this.authorization.allowsPermission("workspace.write") ||
-      (!lead.management &&
-        !allowsProjectWorker(this.daemonConfigStore.get().projectWorkerDelegation, projectId))
+      !this.authorization.allowsPermission("workspace.write")
     ) {
       throw new Error("Delegated worker archive is not authorized on this host.");
     }
@@ -10137,7 +10143,6 @@ export class Session {
   ): void {
     if (
       target.internal ||
-      target.background ||
       target.owner ||
       target.labels?.["neko.coordinator"] === "true" ||
       (!management && managementRecord(target)) ||

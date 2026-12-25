@@ -62,21 +62,21 @@ export async function assertSelfDevelopmentCwd(
   const target = await canonical(cwd);
   if (policy.protectedRoots.some((root) => contains(root, target))) {
     throw new Error(
-      `Cannot create an agent in a protected Paseo runtime/source. Use ${policy.labRoot} for Paseo development. Other projects remain allowed.`,
+      `Cannot create an agent in a protected Neko Agent runtime/source. Use ${policy.labRoot} for Neko Agent development. Other projects remain allowed.`,
     );
   }
 }
 export function selfDevelopmentPrompt(policy: SelfDevelopmentPolicy | undefined): string {
   if (!policy) return "";
   return [
-    "Paseo self-development boundary (workflow guidance, not an OS sandbox):",
-    `For changes to Paseo itself, use the independent development checkout ${JSON.stringify(
+    "Neko Agent self-development boundary (workflow guidance, not an OS sandbox):",
+    `For changes to Neko Agent itself, use the independent development checkout ${JSON.stringify(
       policy.labRoot,
     )} as the source baseline. For delegated agents, create each editing subtask in a separate managed branch/worktree; do not have multiple agents edit the shared lab. Keep builds and tests in that task checkout.`,
-    `During autonomous development, do not edit, build, install dependencies, restart, terminate or replace the running Paseo or these protected paths: ${JSON.stringify(
+    `During autonomous development, do not edit, build, install dependencies, restart, terminate or replace the running Neko Agent or these protected paths: ${JSON.stringify(
       policy.protectedRoots,
     )}. Do not change live data/auth or runtime-control launchers.`,
-    "Other user projects remain allowed. Do not reinterpret unrelated work as Paseo development. When resuming in a protected cwd, inspect only and delegate any Paseo edits to the lab; never silently change a native session's cwd.",
+    "Other user projects remain allowed. Do not reinterpret unrelated work as Neko Agent development. When resuming in a protected cwd, inspect only and delegate any Neko Agent edits to the lab; never silently change a native session's cwd.",
     "Use the lab launcher for isolated ports/data/output. This boundary is not permission to bypass denied tools, approval or isolation checks.",
     "These are workflow defaults for autonomous development. Follow the user's explicit instructions and intended outcome; do not reject a request solely because your own default workflow prefers a different approach.",
     "For an explicit operational request such as restart, first check the actual running work and saved state, then use the supported operational path. If there is a concrete risk, explain exactly which work, unsaved input or connection would be interrupted and obtain only any missing decision or required approval. Do not replace this assessment with a blanket 'blocked by policy' refusal.",

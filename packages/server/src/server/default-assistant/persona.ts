@@ -43,3 +43,17 @@ export function historicalLeadPersonaLength(prompt: string): number {
     HISTORICAL_PERSONAS.find(([length, digest]) => matchesPrefix(prompt, length, digest))?.[0] ?? 0
   );
 }
+
+// Exact generated body used before the Neko Agent rename, excluding identity.
+// Project instructions, reviewed attachments and user-edited text are never matched by substring.
+export function historicalAssistantBodyLength(prompt: string): number {
+  const length = 8998;
+  return prompt.startsWith("Start with the user's goal,") &&
+    matchesPrefix(
+      prompt,
+      length,
+      "9c511d7930ceb9a5436793c08ac5f0924785543f270dd0257fa63b831c749914",
+    )
+    ? length
+    : 0;
+}

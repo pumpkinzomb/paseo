@@ -5004,14 +5004,14 @@ export const en = {
       "Public opportunity searches are paused because personal memory is off. Enable it under Personal memory below.",
     reminderSetup: "Choose a calendar or enable conversation commitments to receive reminders.",
     reminderInfo:
-      "While the app runs, check every five minutes. Get counts once between 8 AM and noon and within 15 minutes of timed events.",
+      "While the app runs, checks occur every five minutes. Get a daily summary between 8 AM and 8 PM, one follow-up after 5 PM for outstanding commitments and reminders 15 minutes before timed events.",
     reminderOn: "Enable morning summary and reminders",
     reminderOff: "Disable morning summary and reminders",
     reminderStatus: "Last checked {{last}} · Next check {{next}}",
     reminderPending:
       "Waiting for a check. If this persists, check the coordinator connection and device storage.",
     todayCount: "{{total}} events today",
-    taskCount: "{{total}} commitments due today",
+    taskCount: "{{total}} open commitments due by today",
     pendingMailCount: "{{total}} pending mail",
     activeTeamCount: "{{total}} active teams",
     approvalCount: "{{total}} pending approvals",
@@ -5064,7 +5064,7 @@ export const en = {
     googleRemove: "Disconnect on this device",
     googleConfirm: "Press again to disconnect",
     googleSetup:
-      "First select a Desktop OAuth JSON with Google Calendar API enabled. Accounts stay on this device. Only selected calendars are read.",
+      "First select a Desktop OAuth JSON with Google Calendar API enabled. The primary calendar of each new account is selected automatically. You can change this anytime.",
     googleCalendarError: "Reconnect via Add Google account or check Calendar API settings.",
     calendarScope:
       "Add Google and iCloud accounts in Calendar on this Mac. macOS requests full access. Changes are only made when you save them in a selected calendar.",

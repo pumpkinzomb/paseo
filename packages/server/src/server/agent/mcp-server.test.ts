@@ -2870,6 +2870,59 @@ describe("create_agent MCP tool", () => {
       );
       unbound = await connectInMemoryMcpClient(await createAgentMcpServer(baseOptions));
       const check = () => mcp!.callTool({ name: "inspect_workspace_cleanup", arguments: {} });
+      const inspectFrom = (sourceWorkspaceId: string) =>
+        mcp!.callTool({
+          name: "inspect_workspace_cleanup",
+          arguments: { projectId: "study", sourceWorkspaceId },
+        });
+      records.set("source", {
+        ...source,
+        workspacePurpose: "task",
+        parentWorkspaceId: "other-project-origin",
+        worktreeRoot: repo,
+      });
+      expect((await inspectFrom("source")).structuredContent).toMatchObject({
+        sourceWorkspaceId: "source",
+        candidates: [{ workspaceId: "task", status: "merged_clean" }],
+      });
+      expect((await inspectFrom("task")).isError).toBe(true);
+      expect((await inspectFrom("foreign")).isError).toBe(true);
+      records.set("source", source);
+      init(repo, "remote", "add", "team", repo);
+      init(repo, "branch", "integration/custom", head);
+      records.set("task", { ...target, baseBranch: "refs/heads/integration/custom" });
+      expect((await check()).structuredContent).toMatchObject({
+        candidates: [{ status: "base_unavailable" }],
+      });
+      init(repo, "update-ref", "refs/remotes/team/integration/custom", head);
+      init(repo, "branch", "--set-upstream-to=team/integration/custom", "integration/custom");
+      expect((await check()).structuredContent).toMatchObject({
+        candidates: [{ status: "merged_clean", baseRef: "refs/remotes/team/integration/custom" }],
+      });
+      records.set("task", target);
+      const switched = createManagedAgent({
+        workspaceId: "task",
+        labels: { "paseo.role": "assistant" },
+        metadata: { "paseo.coordination-role": "worker" },
+      });
+      Object.assign(agentManager, { listAgentBackgroundWork: () => [] });
+      baseOptions.agentStorage.listByWorkspace.mockResolvedValueOnce([
+        { ...switched, metadata: { "paseo.coordination-role": "lead" } },
+      ] as never);
+      spies.agentManager.listAgents.mockReturnValueOnce([switched]);
+      expect((await check()).structuredContent).toMatchObject({
+        candidates: [{ status: "merged_clean" }],
+      });
+      spies.agentManager.listAgents.mockReturnValueOnce([
+        {
+          ...switched,
+          labels: { "paseo.parent-agent-id": "parent" },
+          metadata: { "paseo.coordination-role": "lead" },
+        },
+      ]);
+      expect((await check()).structuredContent).toMatchObject({
+        candidates: [{ status: "protected" }],
+      });
       const archiveArgs = { workspaceId: "task", headSha: head, baseSha: head };
       const inspection = {
         name: "inspect_workspace_cleanup",

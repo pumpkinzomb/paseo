@@ -5,6 +5,9 @@ import { calendarResult, dayKey, organizeEvents, type AgendaPrefs } from "./coor
 const minute = 60_000;
 export const watchState = z.object({
   checked: z.number(),
+  preferences: z.string().optional(),
+  followUp: z.string().optional(),
+  followAttempts: z.number().optional(),
   next: z.number(),
   morning: z.string(),
   attempts: z.number().optional(),
@@ -25,7 +28,7 @@ export interface Checks {
   overview?: () => Promise<Overview>;
   mac?: CalendarRead;
   google?: CalendarRead;
-  due: (day: string) => Promise<number>;
+  due: (day: string) => Promise<{ count: number; appointments: WatchState["sent"] }>;
   current: () => Promise<boolean>;
   notify: (digest: Digest) => Promise<boolean>;
   save: (state: WatchState) => Promise<void>;
@@ -49,13 +52,18 @@ export function hasSources(prefs: AgendaPrefs) {
   );
 }
 function morningDue(now: Date, last?: WatchState) {
-  return now.getHours() >= 8 && now.getHours() < 12 && last?.morning !== dayKey(now);
+  return now.getHours() >= 8 && now.getHours() < 20 && last?.morning !== dayKey(now);
 }
 function attemptsToday(now: Date, last?: WatchState) {
   return last && dayKey(new Date(last.checked)) === dayKey(now) ? (last.attempts ?? 0) : 0;
 }
 function beginCheck(now: number, last?: WatchState) {
   const state: WatchState = {
+    followUp: last?.followUp,
+    followAttempts:
+      last && dayKey(new Date(last.checked)) === dayKey(new Date(now))
+        ? (last.followAttempts ?? 0)
+        : 0,
     attempts: attemptsToday(new Date(now), last),
     checked: now,
     next: now + 5 * minute,
@@ -67,6 +75,24 @@ function beginCheck(now: number, last?: WatchState) {
 }
 function waiting(last: WatchState | undefined, now: number) {
   return last && last.checked <= now && last.next > now;
+}
+async function readCalendarEvents(
+  prefs: AgendaPrefs,
+  checks: Checks,
+  state: WatchState,
+  now: number,
+) {
+  const [local, cloud] = await Promise.all([
+    eventsFor(checks.mac, prefs.calendars),
+    eventsFor(checks.google, prefs.google),
+  ]);
+  if (local.partial) state.issues.push("mac");
+  if (cloud.partial) state.issues.push("google");
+  return organizeEvents(
+    [...local.events, ...cloud.events],
+    [...prefs.calendars, ...prefs.google],
+    now,
+  );
 }
 export async function checkAgenda(
   prefs: AgendaPrefs,
@@ -80,41 +106,85 @@ export async function checkAgenda(
   const day = dayKey(date);
   const morning = morningDue(date, last) && attemptsToday(date, last) < 3;
   const state = beginCheck(now, last);
-  const [local, cloud] = await Promise.all([
-    eventsFor(checks.mac, prefs.calendars),
-    eventsFor(checks.google, prefs.google),
-  ]);
-  if (local.partial) state.issues.push("mac");
-  if (cloud.partial) state.issues.push("google");
-  const events = organizeEvents(
-    [...local.events, ...cloud.events],
-    [...prefs.calendars, ...prefs.google],
-    now,
-  );
-  const soon = events.filter(
-    (e) =>
-      !e.allDay &&
-      e.start > now &&
-      e.start <= now + 15 * minute &&
-      !state.sent.some((item) => item.id === e.id && item.start === e.start),
-  );
+  const events = await readCalendarEvents(prefs, checks, state, now);
+  const follow = followDue(prefs, state, date, day, morning);
+  const due = prefs.history ? await dueCount(checks, state, day) : undefined;
+  const soon = upcoming(events, due?.appointments ?? [], state, now);
   const today = events.filter((e) => e.day === day).length;
-  const tasks = morning && prefs.history ? await dueCount(checks, state, day) : 0;
+  const tasks = morning || follow ? (due?.count ?? 0) : 0;
   if (!(await checks.current())) return;
   const extra = morning ? await collectOverview(checks, state) : undefined;
   const digest: Digest = {
-    morning: morning && hasUpdates(today, tasks, extra),
-    today,
+    morning: (morning && hasUpdates(today, tasks, extra)) || (follow && tasks > 0),
+    today: follow ? 0 : today,
     tasks,
     soon: soon.length,
   };
   includeSources(state, digest, extra, morning);
-  if (digest.morning || digest.soon) {
-    await deliver(state, checks, digest, soon, day);
-  }
-  if (morning && !state.issues.length) state.morning = day;
+  await sendDigest({ state, checks, digest, soon, day, follow, morning, hasHistory: !!due, date });
   await checks.save(state);
   return state;
+}
+
+function followDue(
+  prefs: AgendaPrefs,
+  state: WatchState,
+  date: Date,
+  day: string,
+  morning: boolean,
+) {
+  return (
+    prefs.history &&
+    !morning &&
+    state.morning === day &&
+    date.getHours() >= 17 &&
+    date.getHours() < 20 &&
+    state.followUp !== day &&
+    (state.followAttempts ?? 0) < 3
+  );
+}
+function upcoming(
+  events: ReturnType<typeof organizeEvents>,
+  appointments: WatchState["sent"],
+  state: WatchState,
+  now: number,
+) {
+  return [...events.filter((e) => !e.allDay), ...appointments].filter(
+    (e) =>
+      e.start > now &&
+      e.start <= now + 15 * minute &&
+      !state.sent.some((item) => item.id === e.id && item.start === e.start),
+  );
+}
+async function sendDigest({
+  state,
+  checks,
+  digest,
+  soon,
+  day,
+  follow,
+  morning,
+  hasHistory,
+  date,
+}: {
+  state: WatchState;
+  checks: Checks;
+  digest: Digest;
+  soon: WatchState["sent"];
+  day: string;
+  follow: boolean;
+  morning: boolean;
+  hasHistory: boolean;
+  date: Date;
+}) {
+  const previousFollowUp = state.followUp;
+  if (follow) state.followAttempts = (state.followAttempts ?? 0) + 1;
+  if ((follow || (morning && date.getHours() >= 17)) && hasHistory) state.followUp = day;
+  if (digest.morning || digest.soon) {
+    const rejected = await deliver(state, checks, digest, soon, day);
+    if (rejected) state.followUp = previousFollowUp;
+  }
+  if (morning && !state.issues.length) state.morning = day;
 }
 function includeSources(
   state: WatchState,
@@ -127,12 +197,12 @@ function includeSources(
   if (morning) state.attempts = (state.attempts ?? 0) + 1;
 }
 async function dueCount(checks: Checks, state: WatchState, day: string) {
-  if (!(await checks.current())) return 0;
+  if (!(await checks.current())) return;
   try {
     return await checks.due(day);
   } catch {
     state.issues.push("history");
-    return 0;
+    return;
   }
 }
 function hasUpdates(today: number, tasks: number, data?: Overview) {
@@ -169,14 +239,17 @@ async function deliver(
     state.next = 0;
     state.attempts = Math.max(0, (state.attempts ?? 0) - 1);
     state.issues.push("notification");
-    return;
+    return true;
   }
   try {
-    if (await checks.notify(digest)) return;
+    if (await checks.notify(digest)) return false;
     state.morning = previous;
     state.sent.length = count;
   } catch {
     // Delivery unknown. Keep the reservation.
+    state.issues.push("notification");
+    return false;
   }
   state.issues.push("notification");
+  return true;
 }

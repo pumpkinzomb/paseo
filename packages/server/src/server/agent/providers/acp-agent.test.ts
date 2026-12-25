@@ -4995,7 +4995,7 @@ describe("ACPAgentSession", () => {
       const request = "Run bash ./check.sh";
       await session.startTurn(request);
       const { prompt } = rpc.mock.lastCall![0] as { prompt: Array<{ text: string }> };
-      const guidance = prompt.find(({ text }) => text?.startsWith("[Paseo workspace policy]"));
+      const guidance = prompt.find(({ text }) => text?.startsWith("[Neko Agent workspace policy]"));
       if (approvalMode === "auto_review") {
         expect(guidance?.text).toContain("run_reviewed_workspace_command");
         expect(guidance?.text).toContain("including Bash scripts");

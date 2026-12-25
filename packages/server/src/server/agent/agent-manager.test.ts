@@ -1,3 +1,4 @@
+import { restartMcp } from "./mcp-restart.js";
 import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
 import { envelopeMessage as audienceEnvelope } from "./agent-messages/envelope.js";
 import { PASEO_OPERATION_RECOVERY } from "./operation-recovery.js";
@@ -24403,5 +24404,29 @@ test("activity reads drop a closed parent while a later batch is pending", async
   } finally {
     resume.resolve();
     await Promise.all(manager.listAgents().map((agent) => manager.closeAgent(agent.id)));
+  }
+});
+
+test("queued MCP restart reopens once before the next prompt without replacing the agent", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "neko-mcp-refresh-"));
+  const client = new TestAgentClient();
+  const manager = new AgentManager({ clients: { codex: client }, logger });
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    const session = manager.getAgent(agent.id)!.session!;
+    session.externalMcpNames = () => ["studio"];
+    expect(await restartMcp(session, "studio")).toMatchObject({ status: "queued" });
+    await restartMcp(session, "studio");
+    expect(client.resumeOverrides).toHaveLength(0);
+    await manager.runAgent(agent.id, "hello");
+    expect(client.resumeOverrides).toHaveLength(1);
+    expect(manager.getAgent(agent.id)?.session).not.toBe(session);
+    await manager.runAgent(agent.id, "again");
+    expect(client.resumeOverrides).toHaveLength(1);
+    await manager.closeAgent(agent.id);
+  } finally {
+    rmSync(workdir, { recursive: true, force: true });
   }
 });

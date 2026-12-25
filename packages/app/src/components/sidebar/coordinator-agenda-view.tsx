@@ -16,6 +16,8 @@ import { useFetchQuery } from "@/data/query";
 import {
   agendaKey,
   agendaPrefs,
+  readAgendaPrefs,
+  agendaChanged,
   googleList,
   calendarList,
   calendarResult,
@@ -32,7 +34,7 @@ interface Props {
   serverId: string;
   conversation: AssistantConversation;
 }
-const defaults = agendaPrefs.parse({ history: false, calendars: [], done: [] });
+
 export function CoordinatorAgenda({ serverId, conversation }: Props) {
   const { t } = useTranslation();
   const cache = useQueryClient();
@@ -44,7 +46,7 @@ export function CoordinatorAgenda({ serverId, conversation }: Props) {
     retry: false,
     queryFn: async () => {
       const stored = await AsyncStorage.getItem(key);
-      return stored ? agendaPrefs.parse(JSON.parse(stored)) : defaults;
+      return readAgendaPrefs(stored);
     },
   });
   const save = useMutation({
@@ -52,6 +54,7 @@ export function CoordinatorAgenda({ serverId, conversation }: Props) {
       const next = agendaPrefs.parse(value);
       await AsyncStorage.setItem(key, JSON.stringify(next));
       cache.setQueryData([key], next);
+      if (typeof window !== "undefined") window.dispatchEvent(new Event(agendaChanged));
     },
   });
   if (prefs.error) return <Text style={styles.detail}>{t("common.errors.unableToSave")}</Text>;
@@ -400,6 +403,13 @@ function GooglePicker({
       if (typeof action === "object") {
         const keep = new Set(result.calendars.map((c) => c.id));
         update({ ...prefs, google: prefs.google.filter((id) => keep.has(id)) });
+      } else if (
+        result.addedPrimary &&
+        (action === "add" || action === "add-edit") &&
+        prefs.google.length < 128 &&
+        !prefs.google.includes(result.addedPrimary)
+      ) {
+        update({ ...prefs, google: [...prefs.google, result.addedPrimary] });
       } else if (prefs.google.length) void refresh();
     },
   });

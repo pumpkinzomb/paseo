@@ -1535,7 +1535,7 @@ describe("OpenCode v2 session lifecycle", () => {
         cwd: "/tmp/project",
         mcpServers: { custom: { type: "stdio", command: "custom", args: [] } },
       }),
-    ).rejects.toThrow("OpenCode MCP servers require the Paseo tool bridge");
+    ).rejects.toThrow("OpenCode MCP servers require the Neko Agent tool bridge");
     expect(harness.creates).toEqual([]);
   });
 

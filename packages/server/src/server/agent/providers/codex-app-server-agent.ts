@@ -1,3 +1,4 @@
+import { inspectCodex } from "../mcp-restart.js";
 import { macToolPath } from "./mac-tool-path.js";
 import { recordProjectCommand } from "../tools/project-git-review.js";
 import { ACCOUNT_PROFILE_ENV } from "../account-profile.js";
@@ -4343,6 +4344,12 @@ export class CodexAppServerAgentSession implements AgentSession {
   readonly persistenceUpdatedOnResume = true;
 
   private readonly logger: Logger;
+  externalMcpNames() {
+    return Object.keys(this.config.mcpServers ?? {});
+  }
+  inspectMcp(server: string) {
+    return inspectCodex(this.client, this.currentThreadId, server);
+  }
   private readonly config: AgentSessionConfig;
   private readonly instructionSnapshot: CodexInstructionSnapshot;
   private supportsInstructionSnapshots = false;

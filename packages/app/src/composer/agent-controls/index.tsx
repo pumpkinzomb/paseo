@@ -1248,7 +1248,7 @@ function useTemporaryModel(
         " → " +
         fallback +
         " · " +
-        (i18n.language?.startsWith("ko") ? "이번 턴" : "this turn")
+        (i18n.language?.startsWith("ko") ? "임시 전환" : "temporary")
       );
     },
     [temporaryModel, visibleModelId, snapshotSelectedEntry, i18n.language],

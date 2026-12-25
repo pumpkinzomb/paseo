@@ -125,7 +125,9 @@ export class OpenCodeBridge {
 
   bindSession(input: BindOpenCodeSessionInput): () => void {
     if (this.sessions.has(input.sessionId))
-      throw new Error(`OpenCode session ${input.sessionId} is already bound to a Paseo agent`);
+      throw new Error(
+        `OpenCode session ${input.sessionId} is already bound to a Neko Agent session`,
+      );
     const binding: OpenCodeSessionBinding = {
       env: { ...input.env },
       ...(input.tools ? { tools: input.tools } : {}),
@@ -277,7 +279,10 @@ export class OpenCodeBridge {
   private readSessionCatalog(sessionId: string): Pick<PaseoToolCatalog, "tools"> | undefined {
     const binding = this.sessions.get(sessionId);
     if (!binding) {
-      throw new OpenCodeBridgeClientError(404, "OpenCode session is not bound to a Paseo agent");
+      throw new OpenCodeBridgeClientError(
+        404,
+        "OpenCode session is not bound to a Neko Agent session",
+      );
     }
     return binding.tools;
   }
@@ -305,7 +310,9 @@ export class OpenCodeBridge {
   }): Promise<void> {
     const binding = this.sessions.get(input.sessionId);
     if (!binding) {
-      sendJson(input.response, 404, { error: "OpenCode session is not bound to a Paseo agent" });
+      sendJson(input.response, 404, {
+        error: "OpenCode session is not bound to a Neko Agent session",
+      });
       return;
     }
     if (!binding.tools) {
@@ -313,7 +320,7 @@ export class OpenCodeBridge {
       return;
     }
     if (!binding.tools.getTool(input.toolName)) {
-      throw new OpenCodeBridgeClientError(404, `Paseo tool not found: ${input.toolName}`);
+      throw new OpenCodeBridgeClientError(404, `Neko Agent tool not found: ${input.toolName}`);
     }
     const body = await readJsonBody(input.request);
     const result = await binding.tools.executeTool(input.toolName, body, {
@@ -339,7 +346,10 @@ export class OpenCodeBridge {
   private requireBinding(sessionId: string): OpenCodeSessionBinding {
     const binding = this.sessions.get(sessionId);
     if (!binding)
-      throw new OpenCodeBridgeClientError(404, "OpenCode session is not bound to a Paseo agent");
+      throw new OpenCodeBridgeClientError(
+        404,
+        "OpenCode session is not bound to a Neko Agent session",
+      );
     return binding;
   }
 

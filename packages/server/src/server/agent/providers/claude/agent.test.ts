@@ -784,7 +784,7 @@ describe("ClaudeAgentSession features", () => {
   }
 
   test.each(["session", "local"] as const)(
-    "keeps Claude %s fallback confined to its turn",
+    "restores Claude %s fallback after one response before the next tool round",
     async (scope) => {
       const mock = createStreamingQueryMock();
       const session = await new ClaudeAgentClient({
@@ -810,11 +810,27 @@ describe("ClaudeAgentSession features", () => {
           request_id: null,
           uuid: "00000000-0000-4000-8000-000000000000",
         } as SDKMessage);
+        if (scope === "session")
+          await vi.waitFor(async () =>
+            expect((await session.getRuntimeInfo()).extra?.temporaryModel).toBe("claude-sonnet-5"),
+          );
+        expect(mock.queryMock.setModel).not.toHaveBeenCalled();
         mock.push({
           type: "assistant",
-          message: { content: "ok" },
+          parent_tool_use_id: null,
+          message: {
+            model: "claude-sonnet-5",
+            content: [
+              { type: "tool_use", id: "tool1", name: "Read", input: { file_path: "file" } },
+            ],
+          },
           session_id: "fallback-session",
         } as SDKMessage);
+        if (scope === "session")
+          await vi.waitFor(() =>
+            expect(mock.queryMock.setModel).toHaveBeenCalledWith("claude-sonnet-5-6"),
+          );
+        expect((await session.getRuntimeInfo()).extra?.temporaryModel).toBeUndefined();
         mock.push({
           type: "result",
           subtype: "success",
@@ -826,10 +842,7 @@ describe("ClaudeAgentSession features", () => {
         );
         const info = await session.getRuntimeInfo();
         expect(info.model).toBe("claude-sonnet-5-6");
-        expect(info.extra?.temporaryModel).toBe(
-          scope === "session" ? "claude-sonnet-5" : undefined,
-        );
-        expect(mock.queryMock.setModel).not.toHaveBeenCalled();
+        expect(info.extra?.temporaryModel).toBeUndefined();
         await session.startTurn("next");
         expect(mock.queryMock.setModel).toHaveBeenCalledTimes(scope === "session" ? 1 : 0);
         if (scope === "session")

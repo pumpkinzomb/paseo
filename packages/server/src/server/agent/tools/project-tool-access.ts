@@ -1,4 +1,4 @@
-import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
+import { resolveAgentLineage } from "../agent-caller-policy.js";
 import { isActiveProjectAgent } from "@getpaseo/protocol/project-lead-links";
 import type { ManagedAgent } from "../agent-manager.js";
 import { allowsProjectWorker, PROJECT_WORKER_MODE } from "../project-worker-delegation.js";
@@ -15,6 +15,7 @@ type Dependencies = Pick<
   | "projectRegistry"
   | "daemonConfigStore"
   | "agentManager"
+  | "agentStorage"
 >;
 
 /** The transport binds the caller once. Resolve mutable resources at execution time. */
@@ -60,18 +61,6 @@ export function createProjectToolAccess(
   async function isCurrent() {
     return (await current()) !== null;
   }
-  // Archiving a direct child only changes its session record. Its task workspace
-  // may already have been retired. Never use this proof for tool approvals.
-  function ownsWorker(target: { id: string; labels?: Record<string, unknown> }) {
-    const parent = deps.serverId && getParentAddressFromLabels(target.labels, deps.serverId);
-    return Boolean(
-      id &&
-      target.id !== id &&
-      parent &&
-      parent.serverId === deps.serverId &&
-      parent.agentId === id,
-    );
-  }
   async function canManage(
     target: {
       id: string;
@@ -82,7 +71,13 @@ export function createProjectToolAccess(
     action: "archive" | "review",
   ) {
     if (!id || target.id === id) return false;
-    if (action === "archive" && ownsWorker(target)) return Boolean(caller());
+    if (
+      action === "archive" &&
+      deps.serverId &&
+      caller() &&
+      (await ownsArchiveDescendant(deps, { agentId: id, serverId: deps.serverId }, target))
+    )
+      return Boolean(caller());
     if (!target.workspaceId || target.background) return false;
     const [origin, destination] = await Promise.all([current(), workspace(target.workspaceId)]);
     const live = caller();
@@ -103,7 +98,34 @@ export function createProjectToolAccess(
     if (live.currentModeId === PROJECT_WORKER_MODE) return sameProject && delegated;
     return sameProject || delegated;
   }
-  return { bound, caller, requireCaller, current, isCurrent, canManage, ownsWorker };
+  return { bound, caller, requireCaller, current, isCurrent, canManage };
 }
 
 export { delegatedToolDecision } from "./session-authority.js";
+
+// A stored parent still links an idle reviewer to its creator after the parent
+// is archived. This proof is only for reversible conversation archival.
+export async function ownsArchiveDescendant(
+  deps: Pick<Dependencies, "serverId" | "agentManager" | "agentStorage">,
+  caller: { agentId: string; serverId: string },
+  target: { id: string; labels?: Record<string, unknown> },
+) {
+  const serverId = deps.serverId;
+  if (!serverId) return false;
+  return (
+    (await resolveAgentLineage({
+      caller,
+      target: { agentId: target.id, serverId },
+      targetLabels: (target.labels ?? {}) as Record<string, string>,
+      lookupLabels: async (address) => {
+        if (address.serverId !== serverId) return undefined;
+        const node =
+          deps.agentManager.getAgent(address.agentId) ??
+          (await deps.agentStorage.get(address.agentId));
+        if (!node || node.internal || node.owner || node.labels?.["neko.coordinator"] === "true")
+          return undefined;
+        return node.labels;
+      },
+    })) === "descendant"
+  );
+}

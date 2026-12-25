@@ -57,6 +57,10 @@ it("keeps the original Soul but places audience rules outside it, including for 
   expect(prefix).toContain(JSON.stringify(persona));
   expect(prefix).toContain("not the human owner");
   expect(prefix).toContain("colleague's title or neutral wording");
+  expect(prefix).toContain("Neko Agent Lead");
+  expect(
+    stripCursorLeadIdentityContext(prefix.replace("Neko Agent Lead", "Paseo Lead") + "incoming"),
+  ).toBe("incoming");
   expect(stripCursorLeadIdentityContext(prefix + "incoming")).toBe("incoming");
 });
 

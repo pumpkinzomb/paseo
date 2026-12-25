@@ -863,7 +863,10 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
     const home = await createTempDir("neko-catalog-");
     const actor = {
       id: "agent-1",
-      session: {},
+      session: {
+        externalMcpNames: () => ["paseo", "studio"],
+        refreshMcp: async () => ({ scope: "server", tools: ["project_create"] }),
+      },
       provider,
       workspaceId: "source",
       cwd: join(home, "assistant", "a".repeat(24)),
@@ -916,6 +919,16 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
       await server.connect(b);
       await client.connect(a);
       const expected = Object.keys(BUILTIN_TOOL_METADATA).sort();
+      const externalList = await client.callTool({ name: "restart_mcp", arguments: {} });
+      expect(externalList.structuredContent).toEqual({ status: "listed", servers: ["studio"] });
+      const refreshed = await client.callTool({
+        name: "restart_mcp",
+        arguments: { server: "studio", expectedTool: "project_create" },
+      });
+      expect(refreshed.structuredContent).toMatchObject({
+        status: "connected",
+        tools: ["project_create"],
+      });
       const target = "11223344-5566-4789-8123-456789abcdef";
       const task = {
         workspaceId: "unrelated-task",

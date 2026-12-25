@@ -64,7 +64,7 @@ export async function withBuildScratch(
         }
         await checkRoot();
         if ((await directory(dir)) !== row.id) return;
-        await fs.rm(dir, { recursive: true, maxRetries: 2 });
+        await removeDisposableTree(dir);
       }
       await fs.unlink(receipt);
     } catch (e) {
@@ -96,5 +96,32 @@ export async function withBuildScratch(
     return await run(dir);
   } finally {
     await release(name, id);
+  }
+}
+
+// Call only after the registration, identity and open-file checks. Some macOS
+// tool caches ship read-only app directories. Never chmod files or link targets.
+export async function removeDisposableTree(root) {
+  for (let repairs = 0; ; repairs++) {
+    try {
+      return await fs.rm(root, { recursive: true, maxRetries: 2 });
+    } catch (err) {
+      if (err.code !== "EACCES" || !err.path || repairs >= 128 || !process.getuid) throw err;
+      const parent = path.dirname(err.path);
+      const rel = path.relative(root, parent);
+      if (rel.startsWith("..") || path.isAbsolute(rel) || (await fs.realpath(parent)) !== parent)
+        throw err;
+      const fd = await fs.open(
+        parent,
+        fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW | fs.constants.O_RDONLY,
+      );
+      try {
+        const stat = await fd.stat();
+        if (stat.uid !== process.getuid() || stat.mode & 0o200) throw err;
+        await fd.chmod((stat.mode & 0o777) | 0o200);
+      } finally {
+        await fd.close();
+      }
+    }
   }
 }

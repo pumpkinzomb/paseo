@@ -78,7 +78,7 @@ const BrowserProfileInput = z
   .enum(["agent", "shared"])
   .optional()
   .describe(
-    "agent is this agent's separate browser for independent work. shared is the existing workspace browser with its existing tabs and login. New tabs default to shared. Select agent explicitly for background work.",
+    "agent is this agent's separate browser for independent work. shared is the existing workspace browser with its existing tabs and login. Agent tabs open in the background by default. Select shared only for a requested visible page or shared login.",
   );
 
 export function registerBrowserTools(options: RegisterBrowserToolsOptions): void {
@@ -128,7 +128,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Create browser tab",
       description:
-        "Open a shared workspace tab beside the conversation by default. For independent background work pass profile: agent. An isolated tab stays in the background. To show an existing tab on the right without reloading it, use browser_snapshot with showBeside: true and its browserId. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
+        "Open an isolated background tab by default for agent checks, tests and screenshots. Pass profile: shared when the user wants to see the page beside the conversation or interact with a login. To show an existing tab on the right without reloading it, use browser_snapshot with showBeside: true and its browserId. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
       inputSchema: {
         profile: BrowserProfileInput,
         url: BrowserNewTabUrlInputSchema.optional().describe(
@@ -168,7 +168,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       const args = url ? { url } : {};
       return executeWorkspaceBrowserTool(options, {
         ...(browserHostId ? { browserHostId } : {}),
-        profile: profile ?? "shared",
+        profile: preview ? "shared" : profile,
         command: {
           command: "new_tab",
           args: preview ? { previewAddress: preview } : args,

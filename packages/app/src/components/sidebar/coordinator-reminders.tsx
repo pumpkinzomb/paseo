@@ -1,3 +1,4 @@
+import { useSessionStore } from "@/stores/session-store";
 import { overview } from "./coordinator-overview";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect } from "react";
@@ -13,7 +14,8 @@ import type { TFunction } from "i18next";
 import {
   agendaChanged,
   agendaKey,
-  agendaPrefs,
+  readAgendaPrefs,
+  appointmentTime,
   commitments,
   readCommitments,
 } from "./coordinator-agenda";
@@ -57,7 +59,7 @@ function Monitor({ room, pin, client }: { room: string; pin: Pin; client: Client
     queryKey: [room],
     queryFn: async () => {
       const raw = await AsyncStorage.getItem(room);
-      return agendaPrefs.parse(raw ? JSON.parse(raw) : { calendars: [], history: false, done: [] });
+      return readAgendaPrefs(raw);
     },
     staleTimeMs: 60000,
   });
@@ -76,18 +78,45 @@ function Monitor({ room, pin, client }: { room: string; pin: Pin; client: Client
         revision === started &&
         active?.agentId === pin.agentId &&
         active.serverId === pin.serverId &&
-        !!raw &&
-        JSON.stringify(agendaPrefs.parse(JSON.parse(raw))) === JSON.stringify(prefs)
+        JSON.stringify(readAgendaPrefs(raw)) === JSON.stringify(prefs)
       );
     };
-    const due = async (day: string) => {
+    // Cache only IDs and deadlines. Invalidate on activity, handoff or after 30 minutes.
+    let snapshot:
+      | {
+          revision: string;
+          expires: number;
+          deadlines: { id: string; due: string; start: number | undefined }[];
+        }
+      | undefined;
+    const loadDeadlines = async (day: string) => {
       const conversation = await resolveCoordinator(client, pin.agentId);
       if (agendaKey(pin.serverId, conversation.logicalId) !== room)
         throw Error("Coordinator changed");
-      const history = await readCommitments(client, conversation);
-      return commitments(history.messages, prefs.done, Date.now()).filter(
-        (item) => item.due === day,
-      ).length;
+      const store = useSessionStore.getState();
+      const active = conversation.activeAgentId;
+      const activity =
+        store.agentLastActivity.get(active) ??
+        store.sessions[pin.serverId]?.agents.get(active)?.lastActivityAt;
+      const activityKey = [active, activity?.getTime(), day].join("/");
+      if (
+        !snapshot ||
+        !activity ||
+        snapshot.revision !== activityKey ||
+        snapshot.expires <= Date.now()
+      ) {
+        const history = await readCommitments(client, conversation);
+        const deadlines = commitments(history.messages, prefs.done, Date.now()).map(
+          ({ id, due, text }) => ({ id, due, start: appointmentTime(text, due) }),
+        );
+        snapshot = { revision: activityKey, expires: Date.now() + 1800000, deadlines };
+      }
+      return {
+        count: snapshot.deadlines.filter((item) => item.due <= day).length,
+        appointments: snapshot.deadlines.flatMap(({ id, start }) =>
+          start === undefined ? [] : [{ id: "task/" + id, start }],
+        ),
+      };
     };
     const notify = async (d: Digest) => {
       const parts = notificationParts(d, prefs, t);
@@ -98,19 +127,28 @@ function Monitor({ room, pin, client }: { room: string; pin: Pin; client: Client
         })) ?? false
       );
     };
+    const preferences = JSON.stringify([
+      prefs.history,
+      prefs.overview,
+      prefs.news,
+      prefs.calendars,
+      prefs.google,
+      prefs.done.length,
+    ]);
     const check = async () => {
       if (!(await current())) return;
       const last = await readStatus(room);
-      if (last && started > 0) last.next = 0;
+      if (last && (started > 0 || last.preferences !== preferences)) last.next = 0;
       const state = await checkAgenda(prefs, last ?? undefined, {
         mac: host.platform === "darwin" ? host.calendarBrief : undefined,
         google: host.googleCalendar,
         overview:
           prefs.overview || prefs.news ? () => overview(client, pin, room, prefs) : undefined,
-        due,
+        due: loadDeadlines,
         current,
         notify,
-        save: async (value) => AsyncStorage.setItem(statusKey(room), JSON.stringify(value)),
+        save: async (value) =>
+          AsyncStorage.setItem(statusKey(room), JSON.stringify({ ...value, preferences })),
       });
       if (state && !stopped) cache.setQueryData([statusKey(room)], state);
     };

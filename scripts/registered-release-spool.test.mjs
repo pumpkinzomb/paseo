@@ -37,7 +37,7 @@ const storage = {
   releases: "/Volumes/fixture/Paseo/a-different-releases-root",
   worktreesRoot: "/Volumes/fixture/Paseo/worktrees",
 };
-const git = { common: "/fixture/source/.git", dev: "1", ino: "8" };
+const gitIdentity = { common: "/fixture/source/.git", dev: "1", ino: "8" };
 const releases = { dev: "2", ino: "7" };
 function fixture() {
   const project = {
@@ -49,7 +49,7 @@ function fixture() {
   };
   const ports = {
     read: async () => ({ daemon, project: structuredClone(project) }),
-    repositoryIdentity: async () => git,
+    repositoryIdentity: async () => gitIdentity,
     directoryIdentity: async () => releases,
     select: async (profile) => ({
       kind: "external",
@@ -363,6 +363,29 @@ test("interrupted builds require the producer lease, recorded clone and no activ
     },
   });
   assert.equal((await state(dir)).state, "preparing");
+  await sweepBuildWorkspaces(context);
+  assert.equal((await state(dir)).state, "reclaimed");
+});
+
+test("empty worktree metadata is disposable, registered children and packed stashes survive", async (t) => {
+  const { context, provision, state } = await releaseFixture(t);
+  const { buildDirectory: dir } = await withBuildWorkspace(
+    { ...context, inUse: async () => true },
+    provision,
+    async () => ({ state: "test-passed" }),
+  );
+  const cwd = path.join(dir, "work/source");
+  const entries = path.join(cwd, ".git/worktrees");
+  await mkdir(path.join(entries, "child"), { recursive: true });
+  await sweepBuildWorkspaces(context);
+  assert.equal((await state(dir)).state, "tested");
+  await rm(path.join(entries, "child"), { recursive: true });
+  const git = (...args) => execFileSync("/usr/bin/git", args, { cwd });
+  git("update-ref", "refs/stash", "HEAD");
+  git("pack-refs", "--all", "--prune");
+  await sweepBuildWorkspaces(context);
+  assert.equal((await state(dir)).state, "tested");
+  git("update-ref", "-d", "refs/stash");
   await sweepBuildWorkspaces(context);
   assert.equal((await state(dir)).state, "reclaimed");
 });

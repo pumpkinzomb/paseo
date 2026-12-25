@@ -32,7 +32,7 @@ export async function registerSharedBridge(context) {
     if (!response.ok) {
       const payload = await response.json().catch(() => null);
       const detail = formatErrorDetail(payload?.issues ?? payload?.details);
-      const message = payload?.error ?? `Paseo tool bridge returned HTTP ${response.status}`;
+      const message = payload?.error ?? `Neko Agent tool bridge returned HTTP ${response.status}`;
       const error = new Error(detail ? `${message}: ${detail}` : message);
       error.status = response.status;
       if (detail) error.details = detail;
@@ -92,7 +92,7 @@ export async function registerSharedBridge(context) {
       else natives.delete(name);
       editor.add({
         name,
-        description: `MCP tool ${name} provided by Paseo`,
+        description: `MCP tool ${name} provided by Neko Agent`,
         input: { type: "object", additionalProperties: true },
         options: { codemode: false },
         async execute(input, call) {
@@ -102,7 +102,7 @@ export async function registerSharedBridge(context) {
             throw new Error(
               scope
                 ? `MCP tool ${name} is not available to this session`
-                : "OpenCode session is not bound to a Paseo agent",
+                : "OpenCode session is not bound to a Neko Agent session",
             );
           }
           await assertPermission(name, input, call);
@@ -172,7 +172,7 @@ export async function registerSharedBridge(context) {
     );
     const inUse = new Set(contexts.flatMap(([, scope]) => (scope ? scope.tools : [])));
     for (const { name } of conflicts) {
-      if (inUse.has(name)) throw new Error(`Conflicting Paseo tool definition: ${name}`);
+      if (inUse.has(name)) throw new Error(`Conflicting Neko Agent tool definition: ${name}`);
     }
     for (const [sessionID, scope] of contexts) {
       if (!scope) bindings.delete(sessionID);
@@ -193,7 +193,7 @@ export async function registerSharedBridge(context) {
         options: { codemode: false },
         async execute(input, call) {
           const scope = await find(call.sessionID);
-          if (!scope) throw new Error("OpenCode session is not bound to a Paseo agent");
+          if (!scope) throw new Error("OpenCode session is not bound to a Neko Agent session");
           if (checksPermissions) await assertPermission(`paseo_${definition.name}`, input, call);
           const result = await request(
             scope,
@@ -241,7 +241,7 @@ export async function registerSharedBridge(context) {
           typeof input.baseUrl !== "string" ||
           typeof input.token !== "string"
         )
-          throw new Error("Invalid Paseo bridge binding");
+          throw new Error("Invalid Neko Agent bridge binding");
         const next = updating
           .catch(() => undefined)
           .then(async () => {
@@ -252,7 +252,7 @@ export async function registerSharedBridge(context) {
             ) {
               const active = await readBoundContext(input.sessionID, previous);
               if (active)
-                return { error: "OpenCode session is already bound to another Paseo bridge" };
+                return { error: "OpenCode session is already bound to another Neko Agent bridge" };
               bindings.delete(input.sessionID);
               await clearUnusedDefinitions();
             }

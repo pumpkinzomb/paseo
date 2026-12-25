@@ -16,6 +16,8 @@ import { createTestLogger } from "../test-utils/test-logger.js";
 import { writeJsonFileAtomic } from "./atomic-file.js";
 import { WorkspaceRegistryStorageError } from "./workspace-registry-storage.js";
 import {
+  canHostProjectLead,
+  sessionDeletionScope,
   createPersistedProjectRecord,
   createPersistedWorkspaceRecord,
   FileBackedProjectRegistry,
@@ -24,6 +26,43 @@ import {
   resolveWorkspaceName,
   type WorkspaceMutation,
 } from "./workspace-registry.js";
+
+test("project roots stay independent of creator history and session deletion cascades", () => {
+  const now = new Date().toISOString();
+  const shared = { createdAt: now, updatedAt: now, displayName: "repo", projectId: "repo" };
+  const project = createPersistedProjectRecord({ ...shared, rootPath: "/repo", kind: "git" });
+  const root = createPersistedWorkspaceRecord({
+    ...shared,
+    workspaceId: "root",
+    cwd: "/repo",
+    kind: "local_checkout",
+    parentWorkspaceId: "creator",
+    workspacePurpose: "task",
+    leadAssociation: {
+      serverId: "server",
+      roomWorkspaceId: "creator",
+      logicalId: "logical",
+      anchorAgentId: "previous",
+    },
+  });
+  const child = createPersistedWorkspaceRecord({
+    ...shared,
+    workspaceId: "child",
+    cwd: "/task",
+    kind: "worktree",
+    workspacePurpose: "task",
+    parentWorkspaceId: "root",
+    isPaseoOwnedWorktree: true,
+  });
+  expect(canHostProjectLead(root, project)).toBe(true);
+  expect(canHostProjectLead({ ...root, workspacePurpose: "source" }, project)).toBe(true);
+  expect(canHostProjectLead({ ...root, background: true }, project)).toBe(false);
+  expect(canHostProjectLead({ ...root, archivedAt: now }, project)).toBe(false);
+  expect(canHostProjectLead(child, project)).toBe(false);
+  expect(canHostProjectLead({ ...child, workspacePurpose: "planned" }, project)).toBe(true);
+  expect(sessionDeletionScope("creator", [root, child], [project])).toEqual(["creator"]);
+  expect(sessionDeletionScope("root", [root, child], [project])).toEqual(["child", "root"]);
+});
 
 describe("resolveWorkspaceName", () => {
   test("prefers the user-set title over the derived display name", () => {

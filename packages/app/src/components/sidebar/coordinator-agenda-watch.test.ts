@@ -22,7 +22,7 @@ function setup() {
   return {
     mac: vi.fn(async () => ({ status: "ready", partial: false, events: [event] })),
     google: vi.fn(),
-    due: vi.fn(async () => 2),
+    due: vi.fn(async () => ({ count: 2, appointments: [] as { id: string; start: number }[] })),
     current: vi.fn(async () => true),
     notify: vi.fn(async () => true),
     save: vi.fn(async () => {}),
@@ -37,7 +37,7 @@ it("combines morning and upcoming counts, persisting no private content across r
   expect(checks.mac).toHaveBeenCalledTimes(1);
   await checkAgenda(prefs, state, checks, now + 300000);
   expect(checks.notify).toHaveBeenCalledTimes(1);
-  expect(checks.due).toHaveBeenCalledTimes(1);
+  expect(checks.due).toHaveBeenCalledTimes(2);
   expect(checks.google).not.toHaveBeenCalled();
 });
 it("defaults to reminders for old and new preferences and remembers an explicit opt-out across source changes", () => {
@@ -68,11 +68,12 @@ it("reports failed sources, keeps healthy ones and retries rejected delivery on 
   expect(next?.sent).toHaveLength(1);
   expect(checks.notify).toHaveBeenCalledTimes(2);
 });
-it("skips missed morning and expired events after sleep", async () => {
+it("catches up after sleep without replaying expired events", async () => {
   const checks = setup();
-  await checkAgenda(prefs, undefined, checks, now + 6 * 3600000);
-  expect(checks.notify).not.toHaveBeenCalled();
-  expect(checks.due).not.toHaveBeenCalled();
+  const state = await checkAgenda(prefs, undefined, checks, now + 6 * 3600000);
+  expect(checks.notify).toHaveBeenCalledWith({ morning: true, tasks: 2, today: 0, soon: 0 });
+  await checkAgenda(prefs, state, checks, now + 7 * 3600000);
+  expect(checks.notify).toHaveBeenCalledTimes(1);
 });
 
 it("combines an overview without timed events once per morning", async () => {
@@ -125,4 +126,27 @@ it("flags unavailable sources instead of sending a complete summary", async () =
   expect(checks.notify).toHaveBeenCalledWith(
     expect.objectContaining({ incomplete: ["google"], tasks: 2 }),
   );
+});
+
+it("follows up only once and only for outstanding commitments", async () => {
+  const checks = setup();
+  const morning = await checkAgenda(prefs, undefined, checks, now);
+  const evening = now + 9 * 3600000;
+  const state = await checkAgenda(prefs, morning, checks, evening);
+  await checkAgenda(prefs, state, checks, evening + 300000);
+  expect(checks.notify).toHaveBeenCalledTimes(2);
+  checks.due.mockResolvedValue({ count: 0, appointments: [] });
+  await checkAgenda(prefs, morning, checks, evening);
+  expect(checks.notify).toHaveBeenCalledTimes(2);
+});
+it("alerts for a conversation appointment after the digest without a calendar", async () => {
+  const checks = setup();
+  const settings = { ...prefs, calendars: [] };
+  const morning = await checkAgenda(settings, undefined, checks, now);
+  const start = now + 3600000;
+  checks.due.mockResolvedValue({ count: 1, appointments: [{ id: "task/x", start }] });
+  const state = await checkAgenda(settings, morning, checks, start - 900000);
+  await checkAgenda(settings, state, checks, start - 300000);
+  expect(checks.notify).toHaveBeenLastCalledWith({ morning: false, tasks: 0, today: 0, soon: 1 });
+  expect(checks.notify).toHaveBeenCalledTimes(2);
 });

@@ -1,3 +1,4 @@
+import { withLeadObjective, stripLeadObjective } from "./lead-objective.js";
 import {
   DEFAULT_ASSISTANT_IDENTITY,
   DEFAULT_ASSISTANT_PROMPT,
@@ -22,6 +23,18 @@ describe("lead instruction profile", () => {
     daemonAppendSystemPrompt: "host policy",
     providerOptions: { model: "example" },
   };
+  it("uses Neko Agent in generated instructions and preserves original user text and old contexts", () => {
+    const profile = applyLeadInstructionProfile(config, { "paseo.role": "assistant" });
+    for (const text of [profile.systemPrompt, DEFAULT_ASSISTANT_PROMPT]) {
+      expect(text).toContain("Neko Agent");
+      expect(text).not.toMatch(/\bPaseo\b/);
+    }
+    const original = "Review upstream Paseo";
+    const rendered = String(withLeadObjective(original, { revision: 1, objective: "keep" }));
+    expect(rendered).toMatch(/^Neko Agent/);
+    expect(stripLeadObjective(rendered)).toBe(original);
+    expect(stripLeadObjective(rendered.replace("Neko Agent", "Paseo"))).toBe(original);
+  });
   it("gives leads and coordinators the same incident response after a handoff", () => {
     for (const coordinator of ["true", "false"]) {
       const labels = { "paseo.role": "assistant", "neko.coordinator": coordinator };
@@ -178,4 +191,29 @@ describe("lead instruction profile", () => {
       }),
     ).toEqual(config);
   });
+});
+
+it("upgrades only the known generated delegation instructions on resume", () => {
+  const labels = { "paseo.role": "assistant" };
+  const current = DEFAULT_ASSISTANT_PROMPT.slice(DEFAULT_ASSISTANT_IDENTITY.length).trimStart();
+  const previous = current
+    .replace("provider and Neko Agent history", "native/Paseo history")
+    .replace("Neko Agent’s create_agent", "Paseo create_agent")
+    .replaceAll("Neko Agent", "Paseo");
+  const reviewed = "User context: keep Paseo and CLI names unchanged.";
+  const resume = (body: string) =>
+    applyLeadInstructionProfile(
+      {
+        provider: "claude",
+        cwd: "/project",
+        systemPrompt: DEFAULT_ASSISTANT_IDENTITY + "\n" + body + "\n\n" + reviewed,
+      },
+      labels,
+    );
+  const updated = resume(previous);
+  expect(updated.systemPrompt).toBe(resume(current).systemPrompt);
+  expect(updated.systemPrompt?.endsWith(reviewed)).toBe(true);
+  expect(applyLeadInstructionProfile(updated, labels)).toEqual(updated);
+  const custom = previous.replace("Answer simple questions", "Handle simple questions");
+  expect(resume(custom).systemPrompt).toContain(custom);
 });

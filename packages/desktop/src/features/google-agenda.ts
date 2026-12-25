@@ -50,6 +50,10 @@ const list = z.object({
   nextPageToken: z.string().optional(),
 });
 const page = z.object({ items: z.array(event).default([]), nextPageToken: z.string().optional() });
+export function primaryForNewAccount(previous: Set<string>, added: Account) {
+  if (previous.has(added.name)) return;
+  return options(added)[added.calendars.findIndex((c) => c.id === added.name)]?.id;
+}
 export function options(account: Account) {
   return account.calendars.map((c) => ({
     id: digest(account.name + "\0" + c.id),

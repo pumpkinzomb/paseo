@@ -344,7 +344,7 @@ function toolCallAtCheckpoint(item: ToolCallTimelineItem): ToolCallTimelineItem 
 }
 
 function trimContextMetadata(value: string | null | undefined): string | null {
-  const trimmed = value?.trim();
+  const trimmed = value?.trim().replace(/[\r\n]+/g, " ");
   return trimmed ? trimmed.slice(0, MAX_FORK_METADATA_CHARS) : null;
 }
 
@@ -353,7 +353,7 @@ function buildForkContextText(input: {
   agentTitle?: string | null;
   cwd?: string | null;
 }): string {
-  const header = ["Chat history from a previous Paseo agent."];
+  const header = ["Chat history from a previous Neko Agent session."];
   const agentTitle = trimContextMetadata(input.agentTitle);
   const cwd = trimContextMetadata(input.cwd);
   if (agentTitle) {
@@ -397,10 +397,16 @@ function inheritedForkEntries(rows: readonly AgentTimelineRow[], cut?: number): 
   if (!first || first.item.type !== "user_message" || (cut !== undefined && first.seq > cut))
     return [];
   const rendered = first.providerPromptText;
-  const prefix = "<chat-history-summary>\nChat history from a previous Paseo agent.\n\n";
   const suffix = "\n</chat-history-summary>\n\n" + first.item.text.trim();
-  if (!rendered?.startsWith(prefix) || !rendered.endsWith(suffix)) return [];
-  const body = rendered.slice(prefix.length, -suffix.length);
+  if (!rendered?.endsWith(suffix)) return [];
+  // Older forks and current forks can both include the optional source header.
+  // Consume only fields emitted by buildForkContextText, never the provider prompt.
+  const prefix =
+    /^<chat-history-summary>\nChat history from a previous (?:Neko Agent session|Paseo agent)\.\n(?:Source agent: [^\r\n]{1,1000}\n)?(?:Source directory: [^\r\n]{1,1000}\n)?\n/.exec(
+      rendered,
+    );
+  if (!prefix) return [];
+  const body = rendered.slice(prefix[0].length, -suffix.length);
   if (
     !body ||
     body === "No chat history to display." ||

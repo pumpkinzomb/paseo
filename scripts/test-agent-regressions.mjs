@@ -12,6 +12,7 @@ const tests = [
   "agent/agent-docker-path",
   "agent/create-agent/create",
   "agent/agent-mcp.e2e",
+  "agent/mcp-restart",
   "default-assistant/session.e2e",
   "agent/providers/workspace-command-review",
   "agent/providers/workspace-file-actions",
@@ -136,7 +137,13 @@ function checkDesktop() {
     );
     const native = spawnSync(
       process.execPath,
-      [desktopVitest, "run", "src/features/personal-chat.test.ts"],
+      [
+        desktopVitest,
+        "run",
+        "src/features/personal-chat.test.ts",
+        "src/features/google-agenda.test.ts",
+        "src/features/calendar-brief.test.ts",
+      ],
       { cwd: desktop, env, stdio: "inherit" },
     );
     if (native.error) throw native.error;
@@ -195,7 +202,7 @@ function runTests() {
         "run",
         "src/server/agent/agent-manager.test.ts",
         "-t",
-        "live management automation|lead group archive|assistant lifecycle",
+        "live management automation|lead group archive|assistant lifecycle|queued MCP restart",
         "--passWithNoTests=false",
       ],
       { cwd: server, env, stdio: "inherit" },

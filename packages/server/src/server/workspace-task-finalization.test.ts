@@ -482,6 +482,24 @@ it.each(["unchanged", "title", "ownership"] as const)(
     expect(f.state.archives).toBe(0);
   },
 );
+it.each(["trunk", "integration/custom"])(
+  "retires a merged task on the verified integration branch %s",
+  async (branch) => {
+    const f = await fixture();
+    f.git("branch", "-m", branch);
+    if (branch.includes("/"))
+      f.git("config", "--local", "paseo.developmentBaseRef", "refs/heads/" + branch);
+    const service = new WorkspaceTaskFinalizer({
+      ...f.deps,
+      releaseRepository: path.join(f.root, "other"),
+    });
+    await service.declareComplete("task", f.head);
+    await service.reconcileCompletions();
+    expect((await service.status("task"))?.phase).toBe("retired");
+    expect(f.git("rev-parse", "HEAD")).toBe(f.head);
+  },
+);
+
 it("retires a merged standalone task without consulting the installed Neko release", async () => {
   const f = await fixture();
   const appliedRevision = vi.fn(f.deps.appliedRevision);

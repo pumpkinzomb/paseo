@@ -292,6 +292,7 @@ async function createHarness(
     opts: {
       modeId?: string;
       parentId?: string;
+      background?: boolean;
       workspaceId?: string;
       labels?: Record<string, string>;
       providerOptions?: ProviderOptions;
@@ -306,6 +307,7 @@ async function createHarness(
       },
       undefined,
       {
+        background: opts.background,
         workspaceId: opts.workspaceId ?? "wks_1",
         labels: {
           ...(opts.parentId ? { [PARENT_AGENT_ID_LABEL]: opts.parentId } : {}),
@@ -670,6 +672,26 @@ describe("agent MCP caller authorization policy", () => {
     ]);
   });
 
+  it("archives a nested background reviewer through a stored archived parent without a workspace", async () => {
+    const h = await createHarness();
+    const caller = await h.spawn("claude");
+    const parent = await h.spawn("codex", { parentId: caller.id });
+    const child = await h.spawn("claude", { parentId: parent.id, background: true });
+    const stranger = await h.spawn("claude", { background: true });
+    await h.agentManager.setSessionCoordinationRole(caller.id, "worker", () => true);
+    const catalog = h.catalogFor(caller.id, { agentCallerBound: true, serverId: "srv_local" });
+    const archive = (agentId: string) => catalog.executeTool("archive_agent", { agentId });
+    await h.agentManager.flush();
+    await archive(parent.id);
+    expect((await h.agentStorage.get(parent.id))?.archivedAt).toBeTruthy();
+    expect((await h.agentStorage.get(child.id))?.archivedAt).toBeFalsy();
+    await expect(archive(stranger.id)).rejects.toThrow();
+    await expect(archive(child.id)).resolves.toMatchObject({
+      structuredContent: { success: true },
+    });
+    expect((await h.agentStorage.get(child.id))?.archivedAt).toBeTruthy();
+  });
+
   it("archives inactive descendants without depending on the caller's coordination role", async () => {
     const h = await createHarness();
     const caller = await h.spawn("claude");
@@ -1026,7 +1048,16 @@ describe("agent MCP caller authorization policy", () => {
     grants = { delegated: true, other: true };
     await link(false);
     await expect(generic(worker.id, "unproven")).rejects.toThrow();
-    expect((await generic(worker.id, "worker")).structuredContent).toEqual({ success: true });
+    expect(
+      (
+        await catalog().executeTool("respond_to_permission", {
+          agentId: worker.id,
+          requestId: "worker",
+          response: { behavior: "allow", updatedPermissions: [{ type: "addRules" }] },
+        })
+      ).structuredContent,
+    ).toEqual({ success: true, persistentPermissionsApplied: false });
+    await expect(generic(worker.id, "worker")).rejects.toThrow(/No matching pending request/);
     expect((await review(nested.id, "nested")).structuredContent).toEqual({ success: true });
     expect(workerSession!.responded).toEqual([
       { requestId: "worker", response: { behavior: "allow", selectedActionId: "once" } },

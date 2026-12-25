@@ -1,3 +1,4 @@
+import { refreshClaude } from "../../mcp-restart.js";
 import { promptAddressingAudience } from "../../agent-messages/envelope.js";
 import {
   markManagerMcpReview,
@@ -2954,6 +2955,15 @@ class ClaudeAgentSession implements AgentSession {
   private readonly resolveBinary: () => Promise<string>;
   private readonly independentUltracode: boolean;
   private readonly resolveMcpServersLaunchVersion: ClaudeAgentSessionOptions["resolveMcpServersLaunchVersion"];
+  externalMcpNames() {
+    return Object.keys(this.config.mcpServers ?? {});
+  }
+  inspectMcp(server: string) {
+    return refreshClaude(this.query, server, true);
+  }
+  refreshMcp(server: string) {
+    return refreshClaude(this.query, server);
+  }
   private query: Query | null = null;
   private activePaseoMcpServer: McpServer | null = null;
   private warnedSkippedExternalMcpKey: string | null = null;
@@ -3235,7 +3245,7 @@ class ClaudeAgentSession implements AgentSession {
   }
 
   private async restoreTemporaryModel() {
-    // Only a new foreground request can restore a session-wide SDK fallback.
+    // Restore on the first main response. Turn start is the retry guard after interruption.
     // Never resubmit the refused prompt, steer a running turn or change a child.
     const pending = this.temporaryModel;
     if (pending && this.query) {
@@ -5768,6 +5778,25 @@ class ClaudeAgentSession implements AgentSession {
         consecutiveInterruptAbortRecoveries = 0;
         if (await this.handleMissingResumedConversation(message, activeQuery)) return true;
         if (!this.ownsQuery(activeQuery)) return true;
+        // Claude can persist a refusal retry for the whole session. A tool call is
+        // already a response, even when the user turn continues for many more calls.
+        if (
+          this.temporaryModel &&
+          (message.type === "result" ||
+            (message.type === "assistant" &&
+              !message.parent_tool_use_id &&
+              !message.error &&
+              (!message.message.model || message.message.model === this.temporaryModel.actual)))
+        ) {
+          try {
+            await this.restoreTemporaryModel();
+          } catch (err) {
+            // Deliver the received response even when the control channel failed.
+            // Keep the pending model for the result / next foreground submission.
+            this.logger.warn({ err }, "Claude model restoration pending after fallback");
+          }
+          if (!this.ownsQuery(activeQuery)) return true;
+        }
         await this.routeSdkMessageFromPump(message);
         if (!this.ownsQuery(activeQuery)) return true;
         if (backgroundWork && this.runtimeSafety.isCurrentInventory(backgroundWork))

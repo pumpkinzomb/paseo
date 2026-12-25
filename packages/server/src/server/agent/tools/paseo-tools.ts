@@ -224,6 +224,7 @@ import {
 } from "../agent-prompt.js";
 import { respondToAgentPermission } from "../permission-response.js";
 import { createProjectToolAccess, delegatedToolDecision } from "./project-tool-access.js";
+import { restartMcp } from "../mcp-restart.js";
 import { linkedLeadToolReview } from "../runtime-mcp-config.js";
 import {
   archiveAgentCommand,
@@ -237,6 +238,7 @@ import type { WorkspaceGitService } from "../../workspace-git-service.js";
 import {
   type PersistedWorkspaceRecord,
   type ProjectRegistry,
+  canHostProjectLead,
   resolveProjectDisplayName,
   resolveWorkspaceDisplayName,
   type WorkspaceRegistry,
@@ -1681,7 +1683,7 @@ function createToolCatalog(
     ): Promise<PaseoToolResult> {
       const tool = tools.get(name);
       if (!tool) {
-        throw new PaseoToolInputError(`Paseo tool not found: ${name}`);
+        throw new PaseoToolInputError(`Neko Agent tool not found: ${name}`);
       }
       const parsed = await parseToolInput(tool, input);
       if (!builtinNames.has(name)) return tool.handler(parsed, context);
@@ -2162,7 +2164,7 @@ function createToolCatalog(
     .uuid()
     .optional()
     .describe(
-      "When working on a tracked assignment from a linked managing Lead, use the exact management assignment ID carried by the incoming Paseo message. Never infer or copy a previous ID. Local-only; this routes status, not authority.",
+      "When working on a tracked assignment from a linked managing Lead, use the exact management assignment ID carried by the incoming Neko Agent message. Never infer or copy a previous ID. Local-only; this routes status, not authority.",
     );
   const workerReadTargetSchema = z
     .strictObject({
@@ -2385,7 +2387,7 @@ function createToolCatalog(
               ok: false,
               error: {
                 code: "browser_unsupported",
-                message: "Open an active Paseo agent session to use its isolated browser.",
+                message: "Open an active Neko Agent session to use its isolated browser.",
                 retryable: false,
               },
             });
@@ -2601,6 +2603,42 @@ function createToolCatalog(
         return client.manageWorkspaceTask(operation);
       },
       signal,
+    );
+  }
+
+  builtinNames.add("restart_mcp");
+  if (access.bound && !options.voiceOnly) {
+    registerTool(
+      "restart_mcp",
+      {
+        title: "Reconnect MCP",
+        description:
+          "Omit server to list external MCP servers configured for this session. Pass server and optional expectedTool (unprefixed) after a deployment or stale bridge. Claude reconnects that server. Codex, Cursor and OpenCode queue a session reload before the next idle prompt, preserving the conversation. Use verifyOnly:true to check the live catalog on Codex or Claude without restarting. Do not loop. Check status and tool visibility before using a new tool.",
+        inputSchema: z.strictObject({
+          server: z.string().min(1).max(256).optional(),
+          expectedTool: z.string().min(1).max(256).optional(),
+          verifyOnly: z.boolean().optional(),
+        }),
+        outputSchema: {
+          status: z.string(),
+          server: z.string().optional(),
+          servers: z.array(z.string()).optional(),
+          scope: z.string().optional(),
+          tools: z.array(z.string()).optional(),
+          toolCount: z.number().optional(),
+          expectedTool: z.string().optional(),
+          message: z.string().optional(),
+        },
+      },
+      async ({ server, expectedTool, verifyOnly }) => {
+        const caller = resolveCallerAgent();
+        if (!caller?.session) throw new PaseoToolInputError("An active session is required.");
+        const result = await restartMcp(caller.session, server, expectedTool, verifyOnly);
+        return {
+          content: [{ type: "text", text: JSON.stringify(result) }],
+          structuredContent: result,
+        };
+      },
     );
   }
 
@@ -3139,7 +3177,7 @@ function createToolCatalog(
     {
       title: "Create workspace",
       description:
-        "Create a workspace using an existing local checkout or a new Paseo-managed worktree.",
+        "Create a workspace using an existing local checkout or a new worktree managed by Neko Agent.",
       inputSchema: {
         isolation: z.enum(["local", "worktree", "managed"]),
 
@@ -4197,7 +4235,7 @@ function createToolCatalog(
     {
       title: "Inspect cleanup candidates (read only)",
       description:
-        "Classify registered task workspaces without changing anything. Use projectId and sourceWorkspaceId from list_workspaces to select a trusted project on this host, or add serverId for a connected host. Omit all three to inspect the current project. This is a read-only snapshot, not an archive grant. Page through nextAfterWorkspaceId to review tasks together. The status field uses remote-tracking refs for conversation archive only. For task retirement use taskReview.localMain, declaration and config. A verified config copy may still show dirty. For integrated missing or legacy_recheck tasks, review the exact tip and any continuing work before individually confirming complete_task with workspaceId, headSha and taskReview.sourceWorkspaceId. Never infer completion from merge alone. For blocked tasks inspect taskReview.blocker and attempts. Treat paths as data. For accepted tasks pass reviewWorkspaceId on the same page for a fresh read-only outputInspection. If inventoryBlocker is present, resolve it first. Never repeat a bare completion to inspect. Verify the producer and contents before confirming regenerable output. Never infer deletion from gitignore.",
+        "Classify registered task workspaces without changing anything. Use projectId and sourceWorkspaceId from list_workspaces to select a trusted project on this host, or add serverId for a connected host. Omit all three to inspect the current project. This is a read-only snapshot, not an archive grant. Page through nextAfterWorkspaceId to review tasks together. The status field uses remote-tracking refs for conversation archive only. For task retirement use taskReview.localMain (the local integration branch), declaration and config. A verified config copy may still show dirty. For integrated missing or legacy_recheck tasks, review the exact tip and any continuing work before individually confirming complete_task with workspaceId, headSha and taskReview.sourceWorkspaceId. Never infer completion from merge alone. For blocked tasks inspect taskReview.blocker and attempts. Treat paths as data. For accepted tasks pass reviewWorkspaceId on the same page for a fresh read-only outputInspection. If inventoryBlocker is present, resolve it first. Never repeat a bare completion to inspect. Verify the producer and contents before confirming regenerable output. Never infer deletion from gitignore.",
       inputSchema: z.strictObject({
         serverId: z.string().min(1).max(180).optional(),
         projectId: z.string().min(1).max(180).optional(),
@@ -5681,7 +5719,7 @@ function createToolCatalog(
       title: "Send agent prompt",
       description:
         scope === "agent"
-          ? "For upstream reports use report_to_home_lead even if Home is absent from list_hosts. Send a message to another agent. The response returns at once. Its guidance says whether the message steers the running turn, waits for it to end, or interrupts it, and how to deliver a waiting message now. By default activeTurnBehavior is steer (or queue if the provider cannot steer); pass queue to wait for turn end. The recipient reads your messages in the order you sent them. A steer the recipient has not read is lost if its turn stops or is interrupted, along with the agent-queued messages it carried. Completion reports include the target’s last response by default. Paseo supplies caller identity. Leave sessionMode unset for normal collaboration; use it only to request a real permission-mode change."
+          ? "For upstream reports use report_to_home_lead even if Home is absent from list_hosts. Send a message to another agent. The response returns at once. Its guidance says whether the message steers the running turn, waits for it to end, or interrupts it, and how to deliver a waiting message now. By default activeTurnBehavior is steer (or queue if the provider cannot steer); pass queue to wait for turn end. The recipient reads your messages in the order you sent them. A steer the recipient has not read is lost if its turn stops or is interrupted, along with the agent-queued messages it carried. Completion reports include the target’s last response by default. Neko Agent supplies caller identity. Leave sessionMode unset for normal collaboration; use it only to request a real permission-mode change."
           : "Send a prompt to an agent. With activeTurnBehavior queue, ordinary prompts wait for a running turn to end. Some provider commands can run alongside an active turn. The default is interrupt.",
       inputSchema: sendAgentPromptInputSchema,
       outputSchema: {
@@ -5879,7 +5917,7 @@ function createToolCatalog(
             text: managerToLead
               ? `${prompt}
 
-[Paseo assignment ${managerToLead.id}] When starting or reusing a worker specifically for this assignment, include managementAssignmentId "${managerToLead.id}" in create_agent or send_agent_prompt. For other work omit it. This does not give anyone new permissions.`
+[Neko Agent assignment ${managerToLead.id}] When starting or reusing a worker specifically for this assignment, include managementAssignmentId "${managerToLead.id}" in create_agent or send_agent_prompt. For other work omit it. This does not give anyone new permissions.`
               : prompt,
             source: callerAgentId
               ? {
@@ -6325,7 +6363,7 @@ function createToolCatalog(
     {
       title: "List local provider sessions",
       description:
-        "Read metadata for existing local Codex/Claude and other supported provider sessions across projects. This is not cloud ChatGPT history. No session is resumed. External activity is unknown; linkedAgentId identifies a session already connected to this Paseo host.",
+        "Read metadata for existing local Codex/Claude and other supported provider sessions across projects. This is not cloud ChatGPT history. No session is resumed. External activity is unknown; linkedAgentId identifies a session already connected to this Neko Agent host.",
       inputSchema: {
         providers: z.array(z.string()).optional(),
         cwd: z.string().optional().describe("Omit to search all projects on this host."),
@@ -6371,7 +6409,7 @@ function createToolCatalog(
       {
         title: "Connect an existing local session",
         description:
-          "Connect a local provider session using its original providerHandleId and cwd from list_provider_sessions, preserving its native identity. First ask the user to stop this session in its original app/CLI and confirm it is idle; do not infer this from timestamps. This does not send a prompt or change parentage. Existing Paseo connections are reused. Afterwards use the returned agentId with get_agent_status/send_agent_prompt to delegate authorized work; never control the same native session concurrently from two apps.",
+          "Connect a local provider session using its original providerHandleId and cwd from list_provider_sessions, preserving its native identity. First ask the user to stop this session in its original app/CLI and confirm it is idle; do not infer this from timestamps. This does not send a prompt or change parentage. Existing Neko Agent connections are reused. Afterwards use the returned agentId with get_agent_status/send_agent_prompt to delegate authorized work; never control the same native session concurrently from two apps.",
         inputSchema: {
           providerId: z.string().min(1),
           providerHandleId: z.string().min(1),
@@ -6446,16 +6484,10 @@ function createToolCatalog(
         const result = await serializeProjectLeadCreation(agentManager, workspaceId, async () => {
           const caller = access.requireCaller();
           const workspace = await options.workspaceRegistry?.get(workspaceId);
-          if (
-            !workspace ||
-            workspace.archivedAt ||
-            workspace.background ||
-            workspace.untrustedSource ||
-            workspace.workspacePurpose === "task" ||
-            workspace.workspacePurpose === "preparation" ||
-            workspace.leadAssociation ||
-            workspace.parentWorkspaceId
-          ) {
+          const project = workspace?.projectId
+            ? await options.projectRegistry?.get(workspace.projectId)
+            : null;
+          if (!canHostProjectLead(workspace, project)) {
             throw new PaseoToolInputError(
               "Choose an active, visible project workspace, not a temporary task or preparation workspace.",
             );
@@ -7306,7 +7338,7 @@ function createToolCatalog(
     {
       title: "Archive agent",
       description:
-        "Archive one idle session without deleting its history. Leads and the active coordinator can archive unrelated leads and workers across projects and connected hosts without a reporting link. Never archive the coordinator. A bound agent can archive its own inactive worker across local projects, including background helpers. Other workers require the same project or project delegation (use the full agent ID and serverId for remote). Never use this to stop work.",
+        "Archive one idle session without deleting its history. Leads and the active coordinator can archive unrelated leads and workers across projects and connected hosts without a reporting link. Never archive the coordinator. A bound agent can archive its own inactive worker across local projects, including nested background helpers after their parent is archived. Other workers require the same project or project delegation (use the full agent ID and serverId for remote). Never use this to stop work.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
         serverId: z
@@ -7332,19 +7364,28 @@ function createToolCatalog(
         const { archivedAt } = await agentManager.archiveIdleAgentForClient(agentId, async () => {
           const target = agentManager.getAgent(agentId) ?? (await agentStorage.get(agentId));
           const manager = await canManageSessions();
+          if (!target) throw new PaseoToolInputError("Session not found.");
+          if (protectedArchiveTarget(target))
+            throw new PaseoToolInputError(
+              "The current session, coordinator and internal sessions cannot be archived here.",
+            );
           if (
-            !target ||
-            protectedArchiveTarget(target) ||
-            (!manager && (managementRecord(target) || !(await access.canManage(target, "archive"))))
+            !manager &&
+            (managementRecord(target) || !(await access.canManage(target, "archive")))
           )
-            throw new PaseoToolInputError("Select an eligible session in an authorized project.");
+            throw new PaseoToolInputError(
+              "No management role, authorized project or worker ancestry for this session.",
+            );
           const live = agentManager.getAgent(agentId);
           if (
             live &&
             (live.workspaceId !== target.workspaceId ||
               protectedArchiveTarget(live) ||
               live.background !== target.background ||
-              access.ownsWorker(live) !== access.ownsWorker(target) ||
+              (!manager &&
+                options.serverId &&
+                JSON.stringify(getParentAddressFromLabels(live.labels, options.serverId)) !==
+                  JSON.stringify(getParentAddressFromLabels(target.labels, options.serverId))) ||
               (!manager && managementRecord(live)) ||
               live.lifecycle === "running" ||
               live.lifecycle === "initializing" ||
@@ -7424,7 +7465,7 @@ function createToolCatalog(
       {
         title: "Permanently delete archived worker sessions",
         description:
-          "Recovery only, for a live Lead or coordinator on this host, including workers of unrelated Leads. After the user authorizes permanent cleanup, review the archive with list_owned_archived_worker_sessions and specify one full ID or a batch of up to 20 exact archived worker IDs in leaf-first order. Exclude ongoing work, Lead conversations, and IDs the user asked to keep. Each item removes the verified provider original before its Paseo record. Unsupported or uncertain items remain. Does not delete worktrees or source files. Do not use for a worker's request or ordinary completion.",
+          "Recovery only, for a live Lead or coordinator on this host, including workers of unrelated Leads. After the user authorizes permanent cleanup, review the archive with list_owned_archived_worker_sessions and specify one full ID or a batch of up to 20 exact archived worker IDs in leaf-first order. Exclude ongoing work, Lead conversations, and IDs the user asked to keep. Each item removes the verified provider original before its Neko Agent record. Unsupported or uncertain items remain. Does not delete worktrees or source files. Do not use for a worker's request or ordinary completion.",
         inputSchema: z
           .object({
             agentId: z.uuid().optional(),
@@ -7498,7 +7539,7 @@ function createToolCatalog(
     "kill_agent",
     {
       title: "Kill agent",
-      description: "Close the agent runtime. Keeps the Paseo history and provider original.",
+      description: "Close the agent runtime. Keeps the Neko Agent history and provider original.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
       },
@@ -7758,7 +7799,7 @@ function createToolCatalog(
     {
       title: "Start workspace script",
       description:
-        "Start one configured workspace script through Paseo's managed workspace-script launcher.",
+        "Start one configured workspace script through Neko Agent's managed workspace-script launcher.",
       inputSchema: {
         workspaceId: z.string().describe("Workspace ID containing the configured script."),
         scriptName: z.string().min(1).describe("Configured paseo.json script name to start."),
@@ -9488,9 +9529,9 @@ function createToolCatalog(
 
   // These adapters accept only single, remote, bounded requests. They never
   // fall through to the generic owner/local confirmation or creation paths.
-  function unavailableLocalReview() {
+  function unavailableLocalReview(reason: string) {
     return new PaseoToolInputError(
-      "This exact local worker request is not available for delegated review. Use the original owner card if needed.",
+      `This exact local worker request is not available for delegated review. ${reason}`,
     );
   }
 
@@ -9514,9 +9555,12 @@ function createToolCatalog(
   ) {
     await agentManager.withProjectLeadLinkSnapshot(async () => {
       const pending = agentManager.getAgent(agentId)?.pendingPermissions.get(requestId);
-      if (!pending) throw unavailableLocalReview();
+      if (!pending)
+        throw unavailableLocalReview(
+          "No matching pending request. Refresh list_pending_permissions before retrying.",
+        );
       const previous = agentManager.getAgent(agentId);
-      if (!previous) throw unavailableLocalReview();
+      if (!previous) throw unavailableLocalReview("Worker session closed.");
       const verified = await reviewedProjectGit(pending, previous, options.workspaceRegistry);
       const target = await reviewTarget(agentId);
       const management = await canManageSessions();
@@ -9526,7 +9570,9 @@ function createToolCatalog(
         target.pendingPermissions.get(requestId) !== pending ||
         agentManager.getAgent(agentId)?.session !== target.session
       )
-        throw unavailableLocalReview();
+        throw unavailableLocalReview(
+          "Review target or session changed. Refresh the worker and pending request.",
+        );
       const response = delegatedToolDecision(
         pending,
         target.currentModeId,
@@ -9534,7 +9580,8 @@ function createToolCatalog(
         verified,
         management,
       );
-      if (!response) throw unavailableLocalReview();
+      if (!response)
+        throw unavailableLocalReview("The live request has no verified action for this decision.");
       await respondToAgentPermission({
         agentManager,
         agentId,
@@ -9720,7 +9767,7 @@ function createToolCatalog(
     {
       title: "Respond to permission",
       description:
-        "Resolve an exact pending request outside normal delegated review. For a worker request within existing owner project delegation, use review_remote_permission, both locally and remotely. Remote review never changes mode or parameters.",
+        "Resolve an exact pending request. Delegated decisions apply once. Persistent permission updates are not applied. For a worker request within existing owner project delegation, use review_remote_permission, both locally and remotely. Remote review never changes mode or parameters.",
       inputSchema: {
         serverId: z.string().min(1).optional().describe("Host that owns this request."),
         agentId: AGENT_ID_INPUT_SCHEMA,
@@ -9729,21 +9776,47 @@ function createToolCatalog(
       },
       outputSchema: {
         success: z.boolean(),
+        persistentPermissionsApplied: z.literal(false).optional(),
       },
     },
     async ({ serverId, agentId: requestedAgentId, requestId, response }) => {
+      const once =
+        access.bound && response.behavior === "allow" && response.updatedPermissions !== undefined;
+      if (once && response.behavior === "allow") {
+        const { updatedPermissions: _persistent, ...decision } = response;
+        response = decision;
+      }
       if (serverId !== undefined && serverId !== options.serverId) {
-        return hostResolver.use(serverId, (host) => {
+        const result = await hostResolver.use(serverId, (host) => {
           if (!host.reviewPermission)
             throw new PaseoToolInputError("Remote review is unavailable.");
           return host.reviewPermission({ agentId: requestedAgentId, requestId, response }, {});
         });
+        return once &&
+          !result.isError &&
+          typeof result.structuredContent === "object" &&
+          result.structuredContent !== null
+          ? {
+              ...result,
+              structuredContent: {
+                ...result.structuredContent,
+                persistentPermissionsApplied: false,
+              },
+            }
+          : result;
       }
       const agentId = await resolveToolAgentId(requestedAgentId);
       if (access.bound) {
-        if (Object.keys(response).some((key) => key !== "behavior")) throw unavailableLocalReview();
+        if (Object.keys(response).some((key) => key !== "behavior"))
+          throw unavailableLocalReview("Only an unchanged one-time decision can be delegated.");
         await reviewLocalPermission(agentId, requestId, response.behavior);
-        return { content: [], structuredContent: { success: true } };
+        return {
+          content: [],
+          structuredContent: {
+            success: true,
+            ...(once ? { persistentPermissionsApplied: false } : {}),
+          },
+        };
       }
       await callerPolicy.assertDescendant({ agentId }, "respond to permissions for");
       await respondToAgentPermission({

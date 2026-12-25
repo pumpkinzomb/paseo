@@ -4,6 +4,8 @@ Neko Agent is a desktop and mobile app for monitoring and controlling your local
 
 **Supported agents:** Claude Code, Codex, GitHub Copilot, OpenCode, Pi, Antigravity, and Muse Code.
 
+For disposable macOS validation of committed HEAD in a separate copy, use `pnpm verify:scratch <command> [args...]`. It removes the entire copy on success or failure and retries interrupted cleanup on subsequent builds. Keep edits and release evidence outside it. Never put validation clones in `.dev` or link durable worktrees to temporary Git directories.
+
 ## Repository map
 
 This is a pnpm workspace monorepo:

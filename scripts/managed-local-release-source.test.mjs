@@ -168,3 +168,46 @@ test("a killed producer is reclaimed on retry, while busy, replaced and unknown 
   await retry(false);
   assert.deepEqual(await fs.readdir(root), [path.basename(unknown)]);
 });
+
+test("disposable verification isolates HEAD and cleans failed checks with read-only app caches", async (t) => {
+  const { verifyInScratch } = await import("./verify-in-scratch.mjs");
+  const repo = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "verify-source-")));
+  t.after(() => fs.rm(repo, { recursive: true, force: true }));
+  const root = path.join(repo, "scratch");
+  const git = (...args) => execFileSync("git", args, { cwd: repo });
+  git("init", "-q");
+  await fs.writeFile(path.join(repo, "sample"), "committed");
+  git("add", "sample");
+  git(
+    "-c",
+    "user.name=test",
+    "-c",
+    "user.email=test@example.com",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-qm",
+    "test",
+  );
+  await fs.writeFile(path.join(repo, "sample"), "dirty");
+  for (const code of [0, 17]) {
+    const run = verifyInScratch(
+      repo,
+      process.execPath,
+      [
+        "-e",
+        `
+ const fs=require('fs');
+ if(fs.readFileSync("sample","utf8")!=="committed"||fs.existsSync(".git/objects/info/alternates")) process.exit(99);
+ fs.mkdirSync("test.app"); fs.writeFileSync("test.app/CodeResources","cache");
+ fs.symlinkSync(${JSON.stringify(repo)},"original");
+ fs.chmodSync("test.app",0o555); process.exit(${code});`,
+      ],
+      { root, busy: async () => false },
+    );
+    if (code) await assert.rejects(run, { status: code });
+    else await run;
+    assert.deepEqual(await fs.readdir(root), []);
+    assert.equal(await fs.readFile(path.join(repo, "sample"), "utf8"), "dirty");
+  }
+});

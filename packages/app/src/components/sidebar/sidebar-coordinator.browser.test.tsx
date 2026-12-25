@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   hosts: [{ serverId: "home", label: "Mac" }],
   storage: new Map<string, string>(),
   notify: vi.fn(),
+  fetchAgentTimeline: vi.fn(),
   saved: null as string | null,
   connected: true,
   google: vi.fn(),
@@ -62,7 +63,10 @@ vi.mock("@/runtime/host-runtime", () => ({
 }));
 vi.mock("@/stores/session-store", () => ({
   selectAgentTurnPresentation: vi.fn(),
-  useSessionStore: (select: (input: unknown) => unknown) => select({ sessions: state.sessions }),
+  useSessionStore: Object.assign(
+    (select: (input: unknown) => unknown) => select({ sessions: state.sessions }),
+    { getState: () => ({ sessions: state.sessions, agentLastActivity: new Map() }) },
+  ),
 }));
 vi.mock("@/default-assistant/conversation", () => ({ cacheAssistantConversation: vi.fn() }));
 vi.mock("@/default-assistant/conversation-navigation", () => ({
@@ -166,6 +170,10 @@ function mount() {
 beforeEach(() => {
   vi.stubGlobal("React", React);
   state.storage.clear();
+  state.fetchAgentTimeline.mockImplementation(async (agentId: string) => ({
+    agentId,
+    entries: [],
+  }));
   state.sessions = {};
   state.offline.clear();
   state.hosts = [{ serverId: "home", label: "Mac" }];
@@ -181,6 +189,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -552,4 +561,42 @@ it("routes a new event to the chosen calendar and confirms deletion", async () =
   await waitFor(() =>
     expect(state.google).toHaveBeenCalledWith({ action: "delete", calendar, version }),
   );
+});
+
+it("starts on a fresh pin without opening settings, follows handoff and notifies without leaking text", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 25, 10, 0));
+  state.notify.mockResolvedValue(true);
+  state.fetchAgentTimeline.mockImplementation(async (agentId: string) => ({
+    agentId,
+    entries:
+      agentId === "second"
+        ? [
+            {
+              seqStart: 1,
+              timestamp: new Date().toISOString(),
+              item: { type: "user_message", text: "오늘 오전 10시 10분 네코 회의" },
+            },
+          ]
+        : [],
+  }));
+  const background = () =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CoordinatorReminders />
+      </QueryClientProvider>,
+    );
+  const view = background();
+  await waitFor(() => expect(state.notify).toHaveBeenCalledTimes(1));
+  expect(state.notify.mock.calls[0]?.[0].body).toContain("defaultAssistant.soonCount");
+  expect(state.notify.mock.calls[0]?.[0].body).toContain("defaultAssistant.taskCount");
+  expect(state.google).not.toHaveBeenCalled();
+  expect(state.mac).not.toHaveBeenCalled();
+  expect(JSON.stringify([...state.storage])).not.toContain("네코 회의");
+  view.unmount();
+  background();
+  await waitFor(() =>
+    expect(state.getDefaultAssistantConversation.mock.calls.length).toBeGreaterThanOrEqual(4),
+  );
+  expect(state.notify).toHaveBeenCalledTimes(1);
 });

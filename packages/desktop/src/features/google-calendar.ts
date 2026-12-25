@@ -6,6 +6,7 @@ import { z } from "zod";
 import { calendarArgs, calendarEdit } from "./calendar-brief.js";
 import {
   accountSchema,
+  primaryForNewAccount,
   editScope,
   writeEvent,
   calendars,
@@ -116,6 +117,7 @@ async function session(state: State) {
       url.searchParams.set("prompt", "select_account consent");
       await shell.openExternal(url.href);
       await flow.completion;
+      return pending;
     } finally {
       flow.cancel();
     }
@@ -142,6 +144,7 @@ async function session(state: State) {
 async function run(input: unknown) {
   const state = await load();
   const failed: string[] = [];
+  let addedPrimary: string | undefined;
   const mutation = calendarEdit.safeParse(input);
   if (mutation.success) {
     const s = await session(state);
@@ -165,7 +168,9 @@ async function run(input: unknown) {
         .object({ installed: client })
         .parse(JSON.parse(await readFile(location, "utf8"))).installed;
     }
-    await (await session(state)).connect(input === "add-edit");
+    const previous = new Set(state.accounts.map((a) => a.name));
+    const added = await (await session(state)).connect(input === "add-edit");
+    addedPrimary = primaryForNewAccount(previous, added);
   } else if (
     typeof input === "object" &&
     input &&
@@ -201,6 +206,7 @@ async function run(input: unknown) {
     status: "ready",
     accounts: state.accounts.map((a) => a.name),
     failed,
+    addedPrimary,
     calendars: state.accounts.flatMap(options),
   };
 }

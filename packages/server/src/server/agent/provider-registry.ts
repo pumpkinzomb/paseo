@@ -449,6 +449,9 @@ function bindRuntimeControls(inner: AgentSession) {
     runManagedCompaction: inner.runManagedCompaction?.bind(inner),
     canRunAutomaticCompaction: inner.canRunAutomaticCompaction?.bind(inner),
     hasPendingWakeup: inner.hasPendingWakeup?.bind(inner),
+    externalMcpNames: inner.externalMcpNames?.bind(inner),
+    refreshMcp: inner.refreshMcp?.bind(inner),
+    inspectMcp: inner.inspectMcp?.bind(inner),
     listCommands: inner.listCommands?.bind(inner),
   };
 }

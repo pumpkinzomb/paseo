@@ -2,7 +2,11 @@ import { inheritsProjectReview, projectReviewLabels } from "../project-worker-de
 import { expect, test } from "vitest";
 import type { AgentPermissionRequest } from "../agent-sdk-types.js";
 import { markBoundedCodexProjectPlan } from "../runtime-mcp-config.js";
-import { createProjectToolAccess, delegatedToolDecision } from "./project-tool-access.js";
+import {
+  createProjectToolAccess,
+  delegatedToolDecision,
+  ownsArchiveDescendant,
+} from "./project-tool-access.js";
 
 function fixture() {
   const agent = {
@@ -121,4 +125,26 @@ test("only an automatic parent passes the project reviewer preference", () => {
       labels: { "paseo.project-auto-review": "true" },
     }),
   ).toBe(true);
+});
+
+test("remote archive follows stored links, distinguishes hosts and stops at cycles", async () => {
+  const parent = (agentId: string, serverId = "local") => ({
+    "paseo.parent-agent-id": agentId,
+    "paseo.parent-server-id": serverId,
+  });
+  const child = { id: "child", labels: parent("mid") };
+  let labels = parent("lead", "book");
+  const deps = {
+    serverId: "local",
+    agentManager: { getAgent: () => undefined },
+    agentStorage: {
+      get: async (id: string) => (id === "mid" ? { labels, archivedAt: "yesterday" } : undefined),
+    },
+  } as unknown as Parameters<typeof ownsArchiveDescendant>[0];
+  const check = (serverId: string) =>
+    ownsArchiveDescendant(deps, { serverId, agentId: "lead" }, child);
+  expect(await check("book")).toBe(true);
+  expect(await check("other")).toBe(false);
+  labels = parent("child");
+  expect(await check("book")).toBe(false);
 });

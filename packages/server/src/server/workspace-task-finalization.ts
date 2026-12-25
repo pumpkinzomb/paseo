@@ -1,3 +1,4 @@
+import { taskIntegrationRef } from "../utils/worktree-base-ref.js";
 import { inspectTaskArtifacts } from "@getpaseo/plugin/server";
 import { outputSnapshot, verifiedNodeCache } from "./task-output-review.js";
 import { viteOutput } from "./task-vite-output.js";
@@ -973,7 +974,7 @@ export class WorkspaceTaskFinalizer {
           source.cwd,
           "ls-tree",
           "--name-only",
-          "refs/heads/main",
+          await taskIntegrationRef(source.cwd),
           "--",
           "scripts/prepare-managed-local-release.mjs",
         ))
@@ -991,7 +992,12 @@ export class WorkspaceTaskFinalizer {
   private async integrationRevision(source: PersistedWorkspaceRecord) {
     return (
       (await this.releaseRevision(source)) ??
-      (await git(source.cwd, "rev-parse", "--verify", "refs/heads/main^{commit}"))
+      (await git(
+        source.cwd,
+        "rev-parse",
+        "--verify",
+        (await taskIntegrationRef(source.cwd)) + "^{commit}",
+      ))
     );
   }
 
@@ -999,9 +1005,13 @@ export class WorkspaceTaskFinalizer {
     const source = await this.record(task.sourceWorkspaceId);
     if (source.archivedAt || (await repository(source)) !== task.repository)
       throw new Error("Retained source identity changed");
-    if ((await git(source.cwd, "branch", "--show-current")) !== "main")
-      throw new Error("Retained source must be on local main");
-    await git(source.cwd, "merge-base", "--is-ancestor", task.headSha, "refs/heads/main");
+    const integration = await taskIntegrationRef(source.cwd);
+    if (
+      integration === "refs/heads/" + task.branch ||
+      (await git(source.cwd, "symbolic-ref", "HEAD")) !== integration
+    )
+      throw new Error("Retained source must be on the local integration branch " + integration);
+    await git(source.cwd, "merge-base", "--is-ancestor", task.headSha, integration);
     const applied = await this.integrationRevision(source);
     if (applied !== task.appliedRevision) throw new Error("Applied release changed; inspect again");
     await git(source.cwd, "merge-base", "--is-ancestor", task.headSha, applied);
@@ -1710,6 +1720,7 @@ export class WorkspaceTaskFinalizer {
       (await realpath(record.worktreeRoot)) !== record.worktreeRoot
     )
       throw new Error("Task reminder scope changed");
+    const integration = await taskIntegrationRef(source.cwd);
     const worktrees = await git(source.cwd, "worktree", "list", "--porcelain");
     if (!worktrees.split("\n").includes(`worktree ${record.worktreeRoot}`))
       throw new Error("Task reminder scope changed");
@@ -1720,10 +1731,10 @@ export class WorkspaceTaskFinalizer {
       (await repository(record)) !== evidence.repository ||
       (await git(record.worktreeRoot, "rev-parse", "HEAD")) !== evidence.headSha ||
       (await git(record.worktreeRoot, "branch", "--show-current")) !== record.branch ||
-      (await git(source.cwd, "branch", "--show-current")) !== "main"
+      (await git(source.cwd, "symbolic-ref", "HEAD")) !== integration
     )
       throw new Error("Task reminder scope changed");
-    await git(source.cwd, "merge-base", "--is-ancestor", evidence.headSha, "refs/heads/main");
+    await git(source.cwd, "merge-base", "--is-ancestor", evidence.headSha, integration);
     if (applied !== null)
       await git(source.cwd, "merge-base", "--is-ancestor", evidence.headSha, applied);
   }

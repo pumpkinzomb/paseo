@@ -4553,7 +4553,7 @@ export class VoiceAssistantWebSocketServer {
                 messageId: assignmentId,
                 text: `${prompt}
 
-[Paseo assignment ${assignmentId}] When starting or reusing a local worker specifically for this assignment, include managementAssignmentId "${assignmentId}" in create_agent or send_agent_prompt. For unrelated work omit it. This does not grant permissions.`,
+[Neko Agent assignment ${assignmentId}] When starting or reusing a local worker specifically for this assignment, include managementAssignmentId "${assignmentId}" in create_agent or send_agent_prompt. For unrelated work omit it. This does not grant permissions.`,
                 source: {
                   kind: "agent-message",
                   agentId: proof.managerAgentId,

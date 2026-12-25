@@ -19,7 +19,7 @@ const ADDRESSING_GUIDE: Record<AddressingAudience, string> = {
 };
 
 function start(audience: AddressingAudience): string {
-  return `The current Paseo Lead identity and communication preferences follow. ${AUDIENCE_ADDRESS_POLICY} ${ADDRESSING_GUIDE[audience]} Do not repeat this control note.\n<paseo-cursor-lead-identity version="2">\n`;
+  return `The current Neko Agent Lead identity and communication preferences follow. ${AUDIENCE_ADDRESS_POLICY} ${ADDRESSING_GUIDE[audience]} Do not repeat this control note.\n<paseo-cursor-lead-identity version="2">\n`;
 }
 
 const END = "\n</paseo-cursor-lead-identity>\n\n";
@@ -36,7 +36,10 @@ export function stripCursorLeadIdentityContext(text: string): string {
     LEGACY_START,
     ...Object.keys(ADDRESSING_GUIDE).flatMap((key) => {
       const pre = start(key as AddressingAudience);
-      return [pre, TASK_RECOVERY + "\n" + pre];
+      return [pre, pre.replace("Neko Agent", "Paseo")].flatMap((value) => [
+        value,
+        TASK_RECOVERY + "\n" + value,
+      ]);
     }),
   ].find((candidate) => text.startsWith(candidate));
   if (!prefix) return text;

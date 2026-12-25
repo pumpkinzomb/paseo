@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  primaryForNewAccount,
   writeEvent,
   calendars,
   schedule,
@@ -16,6 +17,12 @@ const a = {
     { id: "ignored", summary: "Other" },
   ],
 };
+it("selects only the new account primary and preserves choices on reauthentication", () => {
+  const account = { ...a, name: "ignored" };
+  expect(primaryForNewAccount(new Set(), account)).toBe(options(account)[1]?.id);
+  expect(primaryForNewAccount(new Set(["ignored"]), account)).toBeUndefined();
+  expect(primaryForNewAccount(new Set(), a)).toBeUndefined();
+});
 const b = { ...a, name: "work" };
 const ids = [a, b].map((account) => options(account)[0]!.id);
 const now = new Date("2026-03-10T09:00:00Z");

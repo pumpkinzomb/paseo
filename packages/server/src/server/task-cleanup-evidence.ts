@@ -1,3 +1,4 @@
+import { taskIntegrationRef } from "../utils/worktree-base-ref.js";
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
@@ -67,7 +68,7 @@ export async function retainedTaskConfig(root: string, signal?: AbortSignal) {
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1048576 || stat.mode & 0o111) return;
     const blob = await read("hash-object", "--no-filters", "--", "paseo.json");
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(blob)) return;
-    const main = "refs/heads/main";
+    const main = await taskIntegrationRef(root);
     if (
       (await read("ls-tree", main, "--", "paseo.json")) ===
       "100644 blob " + blob + "\tpaseo.json"

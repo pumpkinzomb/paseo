@@ -120,6 +120,9 @@ export class OpenCodeV2Session implements AgentSession {
   );
   private connection: V2Connection;
   private info: SessionInfo;
+  externalMcpNames() {
+    return Object.keys(this.config.mcpServers ?? {});
+  }
   private readonly config: AgentSessionConfig;
   private readonly logger: Logger;
   private readonly persist: boolean;

@@ -225,6 +225,51 @@ const PersistedWorkspaceRecordSchema = z.object({
 export type PersistedProjectRecord = z.infer<typeof PersistedProjectRecordSchema>;
 export type PersistedWorkspaceRecord = z.infer<typeof PersistedWorkspaceRecordSchema>;
 
+// Creation provenance is not ownership of a checkout or its session history.
+export function isRegisteredProjectRoot(
+  w: PersistedWorkspaceRecord,
+  project?: PersistedProjectRecord | null,
+) {
+  return (
+    !!project &&
+    w.projectId === project.projectId &&
+    w.kind !== "worktree" &&
+    !w.isPaseoOwnedWorktree &&
+    w.cwd === project.rootPath &&
+    (w.worktreeRoot ?? w.cwd) === project.rootPath
+  );
+}
+
+export function canHostProjectLead(
+  w: PersistedWorkspaceRecord | null | undefined,
+  project?: PersistedProjectRecord | null,
+): w is PersistedWorkspaceRecord {
+  if (!w || w.archivedAt || w.background || w.untrustedSource || project?.archivedAt) return false;
+  if (isRegisteredProjectRoot(w, project)) return true;
+  return w.workspacePurpose !== "task" && w.workspacePurpose !== "preparation";
+}
+
+export function sessionDeletionScope(
+  rootId: string,
+  workspaces: PersistedWorkspaceRecord[],
+  projects: PersistedProjectRecord[],
+) {
+  const byProject = new Map(projects.map((p) => [p.projectId, p]));
+  const ids = new Set([rootId]);
+  for (let size = -1; size !== ids.size; ) {
+    size = ids.size;
+    for (const w of workspaces) {
+      if (!w.parentWorkspaceId || !ids.has(w.parentWorkspaceId)) continue;
+      if (w.projectId && isRegisteredProjectRoot(w, byProject.get(w.projectId))) continue;
+      ids.add(w.workspaceId);
+    }
+  }
+  const root = workspaces.find((w) => w.workspaceId === rootId);
+  if (root?.parentWorkspaceId && ids.has(root.parentWorkspaceId))
+    throw new Error("Invalid cyclic session group relationship. No session was removed.");
+  return [...ids].sort();
+}
+
 export interface WorkspaceMutation {
   kind: "upsert" | "archive" | "remove";
   workspaceId: string;

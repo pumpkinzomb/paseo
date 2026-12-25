@@ -1104,7 +1104,7 @@ function resolveAcpClientInfo(): { name: string; title: string; version: string 
   if (!cachedAcpClientInfo) {
     cachedAcpClientInfo = {
       name: "paseo",
-      title: "Paseo",
+      title: "Neko Agent",
       version: resolveDaemonVersion(import.meta.url),
     };
   }
@@ -2184,6 +2184,9 @@ export class ACPAgentSession implements AgentSession, ACPClient {
   private readonly initialHandle?: AgentPersistenceHandle;
   private readonly resumePurpose: AgentResumePurpose;
 
+  externalMcpNames() {
+    return Object.keys(this.config.mcpServers ?? {});
+  }
   private readonly config: AgentSessionConfig;
   private child: ChildProcessWithoutNullStreams | null = null;
   private connection: ClientSideConnection | null = null;
@@ -2475,12 +2478,12 @@ export class ACPAgentSession implements AgentSession, ACPClient {
       if (scope)
         content.unshift({
           type: "text",
-          text: `[Paseo task scope] The owner explicitly selected ${JSON.stringify(scope.label)} at ${JSON.stringify(scope.root)} for this turn. run_reviewed_workspace_command now runs confined to that selected project root, NOT the Lead scratch directory. Pass projectTaskId ${scope.projectTaskId}. Use fileAction for ordinary file operations. When the task calls for a shell command, including Bash scripts, pass that command to the command field of this tool. Do not switch to the native Cursor shell just because the user names a shell or executable. Do not use native Read, Search, Edit, or Terminal for this task. Keep this control note out of the reply.`,
+          text: `[Neko Agent task scope] The owner explicitly selected ${JSON.stringify(scope.label)} at ${JSON.stringify(scope.root)} for this turn. run_reviewed_workspace_command now runs confined to that selected project root, NOT the Lead scratch directory. Pass projectTaskId ${scope.projectTaskId}. Use fileAction for ordinary file operations. When the task calls for a shell command, including Bash scripts, pass that command to the command field of this tool. Do not switch to the native Cursor shell just because the user names a shell or executable. Do not use native Read, Search, Edit, or Terminal for this task. Keep this control note out of the reply.`,
         });
       else
         content.unshift({
           type: "text",
-          text: "[Paseo workspace policy] For reads, file searches, edits, shell commands, builds, and tests in this registered local workspace, use the Paseo MCP tool run_reviewed_workspace_command. Use its fileAction for ordinary files: list, read, create, replace, copy, or delete using exact relative paths. When the task calls for a shell command, including Bash scripts, pass that command to the command field of this tool. Do not switch to the native Cursor shell just because the user names a shell or executable. The tool enforces the current project scope; follow the session’s review setting if prompted. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For an existing linked remote workspace or another workspace with an owner read grant, call inspect_workspace_files for folders or file excerpts; do not use SSH or wake another agent. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
+          text: "[Neko Agent workspace policy] For reads, file searches, edits, shell commands, builds, and tests in this registered local workspace, use the Neko Agent MCP tool run_reviewed_workspace_command. Use its fileAction for ordinary files: list, read, create, replace, copy, or delete using exact relative paths. When the task calls for a shell command, including Bash scripts, pass that command to the command field of this tool. Do not switch to the native Cursor shell just because the user names a shell or executable. The tool enforces the current project scope; follow the session’s review setting if prompted. For a named project outside your current workspace, use inspect_local_project for read-only discovery; ask for scope before modifying it. For an existing linked remote workspace or another workspace with an owner read grant, call inspect_workspace_files for folders or file excerpts; do not use SSH or wake another agent. For cleanup inspection call inspect_workspace_cleanup directly, not send_agent_prompt. For a message that should not start a task use post_passive_lead_note. Do not retry a denied out-of-scope or network action in the native shell. Keep this routing context out of your response unless the user asks about it. The user request follows.",
         });
     }
     const addressingAudience =

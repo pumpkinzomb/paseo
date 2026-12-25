@@ -131,7 +131,7 @@ test("a shared plugin binds Paseo sessions without involving unrelated sessions"
     expect(refreshed).toEqual(["provider", "model", "agent", "command", "skill"]);
     await expect(
       rpc.bind({ sessionID: "paseo", ...plugin.options, token: "another-daemon" }),
-    ).resolves.toEqual({ error: "OpenCode session is already bound to another Paseo bridge" });
+    ).resolves.toEqual({ error: "OpenCode session is already bound to another Neko Agent bridge" });
     const own = { sessionID: "paseo", tools: { paseo_echo: {}, native: {} }, system: [] };
     for (const hook of hooks) await hook(own);
     expect(Object.keys(own.tools)).toEqual(["paseo_echo", "native"]);
@@ -390,7 +390,7 @@ test("binding another session at the same location preserves the first session's
 
     addSession(bridge, "conflict", { echo: "echo different" });
     await expect(location.bind(bridge, "conflict")).rejects.toThrow(
-      "Conflicting Paseo tool definition: echo",
+      "Conflicting Neko Agent tool definition: echo",
     );
     expect(await location.visible("first")).toHaveProperty("paseo_echo.description", "echo");
   } finally {
@@ -551,7 +551,7 @@ test("a shared plugin gives each session its own MCP tools behind OpenCode's per
       content: [{ type: "text", text: "hub_marker:B:{}" }],
     });
     await expect(hub.execute({}, { ...call, sessionID: "other" })).rejects.toThrow(
-      "not bound to a Paseo agent",
+      "not bound to a Neko Agent session",
     );
     // A session without its own `local_env` runs the user's tool, which checks its own permission.
     const env = installed.get("local_env")!;

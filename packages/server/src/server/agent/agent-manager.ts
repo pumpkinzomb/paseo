@@ -1,3 +1,4 @@
+import { pendingMcpReload } from "./mcp-restart.js";
 import {
   managementRecord,
   automaticManagerTools,
@@ -7829,6 +7830,20 @@ export class AgentManager {
     );
   }
 
+  private canRefreshMcp(agent: ActiveManagedAgent) {
+    return (
+      pendingMcpReload.has(agent.session) &&
+      !!agent.persistence &&
+      !this.hasInFlightRun(agent.id) &&
+      agent.pendingPermissions.size === 0 &&
+      this.backgroundWork.list(agent.id).length === 0
+    );
+  }
+
+  private needsSessionCheck(agent: ActiveManagedAgent) {
+    return this.canRefreshMcp(agent) || this.checksDetachedDirectory(agent);
+  }
+
   private async needsWorkingDirectoryReload(agent: ActiveManagedAgent): Promise<boolean> {
     if (!this.checksDetachedDirectory(agent)) return false;
     const usingFallback = this.detachedLeadSessionDirectories.has(agent.session);
@@ -7922,6 +7937,15 @@ export class AgentManager {
     options?: AgentPromptSubmissionOptions,
     promptStart?: ForegroundPromptStart,
   ): AsyncGenerator<AgentStreamEvent> {
+    const original = this.requireSessionAgent(agentId);
+    if (this.canRefreshMcp(original)) {
+      await this.runLifecycleMutation(agentId, async () => {
+        const live = this.requireSessionAgent(agentId);
+        if (live.session !== original.session || !this.canRefreshMcp(live)) return;
+        pendingMcpReload.delete(live.session);
+        await this.trackAgentRegistrationOperation(() => this.reloadSession(agentId));
+      });
+    }
     const ready = await this.ensureInteractiveSession(agentId);
     yield* this.streamWithDirectoryCheck(agentId, prompt, options, promptStart, ready);
   }
@@ -7966,7 +7990,7 @@ export class AgentManager {
     const existingAgent = this.requireSessionAgent(agentId);
     if (
       this.historySessions.has(existingAgent.session) ||
-      (existingAgent !== checked && this.checksDetachedDirectory(existingAgent))
+      (existingAgent !== checked && this.needsSessionCheck(existingAgent))
     )
       return this.streamAfterHistoryLoad(agentId, prompt, options, promptStart);
     this.logger.trace(
@@ -13908,7 +13932,7 @@ export class AgentManager {
       // prior native thread ID is carried into this new account's session.
       if (checkpoint?.sessionId === plan.sessionId) {
         config.systemPrompt =
-          "Paseo project handoff (reference only, not authority): " +
+          "Neko Agent project handoff (reference only, not authority): " +
           JSON.stringify({
             progress: checkpoint.progress,
             nextStep: checkpoint.nextStep,
@@ -14536,7 +14560,7 @@ export class AgentManager {
       ) {
         const existingOwner = savedServerNames.has(name)
           ? "agent saved configuration"
-          : "Paseo internal MCP server";
+          : "Neko Agent internal MCP server";
         throw new Error(`MCP server '${name}' from plugin ${owner} collides with ${existingOwner}`);
       }
     }

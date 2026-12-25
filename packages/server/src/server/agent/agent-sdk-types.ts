@@ -980,6 +980,9 @@ export interface ProjectRetrospectiveProposal {
 }
 
 export interface AgentSession {
+  externalMcpNames?(): string[];
+  inspectMcp?(server: string): Promise<import("./mcp-restart.js").McpRefresh>;
+  refreshMcp?(server: string): Promise<import("./mcp-restart.js").McpRefresh>;
   /** Prepare a verified native continuation without submitting a prompt or closing the source. */
   prepareManagedLead?(): Promise<AgentSession | null>;
   currentReviewedOwnerProjectEdit?(): ReviewedOwnerProjectEditScope | null;

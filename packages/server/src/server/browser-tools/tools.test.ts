@@ -93,7 +93,7 @@ class BrowserToolHarness {
 }
 
 test("explicit preview is dispatched from this Lead workspace without copying an isolated tab", async () => {
-  const harness = new BrowserToolHarness();
+  const harness = new BrowserToolHarness(undefined, "agent-1", true);
   harness.broker.setResponse(newTabPayload());
   const input = { previewAddress: "@mini http://localhost:3170/" };
   await harness.execute("browser_new_tab", input);
@@ -111,10 +111,11 @@ test("explicit preview is dispatched from this Lead workspace without copying an
 });
 
 test("legacy new-tab url opens an explicit preview in the conversation workspace", async () => {
-  const harness = new BrowserToolHarness();
+  const harness = new BrowserToolHarness(undefined, "agent-1", true);
   harness.broker.setResponse(newTabPayload());
   for (const url of ["@mini:3170", "@Mac mini:3170", "@Mac mini http://localhost:3170/"]) {
     await harness.execute("browser_new_tab", { url });
+    expect(harness.broker.calls.at(-1)?.agentBrowserIsolation).toBeUndefined();
     expect(harness.broker.calls.at(-1)).toMatchObject({
       agentId: "agent-1",
       workspaceId: "wks_workspace_a",
@@ -941,8 +942,20 @@ describe("registerBrowserTools", () => {
     expect(JSON.stringify(response.content)).toContain("Right panel selected.");
   });
 
-  test("uses the shared profile by default and keeps explicit agent sessions private", async () => {
+  test("keeps agent checks hidden unless a shared tab is explicitly requested", async () => {
     const h = new BrowserToolHarness(undefined, "agent-1", true);
+    const url = "https://example.com";
+    await h.execute("browser_new_tab", { url });
+    await h.execute("browser_new_tab", { profile: "shared", url });
+    await h.execute("browser_new_tab", { browserHostId: "desktop" });
+    expect(h.broker.calls.map((call) => call.agentBrowserIsolation)).toEqual([
+      true,
+      undefined,
+      true,
+    ]);
+  });
+  test("keeps the workspace default for clients without agent preference and isolates explicit agent tabs", async () => {
+    const h = new BrowserToolHarness();
     await h.execute("browser_new_tab", { url: "https://example.com" });
     expect(h.broker.calls[0]?.agentBrowserIsolation).toBeUndefined();
     await h.execute("browser_new_tab", { url: "https://example.com", profile: "agent" });

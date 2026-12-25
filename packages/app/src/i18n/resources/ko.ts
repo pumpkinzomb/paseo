@@ -4908,14 +4908,14 @@ export const ko: TranslationResources = {
       "개인 기억이 꺼져 있어 관심사에 맞는 공개 공고 검색이 중단돼 있어요. 아래 개인 기억에서 켤 수 있어요.",
     reminderSetup: "캘린더를 선택하거나 ‘대화에서 약속 찾기’를 켜면 자동 알림을 받을 수 있어요.",
     reminderInfo:
-      "앱 실행 중 5분마다 확인해요. 오전 8시부터 정오 사이에 오늘 일정과 약속을 한 번, 일정 시작 15분 전에는 임박한 건수만 알려드려요.",
+      "앱 실행 중 5분마다 확인해요. 오전 8시부터 오후 8시 사이에 하루 한 번 요약하고, 오후 5시 이후엔 남은 약속을 한 번 더 확인해요. 시간 지정 일정은 시작 15분 전에 알려드려요.",
     reminderOn: "아침 요약과 일정 알림 켜기",
     reminderOff: "아침 요약과 일정 알림 끄기",
     reminderStatus: "마지막 확인 {{last}} · 다음 확인 예정 {{next}}",
     reminderPending:
       "자동 확인 대기 중이에요. 계속되면 코디네이터 연결과 기기 저장 공간을 확인하세요.",
     todayCount: "오늘 일정 {{total}}건",
-    taskCount: "오늘까지 약속 {{total}}건",
+    taskCount: "오늘까지 남은 약속 {{total}}건",
     pendingMailCount: "메일 대기 {{total}}건",
     activeTeamCount: "진행 중 {{total}}팀",
     approvalCount: "승인 대기 {{total}}건",
@@ -4968,7 +4968,7 @@ export const ko: TranslationResources = {
     googleRemove: "이 기기에서 연결 해제",
     googleConfirm: "다시 눌러 계정 연결 해제",
     googleSetup:
-      "처음 한 번 Google Calendar API를 켠 데스크톱 앱용 OAuth JSON을 선택하세요. 계정은 이 기기에 저장되고 선택한 일정만 읽어요.",
+      "처음 한 번 Google Calendar API를 켠 데스크톱 앱용 OAuth JSON을 선택하세요. 새 계정의 기본 캘린더가 자동 선택돼요. 선택은 언제든 바꿀 수 있어요.",
     googleCalendarError: "Google 계정 추가로 다시 연결하거나 Calendar API 설정을 확인하세요.",
     calendarScope:
       "이 Mac의 캘린더 앱에서 Google·iCloud 계정을 추가하세요. macOS는 전체 접근을 요청하지만 선택한 캘린더에서 직접 저장한 변경만 적용해요.",

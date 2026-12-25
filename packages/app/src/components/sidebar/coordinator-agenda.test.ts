@@ -1,5 +1,12 @@
 import { expect, it, vi } from "vitest";
-import { commitments, organizeEvents, readCommitments, relatedTasks } from "./coordinator-agenda";
+import {
+  appointmentTime,
+  readAgendaPrefs,
+  commitments,
+  organizeEvents,
+  readCommitments,
+  relatedTasks,
+} from "./coordinator-agenda";
 const now = new Date(2026, 11, 31, 10).getTime();
 const item = (id: string, text: string, delta = 0) => ({
   id,
@@ -63,12 +70,23 @@ it("limits stored history to the correct segments and filters tool and relayed m
     { fetchAgentTimeline: vi.fn().mockImplementation(fetchAgentTimeline) },
     conversation,
   );
-  expect(result.partial).toBe(true);
-  expect(result.messages).toHaveLength(3);
-  expect(fetchAgentTimeline).toHaveBeenCalledTimes(3);
+  expect(result.partial).toBe(false);
+  expect(result.messages).toHaveLength(4);
+  const archived = await readCommitments(
+    {
+      fetchAgentTimeline: vi.fn().mockImplementation(async (agentId: string) => ({
+        ...(await fetchAgentTimeline(agentId)),
+        agent: { archivedAt: agentId === "a" ? "yesterday" : null },
+      })),
+    },
+    conversation,
+  );
+  expect(archived.partial).toBe(true);
+  expect(archived.messages).toHaveLength(3);
+  expect(fetchAgentTimeline).toHaveBeenCalledTimes(8);
   expect(fetchAgentTimeline).toHaveBeenCalledWith(
     "b",
-    expect.objectContaining({ storedOnly: true, limit: 120 }),
+    expect.objectContaining({ storedOnly: true, limit: 240 }),
   );
 });
 it("deduplicates shared occurrences, preserves distinct meetings and flags only actual time conflicts", () => {
@@ -122,4 +140,29 @@ it("keeps the editable copy when the same event is synced from two calendars", (
     expect(result).toHaveLength(1);
     expect(result[0]).toMatchObject({ version: "revision", calendar: "second" });
   }
+});
+
+it("starts without any record and respects saved exclusions", () => {
+  expect(readAgendaPrefs(null)).toMatchObject({
+    history: true,
+    overview: true,
+    reminders: true,
+    google: [],
+    calendars: [],
+  });
+  const off = { history: false, overview: false, reminders: false, calendars: [], done: [] };
+  expect(readAgendaPrefs(JSON.stringify(off))).toMatchObject(off);
+  expect(() => readAgendaPrefs("broken")).toThrow();
+});
+it("recognizes timed meetings and retains unresolved work for three days", () => {
+  const tasks = commitments(
+    [item("m", "오늘 오후 3시 반 네코 회의"), item("t", "오늘까지 문서 확인할게", -2 * 86400000)],
+    [],
+    now,
+  );
+  expect(tasks.map((x) => x.id)).toEqual(["t", "m"]);
+  expect(appointmentTime(tasks[1]!.text, tasks[1]!.due)).toBe(
+    new Date(2026, 11, 31, 15, 30).getTime(),
+  );
+  expect(appointmentTime("25:90", "2026-12-31")).toBeUndefined();
 });

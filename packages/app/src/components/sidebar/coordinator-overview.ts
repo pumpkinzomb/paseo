@@ -72,9 +72,10 @@ export async function overview(client: DaemonClient, pin: Pin, room: string, pre
       const inbox = await readInbox(client, conversation.activeAgentId);
       result.mail = inbox.grant?.pending ?? 0;
       result.partial ||=
-        inbox.failed || !inbox.grant || inbox.stage !== "ready" || !!inbox.grant.gap;
+        !!inbox.grant && (inbox.failed || inbox.stage !== "ready" || !!inbox.grant.gap);
     } catch {
-      result.partial = true;
+      // Optional mail integration can be absent on a project-only host.
+      result.mail = 0;
     }
   }
   if (prefs.news) {

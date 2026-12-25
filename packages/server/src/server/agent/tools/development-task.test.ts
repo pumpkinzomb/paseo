@@ -141,6 +141,8 @@ test("child guidance requires review before integration and preserves original t
     { cwd: "/task", workspaceId: "child", branchName: "task-1" },
     "Fix the voice UI",
   );
+  expect(prompt).toMatch(/^Neko Agent created a separate workspace/);
+  expect(prompt).not.toMatch(/\bPaseo\b/);
   expect(prompt).toContain("Parent uncommitted edits are not copied");
   expect(prompt).toContain("ensure_task_dependencies");
   expect(prompt).toContain("node scripts/verify-task-dependencies.mjs");

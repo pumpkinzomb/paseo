@@ -1,3 +1,4 @@
+import { removeDisposableTree } from "./build-scratch.mjs";
 // Only registered, disposable clones live here. The operator owns logs outside work/.
 import fs from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -63,6 +64,12 @@ async function git(root, ...args) {
   ).stdout.trim();
 }
 
+async function hasLinkedWorktrees(dotGit) {
+  const dir = path.join(dotGit, "worktrees");
+  if (!(await stat(dir))) return false;
+  await directory(dir);
+  return (await list(dir)).length > 0;
+}
 async function disposable(work, row, repository) {
   const source = path.join(work, "source");
   if ((await list(work)).some((name) => !["source", "tmp"].includes(name))) return false;
@@ -74,8 +81,9 @@ async function disposable(work, row, repository) {
   const dotGit = path.join(source, ".git");
   if (
     !(await stat(dotGit))?.isDirectory() ||
-    (await stat(path.join(dotGit, "worktrees"))) ||
+    (await hasLinkedWorktrees(dotGit)) ||
     (await stat(path.join(dotGit, "refs/stash"))) ||
+    (await git(source, "for-each-ref", "--format=%(refname)", "refs/stash")) ||
     (await git(source, "status", "--porcelain", "--untracked-files=normal"))
   )
     return false;
@@ -131,8 +139,35 @@ async function reclaim(dir, row, context) {
     if (!(await stat(work)) && equal(await directory(held), row.work)) await fs.rename(held, work);
     throw error;
   }
-  await fs.rm(held, { recursive: true });
+  await removeDisposableTree(held);
   await save(dir, { ...row, state: "reclaimed", outcome: row.state });
+}
+
+async function hasRetirementReceipt(context, home, dir, row) {
+  if (!/^[a-f0-9]{32}$/.test(row.token)) return false;
+  const receipt = path.join(
+    home,
+    ".paseo-installed",
+    "published-scratch-retirements-v1",
+    row.token + ".json",
+  );
+  if (!(await stat(receipt)) && context.resumePublished) {
+    const work = path.join(dir, "work");
+    const source = path.join(work, "source");
+    if (!equal(await directory(work), row.work) || !equal(await directory(source), row.source))
+      return false;
+    await context.resumePublished(context.control, source, row);
+  }
+  if (!(await stat(receipt))) return false;
+  const witness = await read(receipt);
+  if (
+    witness.kind !== "published-scratch-retirement" ||
+    witness.artifact?.token !== row.token ||
+    witness.artifact?.build !== row.build ||
+    witness.artifact?.revision !== row.head
+  )
+    return false;
+  return true;
 }
 
 // Runs under the same producer lease as preparation. No globbing of /tmp.
@@ -159,34 +194,8 @@ export async function sweepBuildWorkspaces(context) {
       // A newly acquired producer lease proves the previous run ended.
       // Never adopt an unfinished provisioner's unrecorded directory.
       if (row.state === "preparing" && (!row.source || !row.head)) continue;
-      if (row.state === "verified") {
-        if (!/^[a-f0-9]{32}$/.test(row.token)) continue;
-        const receipt = path.join(
-          home,
-          ".paseo-installed",
-          "published-scratch-retirements-v1",
-          row.token + ".json",
-        );
-        if (!(await stat(receipt)) && context.resumePublished) {
-          const work = path.join(dir, "work");
-          const source = path.join(work, "source");
-          if (
-            !equal(await directory(work), row.work) ||
-            !equal(await directory(source), row.source)
-          )
-            continue;
-          await context.resumePublished(control, source, row);
-        }
-        if (!(await stat(receipt))) continue;
-        const witness = await read(receipt);
-        if (
-          witness.kind !== "published-scratch-retirement" ||
-          witness.artifact?.token !== row.token ||
-          witness.artifact?.build !== row.build ||
-          witness.artifact?.revision !== row.head
-        )
-          continue;
-      }
+      if (row.state === "verified" && !(await hasRetirementReceipt(context, home, dir, row)))
+        continue;
       await reclaim(dir, row, context);
     } catch (error) {
       console.warn("Build retained:", name, error.message);
@@ -234,13 +243,9 @@ export async function withBuildWorkspace(context, provision, prepare) {
     await save(dir, row);
     result = await prepare(root, logs, tmp);
     const verified = result.state === "verified-in-isolated-scratch";
-    row.state = verified
-      ? "verified"
-      : result.state.startsWith("reused-")
-        ? "replayed"
-        : result.state === "test-passed"
-          ? "tested"
-          : "failed";
+    if (verified) row.state = "verified";
+    else if (result.state.startsWith("reused-")) row.state = "replayed";
+    else row.state = result.state === "test-passed" ? "tested" : "failed";
     if (verified) row.token = result.approvalToken;
     return { ...result, buildDirectory: dir };
   } catch (error) {

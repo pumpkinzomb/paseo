@@ -709,7 +709,7 @@ it("preserves every message in fork history below the character budget", () => {
     rows: [row(1, { type: "user_message", text })],
   });
   expect(result.attachment.text).toBe(
-    `<chat-history-summary>\nChat history from a previous Paseo agent.\n\n[User] ${text}\n</chat-history-summary>`,
+    `<chat-history-summary>\nChat history from a previous Neko Agent session.\n\n[User] ${text}\n</chat-history-summary>`,
   );
 });
 
@@ -737,3 +737,28 @@ it("omits a tool result recorded after the strict user-message cut even if the t
   expect(result.attachment.text).toContain("Retained earlier prompt");
   expect(JSON.stringify(result.attachment)).not.toMatch(/Selected prompt|POST-CUT-|pre-cut-tool/);
 });
+
+it.each(["Paseo agent", "Neko Agent session"])(
+  "inherits %s history across another fork without carrying source metadata",
+  (label) => {
+    const old = buildAgentForkContextAttachment({
+      rows: [row(1, { type: "user_message", text: "Original question" })],
+      agentTitle: "Example\nTitle",
+      cwd: "/source",
+    });
+    const summary = old.attachment.text.replace("Neko Agent session", label);
+    const next = (text: string) =>
+      buildAgentForkContextAttachment({
+        rows: [{ ...row(1, { type: "user_message", text: "Continue" }), providerPromptText: text }],
+      }).attachment.text;
+    const prompt = summary + "\n\nContinue";
+    const rendered = next(prompt);
+    expect(rendered).toContain("[User] Original question\n[User] Continue");
+    expect(rendered).not.toContain("Source agent:");
+    expect(rendered).not.toContain("/source");
+    expect(next(prompt.replace("Source directory:", "Other notes:"))).not.toContain(
+      "Original question",
+    );
+    expect(next(prompt + "\n\nprivate attachment")).not.toContain("Original question");
+  },
+);

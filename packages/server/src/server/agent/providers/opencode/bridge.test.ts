@@ -122,7 +122,7 @@ describe("OpenCodeBridge", () => {
       });
       const missing = {
         status: 404,
-        body: { error: "OpenCode session is not bound to a Paseo agent" },
+        body: { error: "OpenCode session is not bound to a Neko Agent session" },
       };
       expect(await discover("?sessionID=unknown")).toEqual(missing);
       expect(await discover("?sessionID=")).toEqual(missing);
@@ -218,7 +218,7 @@ describe("OpenCodeBridge", () => {
           submit.execute({ value: "child revision" }, { sessionID: "child" }),
         ).resolves.toMatchObject({ content: [{ type: "text", text: "Plugin action complete" }] });
         await expect(submit.execute({}, { sessionID: "other" })).rejects.toThrow(
-          "Paseo tool not found",
+          "Neko Agent tool not found",
         );
         await expect(submit.execute({}, { sessionID: "disabled" })).rejects.toThrow(
           "Neko Agent tools are disabled",
@@ -1102,7 +1102,7 @@ describe("OpenCodeBridge", () => {
         { method: "POST", headers, body: "{}" },
       );
       expect(unknownTool.status).toBe(404);
-      expect(await unknownTool.json()).toEqual({ error: "Paseo tool not found: missing" });
+      expect(await unknownTool.json()).toEqual({ error: "Neko Agent tool not found: missing" });
 
       const malformedBody = await fetch(
         `${plugin.baseUrl}/_internal/opencode/sessions/ses_errors/tools/echo_context`,

@@ -83,6 +83,13 @@ in the **registered project checkout**. The branch must already exist locally.
 This does not change the checked-out branch, and a request with an explicit
 revision or change request still wins.
 
+Task retirement verifies ancestry on that local development branch and requires
+the retained source to have it checked out. Without a configured ref, the
+daemon checks local main, master, trunk and develop in that order. It never
+uses an arbitrary task HEAD as proof of integration. The wire field
+`taskReview.localMain` reports that check. The remote-tracking evidence used
+for conversation archiving stays separate.
+
 New Paseo worktrees use the pnpm version pinned by their checkout. For a managed
 task, the daemon reuses a verified donor or prepares one from the host's
 existing pnpm cache and the task's committed lockfile. Automatic preparation

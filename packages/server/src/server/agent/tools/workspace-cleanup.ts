@@ -1,6 +1,8 @@
+import { resolveTrackedBaseRef, taskIntegrationRef } from "../../../utils/worktree-base-ref.js";
 import { WorkspaceCleanupCandidateSchema } from "@getpaseo/protocol/messages";
+import { isRegisteredProjectRoot } from "../../workspace-registry.js";
 import { legacyReview, retainedTaskConfig } from "../../task-cleanup-evidence.js";
-import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
+import { managementRecord } from "../session-role.js";
 import { lstat, realpath } from "node:fs/promises";
 import { z } from "zod";
 import { isRealpathInsideRoot } from "../../../utils/path.js";
@@ -59,13 +61,19 @@ function isRegisteredCleanupTask(workspace: RecordForCleanup) {
   );
 }
 
-function trackingBase(registeredBase: string | null): string | null {
-  if (!registeredBase || registeredBase === "main" || registeredBase === "refs/heads/main") {
-    return "refs/remotes/origin/main";
+async function trackingBase(worktree: string, registeredBase: string | null, git: RunGitCommand) {
+  if (!registeredBase) return "refs/remotes/origin/main";
+  if (registeredBase.startsWith("refs/remotes/")) {
+    return /^refs\/remotes\/[A-Za-z0-9][A-Za-z0-9._/-]+$/.test(registeredBase)
+      ? registeredBase
+      : null;
   }
-  return /^refs\/remotes\/[A-Za-z0-9][A-Za-z0-9._/-]+$/.test(registeredBase)
-    ? registeredBase
-    : null;
+  const branch = registeredBase.replace(/^refs\/heads\//, "");
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch)) return null;
+  // Resolve only a configured, same-name upstream. Never fetch or assume a
+  // deployment branch was pushed just because a local branch exists.
+  const tracked = await resolveTrackedBaseRef(worktree, branch, git);
+  return tracked ?? (branch === "main" ? "refs/remotes/origin/main" : null);
 }
 
 function createGitRead(git: RunGitCommand, signal?: AbortSignal) {
@@ -145,8 +153,10 @@ async function inspectTaskReview(
   reader: ReturnType<typeof createGitRead>,
   signal?: AbortSignal,
 ) {
-  const ancestry = await reader
-    .read(worktree, ["merge-base", "--is-ancestor", head, "refs/heads/main"], [0, 1])
+  const ancestry = await taskIntegrationRef(worktree)
+    .then((integration) =>
+      reader.read(worktree, ["merge-base", "--is-ancestor", head, integration], [0, 1]),
+    )
     .catch(() => undefined);
   signal?.throwIfAborted();
   let localMain: NonNullable<Candidate["taskReview"]>["localMain"] = "unavailable";
@@ -228,7 +238,7 @@ export async function inspectCleanupCandidate(input: {
     }
     if (status.stdout) return { ...result, headSha, status: "dirty" };
     return await applyMergeEvidence(
-      { ...result, headSha, baseRef: trackingBase(workspace.baseBranch) },
+      { ...result, headSha, baseRef: await trackingBase(worktree, workspace.baseBranch, git) },
       worktree,
       reader,
       signal,
@@ -256,7 +266,14 @@ export function createCleanupRuntimeStatus(input: {
       .listAgents({ includeInternal: true })
       .filter((agent) => agent.workspaceId === workspace.workspaceId);
     const stored = await agentStorage.listByWorkspace(workspace.workspaceId);
-    if ([...live, ...stored].some(isIndependentLead)) return "protected";
+    // A handoff can leave old role labels in storage until the next flush.
+    // Prefer the live role for the same session. Keep offline leads protected.
+    const liveIds = new Set(live.map((agent) => agent.id));
+    if (
+      live.some(managementRecord) ||
+      stored.some((agent) => !liveIds.has(agent.id) && managementRecord(agent))
+    )
+      return "protected";
     if (
       live.some(
         (agent) =>
@@ -286,18 +303,25 @@ export async function resolveRegisteredCleanupScope(
     projectRegistry.get(projectId),
     workspaceRegistry.get(sourceWorkspaceId),
   ]);
-  if (
-    !project ||
-    project.archivedAt !== null ||
-    !source ||
-    source.projectId !== project.projectId ||
-    source.archivedAt !== null ||
-    source.background ||
-    source.untrustedSource ||
-    isRegisteredCleanupTask(source)
-  ) {
-    throw new Error("Choose an active trusted source workspace in the exact destination project.");
-  }
+  if (!project || project.archivedAt !== null)
+    throw new Error("Cleanup project is missing or archived. Refresh list_workspaces.");
+  if (!source || source.archivedAt !== null || source.background)
+    throw new Error("Choose an active visible source workspace from list_workspaces.");
+  if (source.projectId !== project.projectId)
+    throw new Error("The cleanup source belongs to another project.");
+  if (source.untrustedSource)
+    throw new Error("The registered cleanup source is explicitly marked untrusted.");
+
+  // A local repository adopted for a task can itself own the project's worktrees.
+  // Its creation purpose does not make the repository a disposable task checkout.
+  const localProjectRoot =
+    project.kind === "git" &&
+    source.kind === "local_checkout" &&
+    isRegisteredProjectRoot(source, project);
+  if (isRegisteredCleanupTask(source) && !localProjectRoot)
+    throw new Error(
+      "Choose the project root as sourceWorkspaceId. Use reviewWorkspaceId for the task.",
+    );
   return source;
 }
 

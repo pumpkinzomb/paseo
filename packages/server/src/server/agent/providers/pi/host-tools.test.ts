@@ -535,17 +535,17 @@ describe("renderPiPaseoToolsExtensionBridge", () => {
     });
 
     await expect(ext.registeredTools[0]!.execute("call-1", {})).rejects.toThrow(
-      /Invalid JSON response from Paseo tool bridge/,
+      /Invalid JSON response from Neko Agent tool bridge/,
     );
 
     responseBody = JSON.stringify({ ok: true });
     await expect(ext.registeredTools[0]!.execute("call-2", {})).rejects.toThrow(
-      /Missing content array from Paseo tool bridge/,
+      /Missing content array from Neko Agent tool bridge/,
     );
 
     responseBody = JSON.stringify([]);
     await expect(ext.registeredTools[0]!.execute("call-3", {})).rejects.toThrow(
-      /Malformed response from Paseo tool bridge/,
+      /Malformed response from Neko Agent tool bridge/,
     );
   });
 

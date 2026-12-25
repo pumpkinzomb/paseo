@@ -1,3 +1,4 @@
+import { taskIntegrationRef } from "../utils/worktree-base-ref.js";
 import { readManagedCleanupAccounting } from "./managed-dependency-maintenance.js";
 import { parseDiff } from "./utils/diff-highlighter.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -88,7 +89,7 @@ async function optionalAcceptanceBase(cwd: string, headSha: string, reviewedBase
     await commit(cwd, pinnedBase);
     const common = await gitControl(cwd, ["merge-base", pinnedBase, headSha]);
     if (common !== pinnedBase) {
-      await git(cwd, ["merge-base", "--is-ancestor", headSha, "refs/heads/main"]);
+      await git(cwd, ["merge-base", "--is-ancestor", headSha, await taskIntegrationRef(cwd)]);
       return undefined;
     }
     return pinnedBase;

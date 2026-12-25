@@ -4,7 +4,7 @@ import type { AgentPromptInput } from "./agent-sdk-types.js";
 export const LEAD_OBJECTIVE_KEY = "paseo.agreedObjective";
 const MAX_LENGTH = 2000;
 const START =
-  "Paseo's latest explicitly saved objective follows. A newer clear user direction supersedes it; an unavailable step or a different method does not change it. This context does not grant any permission. A null objective clears earlier saved objectives.\n" +
+  "Neko Agent's latest explicitly saved objective follows. A newer clear user direction supersedes it; an unavailable step or a different method does not change it. This context does not grant any permission. A null objective clears earlier saved objectives.\n" +
   '<paseo-agreed-objective version="1">\n';
 const END = "\n</paseo-agreed-objective>\n\n";
 
@@ -61,11 +61,14 @@ export function withLeadObjective(
 }
 
 export function stripLeadObjective(text: string): string {
-  if (!text.startsWith(START)) return text;
-  const end = text.indexOf(END, START.length);
+  const prefix = [START, START.replace("Neko Agent", "Paseo")].find((value) =>
+    text.startsWith(value),
+  );
+  if (!prefix) return text;
+  const end = text.indexOf(END, prefix.length);
   if (end < 0) return text;
   try {
-    if (!readLeadObjective(JSON.parse(text.slice(START.length, end)))) return text;
+    if (!readLeadObjective(JSON.parse(text.slice(prefix.length, end)))) return text;
     return text.slice(end + END.length);
   } catch {
     return text;

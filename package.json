@@ -60,6 +60,7 @@
     "typecheck": "pnpm -r run --if-present typecheck",
     "typecheck:server": "pnpm --filter @getpaseo/relay run typecheck && pnpm --filter @getpaseo/protocol run typecheck && pnpm --filter @getpaseo/client run typecheck && pnpm --filter @getpaseo/builtin-plugins run typecheck && pnpm --filter @getpaseo/server run typecheck && pnpm --filter @getpaseo/cli run typecheck",
     "test": "pnpm -r run --if-present test",
+    "verify:scratch": "node scripts/verify-in-scratch.mjs",
     "test:agent-regressions": "node scripts/test-agent-regressions.mjs",
     "format": "oxfmt .",
     "format:files": "oxfmt",
