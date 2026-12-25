@@ -1,3 +1,4 @@
+import { exactTaskReplay } from "../../task-integration.js";
 import { resolveTrackedBaseRef, taskIntegrationRef } from "../../../utils/worktree-base-ref.js";
 import { WorkspaceCleanupCandidateSchema } from "@getpaseo/protocol/messages";
 import { isRegisteredProjectRoot } from "../../workspace-registry.js";
@@ -140,16 +141,17 @@ async function applyMergeEvidence(
   return {
     ...candidate,
     baseSha,
-    status: ancestry.exitCode === 0 ? "merged_clean" : "not_proven_merged",
+    status:
+      ancestry.exitCode === 0 ||
+      (await exactTaskReplay(worktree, candidate.headSha, baseSha, signal).catch(() => false))
+        ? "merged_clean"
+        : "not_proven_merged",
   };
 }
 
-async function inspectTaskReview(
-  workspace: PersistedWorkspaceRecord,
-  sourceWorkspaceId: string,
+async function localIntegrationStatus(
   worktree: string,
   head: string,
-  configOnly: boolean,
   reader: ReturnType<typeof createGitRead>,
   signal?: AbortSignal,
 ) {
@@ -162,8 +164,28 @@ async function inspectTaskReview(
   let localMain: NonNullable<Candidate["taskReview"]>["localMain"] = "unavailable";
   if (ancestry && !ancestry.stderr && !ancestry.truncated && !ancestry.signal) {
     if (ancestry.exitCode === 0) localMain = "integrated";
-    if (ancestry.exitCode === 1) localMain = "not_integrated";
+    if (ancestry.exitCode === 1) {
+      localMain = "not_integrated";
+      const target = await taskIntegrationRef(worktree)
+        .then((ref) => reader.value(worktree, "rev-parse", "--verify", ref + "^{commit}"))
+        .catch(() => null);
+      if (target && (await exactTaskReplay(worktree, head, target, signal).catch(() => false)))
+        localMain = "integrated";
+      signal?.throwIfAborted();
+    }
   }
+  return localMain;
+}
+async function inspectTaskReview(
+  workspace: PersistedWorkspaceRecord,
+  sourceWorkspaceId: string,
+  worktree: string,
+  head: string,
+  configOnly: boolean,
+  reader: ReturnType<typeof createGitRead>,
+  signal?: AbortSignal,
+) {
+  const localMain = await localIntegrationStatus(worktree, head, reader, signal);
   const declaration = legacyReview(workspace, head, sourceWorkspaceId)
     ? "legacy_recheck"
     : (workspace.taskCompletion?.state ?? "missing");

@@ -4135,9 +4135,11 @@ export class AgentManager {
   async withWorkspaceSessionDeletion<T>(
     workspaceId: string,
     operation: () => Promise<T>,
+    scope: "group" | "task" = "group",
   ): Promise<T> {
     this.assertWorkspaceNotDeleting(workspaceId);
-    if (this.agentRegistrationTasks.size > 0)
+    if (scope === "task") this.assertWorkspaceRegistrationClosuresConfirmed(workspaceId);
+    else if (this.agentRegistrationTasks.size > 0)
       throw new Error(
         "Sessions are still registering. Finish opening them before changing the workspace.",
       );
@@ -13604,6 +13606,7 @@ export class AgentManager {
     activity = true,
   ): void {
     if (!workspaceId) return;
+    this.assertWorkspaceNotDeleting(workspaceId);
     const admissions = this.workspaceRegistrationAdmissions.getStore();
     if (!admissions) throw new Error("Workspace provider registration must be tracked");
     if (admissions.has(workspaceId)) return;

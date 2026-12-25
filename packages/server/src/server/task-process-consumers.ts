@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 const exec = promisify(execFile);
+export const TASK_IN_USE = "Task checkout still has an open process or file consumer";
 
 /** Fail closed when process inspection is unavailable; never stop an external process. */
 export async function assertNoTaskConsumers(root: string) {
@@ -31,7 +32,7 @@ export async function assertNoTaskConsumers(root: string) {
     );
   const hasCommand = commands.split("\n").some((line) => line.includes(root));
   if (hasFile || hasCommand || hasTaskTempConsumer(root, environments))
-    throw new Error("Task checkout still has an open process or file consumer");
+    throw new Error(TASK_IN_USE);
 }
 
 /** Inspect only temp references; never retain or report the surrounding process environment. */

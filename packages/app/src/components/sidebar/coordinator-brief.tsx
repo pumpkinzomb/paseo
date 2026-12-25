@@ -1,3 +1,5 @@
+import { router } from "expo-router";
+import { buildPluginSettingsRoute } from "@/plugins/settings/routes";
 import type { HostWatch } from "@/schedules/aggregated-schedules";
 import { CoordinatorAgenda } from "./coordinator-agenda-view";
 import { useCallback, useEffect, useMemo } from "react";
@@ -88,7 +90,11 @@ export function CoordinatorBrief({ watch, serverId, agentId, name, onClose, onMe
         {connected && conversation.data && !conversation.error ? (
           <>
             <CoordinatorAgenda serverId={serverId} conversation={conversation.data} />
-            <FollowUp serverId={serverId} onMemory={onMemory} />
+            <FollowUp
+              agentId={conversation.data.activeAgentId}
+              serverId={serverId}
+              onMemory={onMemory}
+            />
             <Teams serverId={serverId} agentId={agentId} />
             <Mail
               key={conversation.data.activeAgentId}
@@ -105,7 +111,39 @@ export function CoordinatorBrief({ watch, serverId, agentId, name, onClose, onMe
   );
 }
 
-function FollowUp({ serverId, onMemory }: Pick<Props, "serverId" | "onMemory">) {
+function ReviewControl({
+  enabled,
+  busy,
+  memoryOff,
+  at,
+  onPress,
+}: {
+  enabled: boolean;
+  busy: boolean;
+  memoryOff: boolean;
+  at?: number;
+  onPress: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Text style={styles.detail}>{t("defaultAssistant.initiativeHint")}</Text>
+      {at !== undefined && (
+        <Text style={styles.detail}>
+          {t("defaultAssistant.initiativeAt", { at: new Date(at).toLocaleString() })}
+        </Text>
+      )}
+      <Button variant="outline" disabled={busy || (!enabled && memoryOff)} onPress={onPress}>
+        {t(enabled ? "defaultAssistant.initiativeOff" : "defaultAssistant.initiativeOn")}
+      </Button>
+    </>
+  );
+}
+function FollowUp({
+  serverId,
+  agentId,
+  onMemory,
+}: Pick<Props, "serverId" | "agentId" | "onMemory">) {
   const client = useHostRuntimeClient(serverId);
   const { t } = useTranslation();
   const query = useFetchQuery({
@@ -125,12 +163,22 @@ function FollowUp({ serverId, onMemory }: Pick<Props, "serverId" | "onMemory">) 
   const memoryOff = query.data?.memoryEnabled === false;
   const { refetch } = query;
   const change = useMutation({
-    mutationFn: async (kind: "proactive-toggle" | "proactive-public") => {
+    mutationFn: async (kind: "proactive-toggle" | "review") => {
       const state = query.data;
       if (!state || !client || getHostRuntimeStore().getClient(serverId) !== client)
         throw Error("Offline");
-      const enabled = kind === "proactive-toggle" ? !state.enabled : !state.publicEnabled;
-      await client.manageOwnerMemory({ kind, enabled, revision: state.revision });
+      const enabled = !state.enabled;
+      if (kind === "review")
+        await client.manageOwnerMemory(
+          {
+            kind: "proactive-toggle",
+            enabled: true,
+            review: !state.reviewEnabled,
+            revision: state.revision,
+          },
+          agentId,
+        );
+      else await client.manageOwnerMemory({ kind, enabled, revision: state.revision });
     },
     onSettled: async () => {
       await refetch();
@@ -138,7 +186,7 @@ function FollowUp({ serverId, onMemory }: Pick<Props, "serverId" | "onMemory">) 
   });
   const { mutate } = change;
   const toggle = useCallback(() => mutate("proactive-toggle"), [mutate]);
-  const togglePublic = useCallback(() => mutate("proactive-public"), [mutate]);
+  const review = useCallback(() => mutate("review"), [mutate]);
   const busy = query.isFetching || change.isPending;
   return (
     <View style={styles.card}>
@@ -173,6 +221,15 @@ function FollowUp({ serverId, onMemory }: Pick<Props, "serverId" | "onMemory">) 
             : t("leadIdentity.proactive.scope")}
         </Text>
       )}
+      {query.data?.reviewEnabled !== undefined && (
+        <ReviewControl
+          busy={busy}
+          enabled={query.data.reviewEnabled}
+          memoryOff={memoryOff}
+          at={query.data.reviewedAt}
+          onPress={review}
+        />
+      )}
       {change.error && <Text style={styles.detail}>{t("common.errors.unableToSave")}</Text>}
       {query.data && (
         <Button variant="outline" disabled={busy} onPress={toggle}>
@@ -181,29 +238,13 @@ function FollowUp({ serverId, onMemory }: Pick<Props, "serverId" | "onMemory">) 
           )}
         </Button>
       )}
-      {query.data?.enabled && (
-        <>
-          <Text style={styles.detail}>{t("leadIdentity.proactive.publicScope")}</Text>
-          <Button
-            variant="outline"
-            disabled={busy || (memoryOff && !query.data.publicEnabled)}
-            onPress={togglePublic}
-          >
-            {t(
-              query.data.publicEnabled
-                ? "leadIdentity.proactive.disablePublic"
-                : "leadIdentity.proactive.enablePublic",
-            )}
-          </Button>
-        </>
-      )}
       <Button variant="outline" onPress={onMemory}>
         {t("leadIdentity.memory.title")} · {t("leadIdentity.proactive.title")}
       </Button>
     </View>
   );
 }
-function Teams({ serverId, agentId }: Target) {
+export function Teams({ serverId, agentId }: Target) {
   const { t } = useTranslation();
   const sessions = useSessionStore((state) => state.sessions);
   const host = sessions[serverId];
@@ -271,7 +312,7 @@ function Teams({ serverId, agentId }: Target) {
     </View>
   );
 }
-function Mail({ serverId, agentId, anchor }: Target & { anchor: string }) {
+export function Mail({ serverId, agentId, anchor }: Target & { anchor: string }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const { data, error, isFetching, refetch } = useFetchQuery({
@@ -301,6 +342,10 @@ function Mail({ serverId, agentId, anchor }: Target & { anchor: string }) {
       await refetch();
     },
   });
+  const connect = useCallback(
+    () => router.push(buildPluginSettingsRoute(serverId, "external-connections", "connections")),
+    [serverId],
+  );
   const refresh = useCallback(() => {
     change.reset();
     void refetch();
@@ -314,6 +359,11 @@ function Mail({ serverId, agentId, anchor }: Target & { anchor: string }) {
       {data && !error ? (
         <MailOptions data={data} busy={isFetching || change.isPending} change={change.mutate} />
       ) : null}
+      {(error || (data && data.stage !== "ready" && data.stage !== "agent-not-granted")) && (
+        <Button variant="outline" onPress={connect}>
+          {t("defaultAssistant.connectMail")}
+        </Button>
+      )}
       {!data && !error && <Text style={styles.detail}>{t("common.loading")}</Text>}
       <Button variant="outline" disabled={isFetching || change.isPending} onPress={refresh}>
         {t("common.actions.reload")}

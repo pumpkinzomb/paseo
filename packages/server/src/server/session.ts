@@ -1400,13 +1400,15 @@ export class Session {
           this.paseoHome,
           root,
         ),
-      exclusive: (id, operation) => this.agentManager.withWorkspaceSessionDeletion(id, operation),
+      exclusive: (id, operation) =>
+        this.agentManager.withWorkspaceSessionDeletion(id, operation, "task"),
       cleanNativeWorkerSessions: (id, agentIds) =>
         this.agentManager.deleteFinalizedTaskNativeSessions(id, agentIds),
       purgeWorkerRecords: (id, agentIds) =>
         this.agentManager.purgeFinalizedTaskWorkerRecords(id, agentIds),
       archive: async (id) => {
         const outcome = await this.archiveWorkspaceForFinalization(id);
+        if (outcome.kind === "blocked") throw Error(formatArchiveWarningsSummary(outcome.warnings));
         if (
           outcome.kind !== "archived" ||
           !outcome.result.archivedWorkspaceIds.includes(id) ||
@@ -14093,6 +14095,7 @@ export class Session {
     workspaceId: string,
     requestId = "task-finalization",
     force?: boolean | "keep-files",
+    legacyClient = false,
   ) {
     return this.workspaceArchiveOperations.archive(
       workspaceId,
@@ -14115,6 +14118,7 @@ export class Session {
             agentStorage: this.agentStorage,
             findWorkspaceIdForCwd: (cwd) => this.findWorkspaceIdForCwd(cwd),
             getWorkspace: (targetWorkspaceId) => this.workspaceRegistry.get(targetWorkspaceId),
+            branchRegistry: this.workspaceRegistry,
             listActiveWorkspaces: () => this.listActiveWorkspaceRefs(),
             archiveWorkspaceRecord: async (targetWorkspaceId, archivedAt) => {
               if (force === "keep-files") {
@@ -14154,6 +14158,7 @@ export class Session {
             scope: { kind: "workspace", workspaceId: existing.workspaceId },
             force: force === true,
             keepFiles: force === "keep-files",
+            skipBuiltInChecks: legacyClient,
             requestId: requestId,
             signal,
           },
@@ -14165,6 +14170,7 @@ export class Session {
 
   private buildWorkspaceArchiveDependencies(): ArchiveDependencies {
     return {
+      branchRegistry: this.workspaceRegistry,
       lifecycle: this.commandLifecycle,
       paseoHome: this.paseoHome,
       paseoWorktreesBaseRoot: this.worktreesRoot,
@@ -14238,6 +14244,9 @@ export class Session {
         request.workspaceId,
         request.requestId,
         request.force,
+        // COMPAT(workspaceArchiveWarnings): only direct legacy requests use the
+        // non-forced disposal fallback. Internal task retirement always checks.
+        !this.supports(CLIENT_CAPS.workspaceArchiveWarnings),
       );
 
       if (outcome.kind === "canceled") {
@@ -15814,7 +15823,15 @@ export class Session {
         operation.kind === "proactive-public"
       ) {
         if (!proactive) throw Error("Suggestions are unavailable");
-        if (operation.kind === "proactive-toggle")
+        if (operation.kind === "proactive-toggle" && operation.review !== undefined) {
+          if (!scoped?.shared || !scoped.ids[0]) throw Error("Coordinator required");
+          await proactive.configureReview(
+            scoped.ids[0],
+            operation.review,
+            operation.revision,
+            authorize,
+          );
+        } else if (operation.kind === "proactive-toggle")
           await proactive.toggle(operation.enabled, operation.revision, authorize);
         if (operation.kind === "proactive-dismiss")
           await proactive.dismiss(operation.id, operation.revision, authorize);
@@ -15908,6 +15925,15 @@ export class Session {
     )
       return;
     return agent.title?.trim().slice(0, 200);
+  }
+
+  private async coordinatorHabits(
+    scope: { shared: boolean; ids: string[] },
+    memory: { enabled: boolean; recoveryAfter?: number },
+  ) {
+    const anchor = scope.ids[0];
+    if (!scope.shared || !anchor || !memory.enabled) return;
+    return this.proactiveSuggestions?.coaching(anchor, memory.recoveryAfter).catch(() => undefined);
   }
 
   private async conversationMemory(agentId: string, source?: object) {
@@ -16625,6 +16651,7 @@ export class Session {
                     .recallExperience(msg.text, scoped.ids, memory.snapshot)
                     .catch(() => undefined)
                 : undefined;
+            const coaching = await this.coordinatorHabits(scoped, memory.snapshot);
             const latest = await scoped.store.read().catch(() => null);
             if (latest?.revision !== memory.snapshot.revision) return prepared;
             return this.nativeMemoryOwner(source)
@@ -16638,6 +16665,7 @@ export class Session {
                   memory.insights,
                   linked?.hits,
                   episode,
+                  coaching,
                 )
               : prepared;
           },
@@ -16686,6 +16714,16 @@ export class Session {
             .then(async (scoped) => {
               if (!scoped) return 0;
               const memory = scoped.store;
+              if (scoped.shared && msg.messageId)
+                await this.proactiveSuggestions
+                  ?.feedback(
+                    scoped.ids[0] ?? destinationAgentId,
+                    destinationAgentId,
+                    msg.messageId,
+                    msg.text,
+                    () => this.nativeMemoryOwner(source),
+                  )
+                  .catch(() => this.sessionLogger.warn("Could not record review evidence"));
               const captured = await memory.captureFromConversation(
                 msg.text,
                 () => this.nativeMemoryOwner(source),

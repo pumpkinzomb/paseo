@@ -30,7 +30,6 @@ import {
   createSampleField,
 } from "./model.mjs";
 
-/** Canvas contains glyph ink only. The image is read once into an offscreen sampler. */
 function addCompletedTouchAfterglow(response, profile, touch, elapsed) {
   const afterglow = touchAfterglow(profile, touch, elapsed);
   for (const key of Object.keys(afterglow))
@@ -44,6 +43,7 @@ export async function mountAvatar(
     onStatus = () => {},
     onActivityChange,
     onVisibilityChange,
+    portraitMode = false,
     demoExpressions = false,
     textures = REGISTERED_TEXTURES,
   } = {},
@@ -62,7 +62,7 @@ export async function mountAvatar(
     throw new Error("The local portrait could not be loaded.");
   }
   sampler.drawImage(image, 0, 0, TEXTURE_SIZE, TEXTURE_SIZE);
-  const pixels = sampler.getImageData(0, 0, TEXTURE_SIZE, TEXTURE_SIZE).data;
+  const originalPixels = sampler.getImageData(0, 0, TEXTURE_SIZE, TEXTURE_SIZE).data;
   const textureResults = await Promise.allSettled(
     textures.map(async (texture) => ({
       ...texture,
@@ -73,17 +73,19 @@ export async function mountAvatar(
     .filter((result) => result.status === "fulfilled")
     .map((result) => result.value);
   const textureFailures = textureResults.filter((result) => result.status === "rejected");
-  const patches = createRegisteredSampler(pixels, loadedTextures);
+  const patches = createRegisteredSampler(originalPixels, loadedTextures);
   const textureMode = { mouth: patches.hasMouth, eyes: patches.hasEyes };
   const color = [0, 0, 0];
   canvas.dataset.textures = loadedTextures.map((texture) => texture.kind).join(",");
   // Precompute a bounded 15-bit palette; avoid powers and CSS strings per cell/frame.
   const tone = (value) => Math.round(255 * (value / 255) ** 0.72);
-  const palette = Array.from(
-    { length: 32768 },
-    (_, key) =>
-      `rgb(${tone((((key >> 10) & 31) * 255) / 31)} ${tone((((key >> 5) & 31) * 255) / 31)} ${tone(((key & 31) * 255) / 31)})`,
-  );
+  const palette = portraitMode
+    ? []
+    : Array.from(
+        { length: 32768 },
+        (_, key) =>
+          `rgb(${tone((((key >> 10) & 31) * 255) / 31)} ${tone((((key >> 5) & 31) * 255) / 31)} ${tone(((key & 31) * 255) / 31)})`,
+      );
 
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   let rig = createExpressionRig();
@@ -182,24 +184,75 @@ export async function mountAvatar(
     const sample = samplePosition(x, y, pose, expression, field, out, textureMode);
     return applyGestureSample(sample, x, y, feedback);
   }
+  // Evaluate motion on a small grid. Interpolate the offsets, not the portrait
+  // colours, so hair and eyes retain their original texture at display resolution.
+  const mesh = 112;
+  const stride = mesh + 1;
+  const offsets = portraitMode ? new Float32Array(stride * stride * 2) : null;
+  let frame;
+  function paintPortrait(size, ox, oy, dpr, patchFrame) {
+    if (!fields.length)
+      fields = Array.from({ length: stride * stride }, (_, i) => {
+        const x = (i % stride) / mesh,
+          y = Math.floor(i / stride) / mesh;
+        return { ...createSampleField(x, y), ...createPatchField(x, y) };
+      });
+    for (let i = 0; i < fields.length; i++) {
+      const p = sampleDisplayedPoint(
+        (i % stride) / mesh,
+        Math.floor(i / stride) / mesh,
+        fields[i],
+        sampled,
+      );
+      offsets[i * 2] = p.x;
+      offsets[i * 2 + 1] = p.y;
+    }
+    const resolution = Math.min(448, Math.max(1, Math.round(size * dpr)));
+    if (frame?.width !== resolution) {
+      source.width = source.height = resolution;
+      frame = sampler.createImageData(resolution, resolution);
+    }
+    const pixels = frame.data;
+    let index = 0;
+    for (let y = 0; y < resolution; y++) {
+      const v = ((y + 0.5) * mesh) / resolution,
+        row = Math.floor(v),
+        fy = v - row;
+      for (let x = 0; x < resolution; x++) {
+        const u = ((x + 0.5) * mesh) / resolution,
+          col = Math.floor(u),
+          fx = u - col;
+        const a = (row * stride + col) * 2,
+          b = a + stride * 2;
+        const tl = (1 - fy) * (1 - fx),
+          tr = (1 - fy) * fx,
+          bl = fy * (1 - fx),
+          br = fy * fx;
+        const sx = offsets[a] * tl + offsets[a + 2] * tr + offsets[b] * bl + offsets[b + 2] * br;
+        const sy =
+          offsets[a + 1] * tl + offsets[a + 3] * tr + offsets[b + 1] * bl + offsets[b + 3] * br;
+        patches.sample(sx, sy, fields[Math.round(v) * stride + Math.round(u)], patchFrame, color);
+        pixels[index++] = color[0];
+        pixels[index++] = color[1];
+        pixels[index++] = color[2];
+        pixels[index++] = 255;
+      }
+    }
+    sampler.putImageData(frame, 0, 0);
+    ctx.drawImage(source, ox, oy, size, size);
+  }
+  canvas.dataset.renderMode = portraitMode ? "portrait" : "ascii";
   function draw() {
     if (disposed || failed) return;
     const size = Math.min(width, height),
       ox = (width - size) / 2,
       oy = (height - size) / 2;
     const { columns, rows, dpr } = gridFor(size, size, density);
-    const cw = size / columns,
-      ch = size / rows;
     // DPR can change without a CSS ResizeObserver notification (zoom/monitor move).
     resizeBackingStore(dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = "#020605";
     ctx.fillRect(0, 0, width, height);
-    // Tiny em-size ink was shorter than the row pitch: its repeated black gaps formed
-    // a coarse grid on low-DPR panes. Overlap glyph ink, keeping the same @/RGB sampler.
-    ctx.font = `bold ${ch * 2}px monospace`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
     if (demoExpressions && !motion.matches && seconds >= nextDemo) {
       const name = demo[demoIndex++ % demo.length];
       rig.setExpression(name, { duration: 5, strength: 0.9 }, seconds);
@@ -218,6 +271,22 @@ export async function mountAvatar(
     const patchFrame = patches.prepare(tactileExpression, pose);
     displayedFrame = { pose, expression: tactileExpression, feedback };
 
+    if (portraitMode) {
+      paintPortrait(size, ox, oy, dpr, patchFrame);
+      canvas.dataset.grid = `${stride} × ${stride}`;
+      canvas.dataset.frames = String(++frames);
+      return;
+    }
+    paintGlyphs(size, ox, oy, columns, rows, patchFrame);
+  }
+  function paintGlyphs(size, ox, oy, columns, rows, patchFrame) {
+    const cw = size / columns,
+      ch = size / rows;
+    // Tiny em-size ink was shorter than the row pitch: its repeated black gaps formed
+    // a coarse grid on low-DPR panes. Overlap glyph ink, keeping the same @/RGB sampler.
+    ctx.font = `bold ${ch * 2}px monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     // Spend the glyph budget on the contained portrait, never its black letterboxing.
     const key = `${columns}:${rows}:${width}:${height}`;
     if (fieldKey !== key) {

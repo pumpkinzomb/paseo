@@ -1,3 +1,4 @@
+import { appendWorkerCloseout, type CloseoutSnapshot } from "../../worker-closeout.js";
 import type { AgentPermissionRequest } from "../../agent-sdk-types.js";
 
 export type SubscriptionNotificationReason =
@@ -30,6 +31,7 @@ interface SubscriptionNotificationBodyInput {
   serverId?: string;
   title: string;
   reason: SubscriptionNotificationReason;
+  snapshot?: CloseoutSnapshot | null;
   lastAssistantMessage: string | null;
   error?: string | null;
   permissionRequest?: AgentPermissionRequest;
@@ -112,6 +114,7 @@ export function formatSubscriptionNotificationBody(
     );
   }
 
+  appendWorkerCloseout(sections, params);
   let lastAssistantMessage = params.lastAssistantMessage?.trim();
   if (lastAssistantMessage) {
     if (lastAssistantMessage.length > NOTIFICATION_MESSAGE_LIMIT) {

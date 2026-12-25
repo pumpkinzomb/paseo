@@ -77,10 +77,10 @@ test("Explorer exposes only its five built-in shortcuts, in stable order", () =>
   ].map((id) => ({ id }));
   assert.deepEqual(
     selectExplorerNewTabShortcuts(items).map(({ id }) => id),
-    ["terminal", "files", "changes", "browser", "avatar"],
+    ["terminal", "files", "changes", "browser"],
   );
   assert.deepEqual(
     selectExplorerNewTabShortcuts(items.filter(({ id }) => id !== "browser")).map(({ id }) => id),
-    ["terminal", "files", "changes", "avatar"],
+    ["terminal", "files", "changes"],
   );
 });

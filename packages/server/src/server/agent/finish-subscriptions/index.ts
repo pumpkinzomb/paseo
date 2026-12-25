@@ -625,6 +625,7 @@ export function createFinishSubscriptions(deps: Dependencies): FinishSubscriptio
           remote: !!record.serverId && record.serverId !== deps.serverId,
           title,
           reason,
+          snapshot: result?.final,
           lastAssistantMessage: result?.lastMessage ?? null,
           permissionRequest: request,
           pendingWork: notice.pendingWork,

@@ -1,11 +1,27 @@
+import {
+  taskIntegration,
+  removeIntegratedBranch,
+  resumeBranchRemoval,
+} from "./task-integration.js";
 import { taskIntegrationRef } from "../utils/worktree-base-ref.js";
+import { TASK_IN_USE } from "./task-process-consumers.js";
 import { inspectTaskArtifacts } from "@getpaseo/plugin/server";
 import { outputSnapshot, verifiedNodeCache } from "./task-output-review.js";
 import { viteOutput } from "./task-vite-output.js";
 import { cargoCache } from "./task-build-output.js";
 import { constants } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, realpath, readFile, open, readdir } from "node:fs/promises";
+import {
+  lstat,
+  realpath,
+  readFile,
+  open,
+  readdir,
+  mkdtemp,
+  rename,
+  rm,
+  rmdir,
+} from "node:fs/promises";
 import path from "node:path";
 import { revision, matchesCompletionScope, retainedTaskConfig } from "./task-cleanup-evidence.js";
 import type {
@@ -773,6 +789,59 @@ async function disposableRoots(
   return { roots: roots.sort(), managedDependencyReceiptDigest, retainedConfigBlob };
 }
 
+// Git archive checks know nothing about reviewed outputs. Isolate only the
+// validated, untracked cache roots, leaving the ordinary Git check enabled.
+async function archiveWithoutCaches(task: WorkspaceTaskFinalization, archive: () => Promise<void>) {
+  const paths: string[] = [];
+  for (const name of task.disposableRoots) {
+    if (
+      name === "node-compile-cache/" ||
+      /^esbuild-[a-f0-9]{64}\.map$/.test(name) ||
+      /^[\w-]{16,64}\/$/.test(name)
+    ) {
+      if (
+        (await isDisposableNodeCache(task.root, "?? " + name)) ||
+        (await legacyBuildCandidate(task.root, name).catch(() => false))
+      )
+        paths.push(name.replace(/\/$/, ""));
+    }
+  }
+  if (!paths.length) return archive();
+  const pending = await mkdtemp(path.join(path.dirname(task.root), ".neko-reviewed-cache-"));
+  const moved: string[] = [];
+  try {
+    for (const name of paths) {
+      const original = path.join(task.root, name);
+      const target = path.join(pending, name);
+      const before = await lstat(original);
+      await rename(original, target);
+      moved.push(name);
+      const after = await lstat(target);
+      if (before.ino !== after.ino || before.dev !== after.dev || before.mtimeMs !== after.mtimeMs)
+        throw Error("Task cache changed during archive");
+    }
+    await archive();
+    if (!(await absent(task.root))) throw Error("Task checkout retained");
+  } catch (error) {
+    for (const name of moved.toReversed()) {
+      const dest = path.join(task.root, name);
+      const root = await lstat(task.root).catch(() => null);
+      if (
+        !root ||
+        root.dev !== task.rootDevice ||
+        root.ino !== task.rootInode ||
+        !(await absent(dest))
+      )
+        throw Error("Task cache retained for recovery at " + pending, { cause: error });
+      await rename(path.join(pending, name), dest);
+    }
+    await rmdir(pending);
+    throw error;
+  }
+  for (const name of moved) await rm(path.join(pending, name), { recursive: true });
+  await rmdir(pending);
+}
+
 function sameCompletionScope(
   current: WorkspaceTaskFinalization,
   frozen: WorkspaceTaskFinalization,
@@ -1005,6 +1074,7 @@ async function blockerStamp(root: string, paths: string[]) {
 }
 
 export class WorkspaceTaskFinalizer {
+  private readonly consumerProbes = new Map<string, number>();
   private readonly waitingOutputs = new Map<
     string,
     { id: string; paths: string[]; stamp: string; until: number; probe: number }
@@ -1080,10 +1150,13 @@ export class WorkspaceTaskFinalizer {
       (await git(source.cwd, "symbolic-ref", "HEAD")) !== integration
     )
       throw new Error("Retained source must be on the local integration branch " + integration);
-    await git(source.cwd, "merge-base", "--is-ancestor", task.headSha, integration);
-    const applied = await this.integrationRevision(source);
+    const release = await this.releaseRevision(source);
+    const localTip = await git(source.cwd, "rev-parse", "--verify", integration + "^{commit}");
+    await taskIntegration(source.cwd, task.headSha, localTip, release === null);
+    const applied = release ?? localTip;
     if (applied !== task.appliedRevision) throw new Error("Applied release changed; inspect again");
-    await git(source.cwd, "merge-base", "--is-ancestor", task.headSha, applied);
+    if (release !== null)
+      await git(source.cwd, "merge-base", "--is-ancestor", task.headSha, applied);
     return source;
   }
 
@@ -1681,10 +1754,53 @@ export class WorkspaceTaskFinalizer {
     if (intent.state === "retired") return false;
     if (this.waitingOutputs.has(workspaceId))
       return !(await this.unchangedOutput(workspaceId, intent, now));
+    if (intent.reason === TASK_IN_USE) {
+      if ((this.consumerProbes.get(workspaceId) ?? 0) > now && !relevant.has(workspaceId))
+        return false;
+      try {
+        await this.deps.assertNoConsumers(intent.task.root);
+      } catch (error) {
+        if (error instanceof Error && error.message === TASK_IN_USE) {
+          this.consumerProbes.set(workspaceId, now + 300000);
+          return false;
+        }
+      }
+      this.consumerProbes.delete(workspaceId);
+      return true;
+    }
     if (relevant.has(workspaceId)) return true;
     // A restart drops the in-memory stamp. Rebuild it instead of sleeping for the long interval.
     const remaining = Date.parse(intent.nextAttemptAt) - now;
     return !(remaining > 0 && remaining <= 300_000);
+  }
+
+  private async resumeCleanupJournals(
+    record: PersistedWorkspaceRecord,
+    now: number,
+    relevantWorkspaces: ReadonlySet<string>,
+  ) {
+    const retired = record.taskFinalization;
+    if (record.pendingTaskBranch && record.pendingTaskBranch.retryAfter <= now) {
+      await resumeBranchRemoval(this.deps.registry, record.workspaceId, now).catch(() => {
+        // Independent per workspace. The journal backs off on Git errors.
+      });
+    }
+    if (
+      retired?.phase === "retired" &&
+      retired.pendingWorkerRecordDeletion?.length &&
+      this.deps.purgeWorkerRecords &&
+      (!retired.workerRecordDeletionError ||
+        Date.parse(retired.updatedAt) + 60_000 <= now ||
+        relevantWorkspaces.has(record.workspaceId))
+    ) {
+      await this.deps
+        .exclusive(record.workspaceId, () =>
+          this.purgeRetiredWorkerRecords(record.workspaceId, retired.id),
+        )
+        .catch(() => {
+          // The durable marker remains, including if the lock or registry is unavailable.
+        });
+    }
   }
 
   /** The daemon owns retries; no client connection or expiring preview is retained. */
@@ -1695,22 +1811,7 @@ export class WorkspaceTaskFinalizer {
     for (const record of await this.deps.registry.listAll()) {
       const intent = record.taskCompletion;
       const retired = record.taskFinalization;
-      if (
-        retired?.phase === "retired" &&
-        retired.pendingWorkerRecordDeletion?.length &&
-        this.deps.purgeWorkerRecords &&
-        (!retired.workerRecordDeletionError ||
-          Date.parse(retired.updatedAt) + 60_000 <= now ||
-          relevantWorkspaces.has(record.workspaceId))
-      ) {
-        await this.deps
-          .exclusive(record.workspaceId, () =>
-            this.purgeRetiredWorkerRecords(record.workspaceId, retired.id),
-          )
-          .catch(() => {
-            // The durable marker remains, including if the lock or registry is unavailable.
-          });
-      }
+      await this.resumeCleanupJournals(record, now, relevantWorkspaces);
       // An explicit workspace archive has already removed the checkout.
       // Keep replaying durable finalization journals, including worker cleanup.
       if (record.archivedAt || !intent || intent.state !== "blocked")
@@ -1803,7 +1904,7 @@ export class WorkspaceTaskFinalizer {
       (await git(source.cwd, "symbolic-ref", "HEAD")) !== integration
     )
       throw new Error("Task reminder scope changed");
-    await git(source.cwd, "merge-base", "--is-ancestor", evidence.headSha, integration);
+    await taskIntegration(source.cwd, evidence.headSha, integration, applied === null);
     if (applied !== null)
       await git(source.cwd, "merge-base", "--is-ancestor", evidence.headSha, applied);
   }
@@ -2046,6 +2147,7 @@ export class WorkspaceTaskFinalizer {
         },
       };
     });
+    if (reason === TASK_IN_USE) this.consumerProbes.set(record.workspaceId, now + 300000);
     this.reportRetry(record.workspaceId, intent, updated?.taskCompletion);
   }
 
@@ -2134,7 +2236,7 @@ export class WorkspaceTaskFinalizer {
           await write("archiving");
           await checkpoint();
           lease.commit();
-          await this.deps.archive(task.workspaceId);
+          await archiveWithoutCaches(task, () => this.deps.archive(task.workspaceId));
         }
         const source = await this.unchanged(task, true);
         await write("branch-pending");
@@ -2148,7 +2250,13 @@ export class WorkspaceTaskFinalizer {
         );
         if (refs) {
           if (refs !== task.headSha) throw new Error("Task branch advanced; branch was preserved");
-          await git(source.cwd, "branch", "-d", "--", task.branch);
+          await removeIntegratedBranch(
+            source.cwd,
+            task.branch,
+            task.headSha,
+            (await this.releaseRevision(source)) === null ? task.appliedRevision : undefined,
+            task.appliedRevision,
+          );
         }
         if (
           await git(source.cwd, "for-each-ref", "--format=%(refname)", `refs/heads/${task.branch}`)

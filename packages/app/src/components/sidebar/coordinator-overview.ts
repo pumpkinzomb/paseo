@@ -9,6 +9,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { linkedLeadActivity } from "@/project-leads/linked-activity";
 import { countLinkedApprovalStatus } from "@/project-leads/linked-approval-status";
 import { countLinkedRemoteApprovals } from "@/project-leads/remote-approvals";
+import { type Discovery, type Context } from "./coordinator-discovery";
 import { readNews } from "./coordinator-news";
 import { readInbox, resolveCoordinator } from "./coordinator-inbox";
 import { agendaKey, type AgendaPrefs } from "./coordinator-agenda";
@@ -55,14 +56,39 @@ function projectCounts(serverId: string, agentId: string) {
       remoteRoster.some((item) => item.state === "offline"),
   };
 }
+function projectTitles(serverId: string, agentId: string) {
+  const { sessions } = useSessionStore.getState();
+  const host = sessions[serverId];
+  const meta = host?.agents.get(agentId)?.metadata;
+  const local = readProjectLeadIds(meta?.[PROJECT_LEAD_LINKS_KEY]).map((id) =>
+    host?.agents.get(id),
+  );
+  const remote = readRemoteProjectLeads(meta?.[REMOTE_PROJECT_LEADS_KEY]).map((link) => {
+    const session = sessions[link.serverId];
+    const agent = session?.agents.get(link.agentId);
+    return session?.client?.isConnected && agent?.workspaceId === link.workspaceId
+      ? agent
+      : undefined;
+  });
+  return [...local, ...remote].flatMap((a) =>
+    a?.title && !a.archivedAt ? [{ text: a.title, at: a.lastActivityAt?.getTime() }] : [],
+  );
+}
 export interface Overview {
+  pick?: Discovery;
   running: number;
   approvals: number;
   mail: number;
   news: number;
   partial: boolean;
 }
-export async function overview(client: DaemonClient, pin: Pin, room: string, prefs: AgendaPrefs) {
+export async function overview(
+  client: DaemonClient,
+  pin: Pin,
+  room: string,
+  prefs: AgendaPrefs,
+  context: Context = {},
+) {
   const result: Overview = { running: 0, approvals: 0, mail: 0, news: 0, partial: false };
   const conversation = await resolveCoordinator(client, pin.agentId);
   if (agendaKey(pin.serverId, conversation.logicalId) !== room) throw Error("Coordinator changed");
@@ -80,8 +106,14 @@ export async function overview(client: DaemonClient, pin: Pin, room: string, pre
   }
   if (prefs.news) {
     try {
-      const news = await readNews(client, prefs.interests ?? "");
-      result.news = news.items.length;
+      const news = await readNews(client, prefs.interests ?? "", {
+        ...context,
+        projects: prefs.overview ? projectTitles(pin.serverId, conversation.activeAgentId) : [],
+        muted: prefs.mutedTopics,
+        liked: prefs.likedTopics,
+      });
+      result.pick = news.pick;
+      result.news = news.pick ? 1 : 0;
       result.partial ||= news.partial;
     } catch {
       result.partial = true;

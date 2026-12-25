@@ -1,4 +1,5 @@
 import { useSessionStore } from "@/stores/session-store";
+import { recentNeeds } from "./coordinator-discovery";
 import { overview } from "./coordinator-overview";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect } from "react";
@@ -46,6 +47,34 @@ export function CoordinatorReminders() {
     refetchInterval: (query) => (query.state.error ? 300000 : false),
     queryFn: () => resolveCoordinator(client!, pin!.agentId),
   });
+  const cache = useQueryClient();
+  const activeId = data?.activeAgentId;
+  useEffect(() => {
+    if (!pin || !activeId || !client || !connected || error || !getDesktopHost()) return;
+    let canceled = false;
+    async function initialize(host: Client, agentId: string, coordinator: Pin) {
+      const { enabled, proactive } = await host.manageOwnerMemory({ kind: "proactive-read" });
+      // Revision zero is pristine. Never undo an explicit switch, including after handoff.
+      if (!enabled || proactive?.revision !== 0 || proactive.reviewEnabled !== false) return;
+      const current = await readPin();
+      if (
+        canceled ||
+        current?.serverId !== coordinator.serverId ||
+        current.agentId !== coordinator.agentId
+      )
+        return;
+      await host.manageOwnerMemory(
+        { kind: "proactive-toggle", enabled: true, review: true, revision: 0 },
+        agentId,
+      );
+      await cache.invalidateQueries({ queryKey: ["coordinator-follow-up", coordinator.serverId] });
+    }
+    // A concurrent owner edit wins the revision check. Do not loop on a failed connection.
+    void initialize(client, activeId, pin).catch(() => undefined);
+    return () => {
+      canceled = true;
+    };
+  }, [pin, activeId, client, connected, error, cache]);
   if (!pin || !client || !connected || !data || error) return null;
   const room = agendaKey(server, data.logicalId);
   return <Monitor key={room} room={room} pin={pin} client={client} />;
@@ -81,9 +110,10 @@ function Monitor({ room, pin, client }: { room: string; pin: Pin; client: Client
         JSON.stringify(readAgendaPrefs(raw)) === JSON.stringify(prefs)
       );
     };
-    // Cache only IDs and deadlines. Invalidate on activity, handoff or after 30 minutes.
+    // Keep recent user text in memory only. Refresh on activity, handoff or after 30 minutes.
     let snapshot:
       | {
+          recent: ReturnType<typeof recentNeeds>;
           revision: string;
           expires: number;
           deadlines: { id: string; due: string; start: number | undefined }[];
@@ -106,10 +136,15 @@ function Monitor({ room, pin, client }: { room: string; pin: Pin; client: Client
         snapshot.expires <= Date.now()
       ) {
         const history = await readCommitments(client, conversation);
-        const deadlines = commitments(history.messages, prefs.done, Date.now()).map(
+        const deadlines = commitments(history.messages, prefs.done, Date.now(), prefs.reopened).map(
           ({ id, due, text }) => ({ id, due, start: appointmentTime(text, due) }),
         );
-        snapshot = { revision: activityKey, expires: Date.now() + 1800000, deadlines };
+        snapshot = {
+          recent: prefs.news ? recentNeeds(history.messages, Date.now()) : [],
+          revision: activityKey,
+          expires: Date.now() + 1800000,
+          deadlines,
+        };
       }
       return {
         count: snapshot.deadlines.filter((item) => item.due <= day).length,
@@ -134,6 +169,7 @@ function Monitor({ room, pin, client }: { room: string; pin: Pin; client: Client
       prefs.calendars,
       prefs.google,
       prefs.done.length,
+      prefs.reopened?.length,
     ]);
     const check = async () => {
       if (!(await current())) return;
@@ -143,7 +179,13 @@ function Monitor({ room, pin, client }: { room: string; pin: Pin; client: Client
         mac: host.platform === "darwin" ? host.calendarBrief : undefined,
         google: host.googleCalendar,
         overview:
-          prefs.overview || prefs.news ? () => overview(client, pin, room, prefs) : undefined,
+          prefs.overview || prefs.news
+            ? (previous) =>
+                overview(client, pin, room, prefs, {
+                  previous,
+                  recent: prefs.history ? snapshot?.recent : [],
+                })
+            : undefined,
         due: loadDeadlines,
         current,
         notify,
@@ -204,8 +246,7 @@ export function notificationParts(d: Digest, prefs: AgendaPrefs, t: TFunction) {
     if (d.overview.approvals)
       parts.push(t("defaultAssistant.approvalCount", { total: d.overview.approvals }));
   }
-  if (d.overview?.news && prefs.news)
-    parts.push(t("defaultAssistant.newsCounts", { total: d.overview.news }));
+  if (d.overview?.news && prefs.news) parts.push(t("defaultAssistant.newsPick"));
   if (d.soon) parts.push(t("defaultAssistant.soonCount", { total: d.soon }));
   if (d.incomplete?.length) parts.push(t("defaultAssistant.partialSummary"));
   return parts;

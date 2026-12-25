@@ -1,3 +1,15 @@
+import { eligibleExcerpt, originalDigest, type Decision } from "./memory-consolidation.js";
+import {
+  weeklyState,
+  newWeek,
+  weeklyOffer,
+  habits,
+  recordFeedback,
+  decideWeek,
+  type ReadFacts,
+  type WeeklyOffer,
+} from "./weekly-review.js";
+import { containsCredential } from "./memory-facts.js";
 import { createHash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,14 +21,6 @@ import {
 } from "@getpaseo/protocol/messages";
 import { writePrivateFileAtomic } from "../private-files.js";
 import type { PersistedWorkspaceRecord } from "../workspace-registry.js";
-import {
-  discoverPublicOpportunity,
-  publicInterestTopics,
-  publicInterests,
-  type PublicFinding,
-  type PublicInterest,
-} from "./proactive-public-sources.js";
-
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const CUE_LIMIT = 20;
@@ -32,33 +36,18 @@ const cueSchema = z
     messageId: z.string().max(200).optional(),
   })
   .strict();
-const publicTopic = z.enum(publicInterestTopics);
-const publicFinding = z
-  .object({
-    title: z.string().max(160),
-    id: z.string().regex(/^\d{4,10}$/),
-    topic: publicTopic,
-    url: z.string().max(200),
-    dueDate: z.string(),
-    expiresAt: z.number(),
-    checkedAt: z.number(),
-  })
-  .strict();
 const persisted = z
   .object({
     enabled: z.boolean(),
     revision: z.number().int().nonnegative(),
-    publicEnabled: z.boolean().default(false),
-    publicTopics: z
-      .array(z.object({ topic: publicTopic, at: z.number(), muted: z.boolean() }))
-      .max(3)
-      .default([]),
-    publicFindings: z.array(publicFinding).max(3).default([]),
-    publicNextCheckAt: z.number().default(0),
     cues: z.array(cueSchema).max(CUE_LIMIT),
     dismissed: z.array(z.object({ id: z.string(), at: z.number() })).max(96),
     offered: z.array(z.object({ id: z.string(), at: z.number() })).max(96),
     nextOfferAt: z.number(),
+    weekly: weeklyState.optional(),
+    reviewAnchor: z.string().min(1).max(200).optional(),
+    reviewedAt: z.number().optional(),
+    reviewed: z.array(z.string().length(32)).max(96).optional(),
     current: ProactiveSuggestionSchema.nullable(),
   })
   .strict();
@@ -82,10 +71,6 @@ const blank = (): State => ({
   offered: [],
   nextOfferAt: 0,
   current: null,
-  publicEnabled: false,
-  publicTopics: [],
-  publicFindings: [],
-  publicNextCheckAt: 0,
 });
 const fingerprint = (...parts: string[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
@@ -192,27 +177,81 @@ interface Ranked {
 }
 const order = (a: Ranked, b: Ranked) => a.rank - b.rank || a.item.id.localeCompare(b.item.id);
 
-/** No provider or tools run here. Only owner-approved memory and bounded local records. */
+export interface Initiative {
+  anchor: string;
+  id: string;
+  reason: "deadline" | "blocked" | "memory" | "weekly";
+  weekly?: WeeklyOffer;
+  coaching?: ReturnType<typeof habits>;
+  title: string;
+  date?: string;
+  memory: OwnerMemorySnapshot;
+  current: () => Promise<boolean>;
+  reserve: (agentId?: string) => Promise<void>;
+}
+function eligible(state: State, now: number) {
+  const hour = new Date(now).getHours();
+  return (
+    !!state.reviewAnchor &&
+    state.enabled &&
+    hour >= 8 &&
+    hour < 20 &&
+    (state.reviewedAt === undefined ||
+      (now - state.reviewedAt >= 12 * HOUR &&
+        new Date(state.reviewedAt).toDateString() !== new Date(now).toDateString()))
+  );
+}
+function reviewCandidate(state: State, memory: OwnerMemorySnapshot) {
+  const seen = new Set(state.reviewed);
+  const cue = state.current;
+  if (
+    cue &&
+    cue.reason !== "public-opportunity" &&
+    !seen.has(cue.id) &&
+    !containsCredential(cue.title)
+  )
+    return { id: cue.id, title: cue.title, reason: cue.reason, date: cue.dueDate };
+  // Dates and ordering can change without new information. Review the set once.
+  const entries = memory.entries
+    .filter(
+      (entry) =>
+        safe(entry.text) &&
+        !containsCredential(entry.text) &&
+        !containsCredential(entry.key) &&
+        !recognizeOwnerCue(entry.text, Date.parse(entry.updatedAt)) &&
+        !/^(?:default reply language|reply (?:structure|length|tone)|name|style|이름|호칭|말투)$/iu.test(
+          entry.key.trim(),
+        ),
+    )
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const first = entries[0];
+  if (first) {
+    const id = fingerprint(
+      "memory",
+      ...Array.from(new Set(entries.map((e) => e.text.normalize("NFKC").trim()))).sort(),
+    );
+    if (!seen.has(id))
+      return { id, title: first.text, reason: "memory" as const, date: first.updatedAt };
+  }
+  return undefined;
+}
+/** Passive suggestions stay local. A separate opt-in enables a bounded coordinator turn. */
 export class ProactiveSuggestions {
   private readonly file: string;
   private cached?: Promise<State>;
   private lane: Promise<unknown> = Promise.resolve();
   private timer: ReturnType<typeof setInterval> | undefined;
   private stopped = false;
-  private readonly abort = new AbortController();
 
   constructor(
     private readonly deps: {
       home: string;
       memory: () => Promise<OwnerMemorySnapshot>;
       workspaces: () => Promise<Workspace[]>;
+      readFacts?: ReadFacts;
+      review?: (request: Initiative) => Promise<void>;
       warn?: () => void;
       now?: () => number;
-      discover?: (
-        topics: readonly PublicInterest[],
-        now: number,
-        signal: AbortSignal,
-      ) => Promise<PublicFinding[]>;
     },
   ) {
     this.file = join(deps.home, "proactive-suggestions-v1.json");
@@ -224,7 +263,18 @@ export class ProactiveSuggestions {
         const stat = await lstat(this.file);
         if (!stat.isFile() || stat.nlink !== 1 || stat.size > 80_000)
           throw Error("Invalid suggestion store");
-        return persisted.parse(JSON.parse(await readFile(this.file, "utf8")));
+        // Legacy public suggestions used a fixed catalog. Do not carry them into
+        // personal discovery or transfer their opt-in to a different service.
+        const raw = JSON.parse(await readFile(this.file, "utf8"));
+        for (const field of [
+          "publicEnabled",
+          "publicTopics",
+          "publicFindings",
+          "publicNextCheckAt",
+        ])
+          delete raw[field];
+        if (raw.current?.reason === "public-opportunity") raw.current = null;
+        return persisted.parse(raw);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return blank();
         throw error;
@@ -255,14 +305,15 @@ export class ProactiveSuggestions {
   }
   start(): void {
     if (this.timer || this.stopped) return;
-    const tick = () => void this.tick().catch(() => this.deps.warn?.());
+    const tick = () => void this.check().catch(() => this.deps.warn?.());
     this.timer = setInterval(tick, 30 * 60_000);
     this.timer.unref();
     tick();
   }
   stop(): void {
     this.stopped = true;
-    this.abort.abort();
+    this.pendingWeek = undefined;
+
     clearInterval(this.timer);
     this.timer = undefined;
   }
@@ -276,7 +327,10 @@ export class ProactiveSuggestions {
     if (!authorize()) throw Error("Suggestion authority unavailable");
     return {
       enabled: state.enabled,
-      publicEnabled: state.enabled && state.publicEnabled,
+      publicEnabled: false,
+      ...(this.deps.review
+        ? { reviewEnabled: !!state.reviewAnchor, reviewedAt: state.reviewedAt }
+        : {}),
       revision: state.revision,
       current:
         state.enabled &&
@@ -289,33 +343,187 @@ export class ProactiveSuggestions {
   async toggle(value: boolean, revision: number, authorize: () => boolean) {
     await this.write(async (state) => {
       if (revision !== state.revision) throw Error("Suggestions changed elsewhere");
-      if (state.enabled === value) return;
+      if (state.enabled === value) {
+        // Even an explicit off on a pristine host must survive default initialization.
+        if (!value && state.revision === 0) state.revision++;
+        return;
+      }
       state.enabled = value;
       state.revision++;
       if (!value) {
+        delete state.reviewAnchor;
+        delete state.weekly;
         state.cues = [];
         state.current = null;
-        state.publicEnabled = false;
-        state.publicTopics = [];
-        state.publicFindings = [];
       }
     }, authorize);
     if (value) await this.tick();
   }
-  async togglePublic(value: boolean, revision: number, authorize: () => boolean) {
+  async configureReview(
+    anchor: string,
+    enabled: boolean,
+    revision: number,
+    authorize: () => boolean,
+  ) {
     await this.write(async (state) => {
-      if (revision !== state.revision || (value && !state.enabled))
-        throw Error("Suggestions changed elsewhere");
-      if (state.publicEnabled === value) return;
-      state.publicEnabled = value;
-      state.revision++;
-      if (!value) {
-        state.publicTopics = [];
-        state.publicFindings = [];
-        if (state.current?.source.kind === "official-kstartup") state.current = null;
+      if (!this.deps.review || state.revision !== revision)
+        throw Error("Reload coordinator settings");
+      if (enabled) {
+        if (!(await this.deps.memory()).enabled) throw Error("Enable memory first");
+        state.enabled = true;
+        if (state.reviewAnchor !== anchor) state.weekly = newWeek(this.now());
+        state.reviewAnchor = anchor;
+      } else {
+        delete state.reviewAnchor;
+        delete state.weekly;
       }
+      state.revision++;
     }, authorize);
-    if (value) void this.tick().catch(() => this.deps.warn?.());
+  }
+
+  private pendingWeek?: { agentId: string; anchor: string; at: number; offer: WeeklyOffer };
+  async feedback(
+    anchor: string,
+    agentId: string,
+    messageId: string,
+    text: string,
+    authorize: () => boolean,
+  ) {
+    if (
+      !this.deps.readFacts ||
+      !authorize() ||
+      !eligibleExcerpt(text) ||
+      (await this.read()).reviewAnchor !== anchor
+    )
+      return;
+    await this.write(async (state) => {
+      const memory = await this.deps.memory();
+      if (!state.enabled || state.reviewAnchor !== anchor || !memory.enabled) return;
+      const now = this.now();
+      if (!state.weekly || state.weekly.since < (memory.recoveryAfter ?? 0))
+        state.weekly = newWeek(now);
+      recordFeedback(state.weekly, {
+        agentId,
+        messageId,
+        at: now,
+        originalDigest: originalDigest({ agentId, messageId, text }),
+      });
+    }, authorize);
+  }
+  async coaching(anchor: string, after = 0) {
+    const state = await this.read();
+    if (state.reviewAnchor !== anchor || !state.weekly || state.weekly.since < after) return;
+    return habits(state.weekly, this.now());
+  }
+  resolveWeek(agentId: string, input: Decision) {
+    const pending = this.pendingWeek;
+    if (!pending || pending.offer.request.ticket !== input.ticket) return;
+    if (pending.agentId !== agentId) throw Error("Different coordinator");
+    this.pendingWeek = undefined;
+    return this.write(async (state) => {
+      const memory = await this.deps.memory();
+      const w = state.weekly;
+      if (
+        !w ||
+        state.reviewAnchor !== pending.anchor ||
+        pending.at !== w.since ||
+        !memory.enabled ||
+        pending.at < (memory.recoveryAfter ?? 0) ||
+        this.now() - pending.at > 15 * 60000
+      )
+        return { saved: false };
+      const facts = this.deps.readFacts?.(pending.offer.facts);
+      if (facts?.length !== pending.offer.facts.length) return { saved: false };
+      return { saved: decideWeek(w, pending.offer, input, this.now()) };
+    });
+  }
+  private candidate(state: State, memory: OwnerMemorySnapshot) {
+    const ordinary = reviewCandidate(state, memory);
+    if (ordinary?.reason === "deadline") return ordinary;
+    const w = state.weekly;
+    const offer =
+      w && w.since >= (memory.recoveryAfter ?? 0) && this.deps.readFacts
+        ? weeklyOffer(w, this.now(), this.deps.readFacts)
+        : undefined;
+    if (offer)
+      return {
+        reason: "weekly" as const,
+        title: "Weekly review",
+        weekly: offer,
+        id: fingerprint(
+          "weekly",
+          state.reviewAnchor!,
+          String(w!.since),
+          ...offer.facts.map((f) => f.originalDigest),
+        ),
+      };
+    return ordinary;
+  }
+  private reviewing = false;
+  private async considerReview() {
+    const state = await this.read();
+    const anchor = state.reviewAnchor;
+    if (
+      this.reviewing ||
+      !anchor ||
+      !this.deps.review ||
+      !eligible(state, this.now()) ||
+      this.stopped
+    )
+      return;
+    if (this.pendingWeek && this.now() - this.pendingWeek.at > 15 * 60000)
+      this.pendingWeek = undefined;
+    this.reviewing = true;
+    try {
+      const memory = await this.deps.memory();
+      if (!memory.enabled) return;
+      const item = this.candidate(state, memory);
+      if (!item) return;
+      const valid = async (live: State) => {
+        const latest = await this.deps.memory();
+        return (
+          !this.stopped &&
+          live.reviewAnchor === anchor &&
+          live.revision === state.revision &&
+          latest.enabled &&
+          latest.revision === memory.revision &&
+          eligible(live, this.now()) &&
+          this.candidate(live, latest)?.id === item.id
+        );
+      };
+      await this.deps.review({
+        ...item,
+        anchor,
+        memory,
+        current: async () => valid(await this.read()),
+        coaching: await this.coaching(anchor, memory.recoveryAfter),
+        reserve: async (agentId) => {
+          const at = this.now();
+          await this.write(async (live) => {
+            if (!(await valid(live))) throw Error("Coordinator review changed");
+            live.reviewedAt = at;
+            if (item.reason === "weekly" && live.weekly) {
+              live.weekly.since = at;
+              live.weekly.refs = [];
+              live.weekly.rules = live.weekly.rules.filter(
+                (r) => !r.trial || at - r.since < 14 * DAY,
+              );
+            }
+            live.reviewed = [...(live.reviewed ?? []), item.id].slice(-96);
+          });
+          if (item.reason === "weekly" && agentId)
+            this.pendingWeek = { agentId, anchor, at, offer: item.weekly };
+        },
+      });
+    } finally {
+      this.reviewing = false;
+    }
+  }
+  // Old clients may still send this RPC. Never launch a second discovery loop.
+  async togglePublic(value: boolean, revision: number, authorize: () => boolean) {
+    const snapshot = await this.state(authorize, true);
+    if (revision !== snapshot.revision) throw Error("Suggestions changed elsewhere");
+    if (value) throw Error("Interest discovery is managed in the coordinator briefing");
   }
   async dismiss(id: string, revision: number, authorize: () => boolean) {
     await this.write(async (state) => {
@@ -335,28 +543,10 @@ export class ProactiveSuggestions {
     const initial = await this.read();
     if (!initial.enabled || !authorize() || !(await this.deps.memory()).enabled) return;
     const recognized = recognizeOwnerCue(text, this.now());
-    const interest =
-      initial.publicEnabled &&
-      text.length <= 1000 &&
-      !text.trimStart().startsWith("/") &&
-      !/[?？\r\n“”"]/u.test(text) &&
-      safe(text)
-        ? publicInterests(text)
-        : { topics: [], muted: false };
-    if (!recognized && !interest.topics.length) return;
+    if (!recognized) return;
     let shouldTick = false;
     await this.write(async (state) => {
       if (!state.enabled || !(await this.deps.memory()).enabled) return;
-      if (state.publicEnabled) {
-        for (const topic of interest.topics) {
-          state.publicTopics = [
-            ...state.publicTopics.filter((entry) => entry.topic !== topic),
-            { topic, at: this.now(), muted: interest.muted },
-          ];
-          shouldTick = true;
-        }
-      }
-      if (!recognized) return;
       const key = fingerprint("topic", recognized.topic);
       if (recognized.kind === "closed") {
         this.remember(state.dismissed, key);
@@ -384,6 +574,10 @@ export class ProactiveSuggestions {
     list.push({ id, at: this.now() });
     if (list.length > 96) list.shift();
   }
+  async check() {
+    await this.tick();
+    await this.considerReview();
+  }
   async tick(): Promise<void> {
     if (this.stopped || !(await this.read()).enabled) return;
     await this.write(async (state) => {
@@ -391,6 +585,11 @@ export class ProactiveSuggestions {
       const now = this.now();
       state.dismissed = state.dismissed.filter((entry) => now - entry.at <= 90 * DAY);
       state.offered = state.offered.filter((entry) => now - entry.at <= 90 * DAY);
+      if (state.weekly) {
+        const memory = await this.deps.memory();
+        if (!memory.enabled || state.weekly.since < (memory.recoveryAfter ?? 0))
+          delete state.weekly;
+      }
       const candidates = await this.candidates(state, now);
       if (state.current) {
         const refreshed =
@@ -411,71 +610,6 @@ export class ProactiveSuggestions {
         state.revision++;
       }
     });
-  }
-  private async publicCandidates(
-    state: State,
-    now: number,
-    memory: OwnerMemorySnapshot,
-    available: Map<string, Ranked>,
-  ): Promise<void> {
-    if (!state.publicEnabled || !memory.enabled) {
-      state.publicFindings = [];
-      state.publicTopics = [];
-      return;
-    }
-    const cutoff = now - 30 * DAY;
-    state.publicTopics = state.publicTopics.filter((entry) => entry.at >= cutoff);
-    const topics = new Map<PublicInterest, { at: number; muted: boolean }>();
-    const update = (topic: PublicInterest, item: { at: number; muted: boolean }) => {
-      const prior = topics.get(topic);
-      if (!prior || prior.at < item.at || (prior.at === item.at && item.muted))
-        topics.set(topic, item);
-    };
-    for (const entry of state.publicTopics) update(entry.topic, entry);
-    for (const entry of memory.entries) {
-      const at = Date.parse(entry.updatedAt);
-      if (at < cutoff || at > now || !safe(entry.text)) continue;
-      const matched = publicInterests(entry.key + " " + entry.text);
-      for (const topic of matched.topics) update(topic, { at, muted: matched.muted });
-    }
-    const active = [...topics].filter(([, value]) => !value.muted).map(([topic]) => topic);
-    if (!active.length) {
-      state.publicFindings = [];
-      return;
-    }
-    // A single daily scan even after a provider error, with no model, no
-    // per-user search query, and no notification for an empty result.
-    if (state.publicNextCheckAt <= now) {
-      state.publicNextCheckAt = now + DAY;
-      try {
-        const signal = this.abort.signal;
-        const seen = new Set([...state.offered, ...state.dismissed].map(({ id }) => id));
-        state.publicFindings = this.deps.discover
-          ? await this.deps.discover(active, now, signal)
-          : await discoverPublicOpportunity(active, now, signal, fetch, (officialId) => {
-              const id = fingerprint("official-kstartup", officialId);
-              return id !== state.current?.id && seen.has(id);
-            });
-      } catch {
-        state.publicFindings = [];
-        if (!this.abort.signal.aborted) this.deps.warn?.();
-      }
-    }
-    for (const item of state.publicFindings) {
-      if (!active.includes(item.topic) || item.expiresAt <= now || now - item.checkedAt > 2 * DAY)
-        continue;
-      const id = fingerprint("official-kstartup", item.id);
-      available.set(id, {
-        rank: 3 * DAY + Math.max(0, item.expiresAt - now),
-        item: {
-          id,
-          title: item.title,
-          reason: "public-opportunity",
-          dueDate: item.dueDate,
-          source: { kind: "official-kstartup", url: item.url, topic: item.topic },
-        },
-      });
-    }
   }
   private async candidates(state: State, now: number): Promise<Ranked[]> {
     const [memory, workspaces] = await Promise.all([this.deps.memory(), this.deps.workspaces()]);
@@ -540,7 +674,7 @@ export class ProactiveSuggestions {
         },
       });
     }
-    await this.publicCandidates(state, now, memory, items);
+
     return [...items.values()].filter(
       ({ item }) => !state.dismissed.some(({ id }) => id === item.id),
     );

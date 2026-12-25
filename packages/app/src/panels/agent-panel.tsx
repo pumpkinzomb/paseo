@@ -1,3 +1,4 @@
+import { CoordinatorRail } from "@/components/sidebar/coordinator-rail";
 import { AssistantComposerModelSwitch } from "@/default-assistant/composer-model-switch";
 import { collectInternalReportSenderKeys } from "@/agent-stream/internal-report-senders";
 import {
@@ -29,7 +30,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { StyleSheet as RNStyleSheet, Text, View } from "react-native";
+import { StyleSheet as RNStyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import invariant from "tiny-invariant";
 import { shallow, useShallow } from "zustand/shallow";
@@ -455,6 +456,12 @@ export function AgentConversationPanel() {
     target.kind === "agent" ? target.agentId : undefined,
   );
   const conversation = segment.data ?? null;
+  const [fitsProfile, setFitsProfile] = useState(false);
+  const visibleProfile = useRetainedPanelActive();
+  const measureProfile = useCallback(
+    (event: LayoutChangeEvent) => setFitsProfile(event.nativeEvent.layout.width >= 840),
+    [],
+  );
   // Extra logical-segment lookup cannot gate opening the requested chat.
   // Only retarget when this host positively returned the active segment.
   useViewedAssistantSegment(serverId, pane.tabId, conversation?.activeAgentId);
@@ -478,21 +485,36 @@ export function AgentConversationPanel() {
     <AssistantConversationProvider value={conversation}>
       <PaneProvider value={resolvedPane}>
         <RetainedChatContent>
-          <AgentPanelContent
-            serverId={serverId}
-            workspace={resolvedPane.workspace}
-            target={resolvedTarget}
-            surface={surface}
-            isPaneFocused={isInteractive}
-            onOpenWorkspaceFile={openFileInWorkspace}
-            onOpenWorkspaceDirectory={openWorkspaceDirectory}
-          />
+          <View style={profileLayout.row} onLayout={!isCompact ? measureProfile : undefined}>
+            <View style={profileLayout.chat}>
+              <AgentPanelContent
+                serverId={serverId}
+                workspace={resolvedPane.workspace}
+                target={resolvedTarget}
+                surface={surface}
+                isPaneFocused={isInteractive}
+                onOpenWorkspaceFile={openFileInWorkspace}
+                onOpenWorkspaceDirectory={openWorkspaceDirectory}
+              />
+            </View>
+            {visibleProfile && conversation && fitsProfile && !isCompact && (
+              <CoordinatorRail
+                workspaceId={effectiveWorkspaceId}
+                serverId={serverId}
+                conversation={conversation}
+              />
+            )}
+          </View>
         </RetainedChatContent>
       </PaneProvider>
     </AssistantConversationProvider>
   );
 }
 
+const profileLayout = RNStyleSheet.create({
+  row: { flex: 1, minWidth: 0, minHeight: 0, flexDirection: "row" },
+  chat: { flex: 1, minWidth: 0, minHeight: 0 },
+});
 export const agentPanelRegistration = definePanel("agent", {
   component: AgentConversationPanel,
   useDescriptor: useAgentDescriptor,

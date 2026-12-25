@@ -117,6 +117,18 @@ const PersistedWorkspaceRecordSchema = z.object({
       failure: z.object({ code: z.string(), error: z.string() }).optional(),
     })
     .optional(),
+  pendingTaskBranch: z
+    .object({
+      branch: z.string(),
+      head: z.string(),
+      tip: z.string(),
+      root: z.string(),
+      source: z.string(),
+      archivedAt: z.string(),
+      retryAfter: z.number(),
+      attempts: z.number(),
+    })
+    .optional(),
   taskFinalization: WorkspaceTaskFinalizationSchema.optional(),
   taskCompletion: WorkspaceTaskCompletionSchema.optional(),
   taskCompletionReview: WorkspaceTaskCompletionReviewSchema.optional(),

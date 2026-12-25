@@ -1072,68 +1072,90 @@ it("preserves an advanced branch instead of marking partial retirement successfu
   expect((await f.registry.get("task"))?.taskFinalization?.phase).toBe("blocked");
 });
 
-it("composes the real deletion fence, archive queue, stored-agent archive and worktree removal without self-invalidation", async () => {
-  const f = await fixture();
-  const storage = new AgentStorage(path.join(f.root, "agents"), f.logger);
-  await storage.initialize();
-  await storage.upsert(
-    parseStoredAgentRecord({
-      id: "worker",
-      provider: "codex",
-      cwd: f.task,
-      workspaceId: "task",
-      createdAt: "now",
-      updatedAt: "now",
-      labels: f.parents.get("worker")!.labels,
-    }),
-  );
-  const manager = new AgentManager({ clients: {}, registry: storage, logger: f.logger });
-  const queue = new WorkspaceArchiveOperations();
-  f.deps.gate = manager.taskFinalizationGate;
-  f.deps.exclusive = (id, operation) => manager.withWorkspaceSessionDeletion(id, operation);
-  const archivePorts: ArchiveDependencies = {
-    agentManager: manager,
-    agentStorage: storage,
-    github: { invalidate: vi.fn() } as unknown as ArchiveDependencies["github"],
-    workspaceGitService: {
-      getSnapshot: vi.fn(),
-      invalidateWorktrees: vi.fn(),
-      scheduleRefreshForCwd: vi.fn(),
-    },
-    findWorkspaceIdForCwd: async () => "task",
-    getWorkspace: (id) => f.registry.get(id),
-    listActiveWorkspaces: async () => (await f.registry.listAll()).filter((r) => !r.archivedAt),
-    archiveWorkspaceRecord: async (id) => {
-      await f.registry.archive(id, new Date().toISOString());
-    },
-    emitWorkspaceUpdatesForWorkspaceIds: async () => {},
-    markWorkspaceArchiving: () => {},
-    clearWorkspaceArchiving: () => {},
-    killTerminalsForWorkspace: async () => {},
-    sessionLogger: f.logger,
-  };
-  f.deps.archive = async (id) => {
-    const outcome = await queue.archive(id, (signal) =>
-      archiveByScope(archivePorts, {
-        scope: { kind: "workspace", workspaceId: id },
-        requestId: "review",
-        signal,
+it.each([false, true, "manual", "unmerged"] as const)(
+  "composes the real deletion fence, archive queue and worktree removal (cache %s)",
+  async (cache) => {
+    const f = await fixture();
+    const storage = new AgentStorage(path.join(f.root, "agents"), f.logger);
+    await storage.initialize();
+    await storage.upsert(
+      parseStoredAgentRecord({
+        id: "worker",
+        provider: "codex",
+        cwd: f.task,
+        workspaceId: "task",
+        createdAt: "now",
+        updatedAt: "now",
+        labels: f.parents.get("worker")!.labels,
       }),
     );
-    expect(outcome.kind, JSON.stringify(outcome)).toBe("archived");
-    if (outcome.kind !== "archived" || !outcome.result.removedDirectory)
-      throw Error("Task archive did not verify checkout removal: " + JSON.stringify(outcome));
-  };
-  const service = new WorkspaceTaskFinalizer(f.deps),
-    principal = {};
-  const preview = await service.inspect(principal, "task");
-  expect(preview.blockers).toEqual([]);
-  const result = await service.apply(principal, preview.previewToken!, () => true);
-  expect(result.phase, result.reason).toBe("retired");
-  expect((await storage.get("worker"))?.archivedAt).toBeTruthy();
-  expect(f.git("branch", "--list", "task-reviewed")).toBe("");
-  await manager.withWorkspaceSessionDeletion("task", async () => {});
-});
+    const manager = new AgentManager({ clients: {}, registry: storage, logger: f.logger });
+    const queue = new WorkspaceArchiveOperations();
+    f.deps.gate = manager.taskFinalizationGate;
+    f.deps.exclusive = (id, operation) => manager.withWorkspaceSessionDeletion(id, operation);
+    if (cache === true) {
+      const dir = path.join(f.task, "node-compile-cache", "v24.2.0-arm64-7b018323-501");
+      await mkdir(dir, { recursive: true });
+      const data = Buffer.alloc(128);
+      data.writeUInt32LE(0x8adfdbb2, 0);
+      data.writeUInt32LE(data.length - 20, 8);
+      data.writeUInt16LE(0xc0de, 22);
+      data.writeUInt32LE(crc32(data.subarray(20)), 16);
+      await writeFile(path.join(dir, "1234abcd"), data);
+    }
+    const archivePorts: ArchiveDependencies = {
+      agentManager: manager,
+      agentStorage: storage,
+      github: { invalidate: vi.fn() } as unknown as ArchiveDependencies["github"],
+      workspaceGitService: {
+        getSnapshot: vi.fn(),
+        invalidateWorktrees: vi.fn(),
+        scheduleRefreshForCwd: vi.fn(),
+      },
+      findWorkspaceIdForCwd: async () => "task",
+      branchRegistry: f.registry,
+      getWorkspace: (id) => f.registry.get(id),
+      listActiveWorkspaces: async () => (await f.registry.listAll()).filter((r) => !r.archivedAt),
+      archiveWorkspaceRecord: async (id) => {
+        await f.registry.archive(id, new Date().toISOString());
+      },
+      emitWorkspaceUpdatesForWorkspaceIds: async () => {},
+      markWorkspaceArchiving: () => {},
+      clearWorkspaceArchiving: () => {},
+      killTerminalsForWorkspace: async () => {},
+      sessionLogger: f.logger,
+    };
+    f.deps.archive = async (id) => {
+      const outcome = await queue.archive(id, (signal) =>
+        archiveByScope(archivePorts, {
+          scope: { kind: "workspace", workspaceId: id },
+          requestId: "review",
+          signal,
+        }),
+      );
+      expect(outcome.kind, JSON.stringify(outcome)).toBe("archived");
+      if (outcome.kind !== "archived" || !outcome.result.removedDirectory)
+        throw Error("Task archive did not verify checkout removal: " + JSON.stringify(outcome));
+    };
+    if (typeof cache === "string") {
+      if (cache === "unmerged") f.git("update-ref", "refs/heads/main", f.base, f.head);
+      await f.deps.archive("task");
+      expect((await f.registry.get("task"))?.pendingTaskBranch).toBeUndefined();
+      expect(Boolean(f.git("branch", "--list", "task-reviewed"))).toBe(cache === "unmerged");
+      expect(f.git("for-each-ref", "refs/neko/retired/")).toBe("");
+      return;
+    }
+    const service = new WorkspaceTaskFinalizer(f.deps),
+      principal = {};
+    const preview = await service.inspect(principal, "task");
+    expect(preview.blockers).toEqual([]);
+    const result = await service.apply(principal, preview.previewToken!, () => true);
+    expect(result.phase, result.reason).toBe("retired");
+    expect((await storage.get("worker"))?.archivedAt).toBeTruthy();
+    expect(f.git("branch", "--list", "task-reviewed")).toBe("");
+    await manager.withWorkspaceSessionDeletion("task", async () => {});
+  },
+);
 
 it("requires fresh review after a newer applied release and same-lead provider continuation for partial retirement", async () => {
   const f = await fixture(),
@@ -3727,3 +3749,79 @@ it("does not retry unchanged unpublished files on repeated idle events and notic
   await service.reconcileCompletions(now + 130000);
   expect((await f.registry.get("task"))!.taskCompletion!.state).toBe("retired");
 });
+
+it("retires exact cherry-picks only after completion, without keeping a recovery ref", async () => {
+  const f = await fixture();
+  const next = f.git(
+    "commit-tree",
+    f.head + "^{tree}",
+    "-p",
+    f.base,
+    "-m",
+    "independent integration",
+  );
+  f.git("update-ref", "refs/heads/main", next, f.head);
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  await service.reconcileCompletions();
+  expect(f.state.archives).toBe(0);
+  await service.declareComplete("task", f.head);
+  await service.reconcileCompletions();
+  const result = await service.status("task");
+  expect(result?.phase, result?.reason).toBe("retired");
+  expect(f.git("branch", "--list", "task-reviewed")).toBe("");
+  expect(f.git("for-each-ref", "refs/neko/retired/")).toBe("");
+  expect(f.git("rev-parse", "main")).toBe(next);
+});
+it("does not treat changed whitespace as an exact replay", async () => {
+  const f = await fixture();
+  f.git("update-ref", "refs/heads/main", f.base, f.head);
+  await writeFile(path.join(f.source, "task.txt"), "reviewed  work\n");
+  f.git("add", "task.txt");
+  f.git("commit", "-m", "task");
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    releaseRepository: path.join(f.root, "other"),
+  });
+  await service.declareComplete("task", f.head);
+  await service.reconcileCompletions();
+  expect(f.state.archives).toBe(0);
+});
+it("probes an open consumer without repeatedly closing sessions and resumes on release", async () => {
+  const f = await fixture();
+  let busy = true;
+  const service = new WorkspaceTaskFinalizer({
+    ...f.deps,
+    assertNoConsumers: async () => {
+      if (busy) throw Error("Task checkout still has an open process or file consumer");
+    },
+  });
+  const now = Date.now();
+  await service.declareComplete("task", f.head);
+  await service.reconcileCompletions(now + 1000);
+  await service.reconcileCompletions(now + 400000);
+  expect(f.state.closes).toBe(1);
+  expect((await f.registry.get("task"))?.taskCompletion?.attempts).toBe(1);
+  busy = false;
+  await service.reconcileCompletions(now + 800000);
+  expect((await service.status("task"))?.phase).toBe("retired");
+});
+
+it.each(["removed", "retained", "advanced"])(
+  "resumes manual branch cleanup after restart (%s)",
+  async (state) => {
+    const f = await fixture();
+    await f.registry.archive("task", new Date().toISOString());
+    const { stageBranchRemoval } = await import("./task-integration.js");
+    const pending = await stageBranchRemoval({ branchRegistry: f.registry }, ["task"], f.task);
+    expect(pending).toBeTruthy();
+    if (state !== "retained") f.git("worktree", "remove", "--force", f.task);
+    if (state === "advanced") f.git("update-ref", "refs/heads/task-reviewed", f.base, f.head);
+    await new WorkspaceTaskFinalizer(f.deps).reconcileCompletions(Date.now() + 90000);
+    expect((await f.registry.get("task"))?.pendingTaskBranch).toBeUndefined();
+    expect(Boolean(f.git("branch", "--list", "task-reviewed"))).toBe(state !== "removed");
+    expect(f.git("for-each-ref", "refs/neko/retired/")).toBe("");
+  },
+);

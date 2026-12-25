@@ -1,3 +1,4 @@
+import { appendWorkerCloseout, type CloseoutSnapshot } from "../../worker-closeout.js";
 import type { AgentPermissionRequest } from "../../agent-sdk-types.js";
 import type { PendingWork } from "../index.js";
 export type FinishNotificationReason =
@@ -40,6 +41,7 @@ interface FinishNotificationBodyInput {
   remote?: boolean;
   title: string;
   reason: FinishNotificationReason;
+  snapshot?: CloseoutSnapshot | null;
   lastAssistantMessage: string | null;
   permissionRequest?: AgentPermissionRequest;
   /** The turn ended with this work pending; the subscription stays. */
@@ -110,6 +112,7 @@ export function formatFinishNotificationBody(params: FinishNotificationBodyInput
     );
   }
   if (shouldRecover(params)) sections.push(outcomeRecovery);
+  appendWorkerCloseout(sections, params);
   let lastAssistantMessage = params.lastAssistantMessage?.trim();
   if (lastAssistantMessage) {
     if (lastAssistantMessage.length > FINISH_NOTIFICATION_MESSAGE_LIMIT) {

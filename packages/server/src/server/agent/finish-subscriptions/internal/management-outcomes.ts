@@ -1,3 +1,4 @@
+import { workerCloseout } from "../../worker-closeout.js";
 import { outcomeRecovery } from "./notification.js";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -120,7 +121,11 @@ export function createManagementOutcomes(deps: {
       row.event === "permission-required"
         ? "A worker needs permission. Check list_pending_permissions on the exact host and use review_remote_permission if authorized. Only escalate an actual owner decision. Acknowledging this reminder does not allow or deny the request."
         : "A worker reached a terminal outcome. Check its exact session result and update the assigned work before marking the event handled." +
-          outcomeRecovery;
+          " " +
+          outcomeRecovery +
+          (row.event === "finished" || row.event === "closed"
+            ? " " + workerCloseout({ workspaceId: row.childWorkspaceId })
+            : "");
     return `${detail}
 Outcome ID: ${row.id}
 Assignment: ${row.pin.id}

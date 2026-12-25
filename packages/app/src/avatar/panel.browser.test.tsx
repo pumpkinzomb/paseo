@@ -1,3 +1,4 @@
+import { avatarExpressionDelivery } from "@/runtime/avatar-expression-delivery";
 import { profileGlassPalette } from "./profile-glass-palette";
 import { contrastRatio } from "@/utils/color";
 import { UnistylesRuntime } from "react-native-unistyles";
@@ -155,7 +156,7 @@ const containerStyle = { width: 357, height: 675, display: "flex" };
 const fillCanvasStyle = { width: "100%", height: "100%" };
 let query: QueryClient;
 let revision = 0;
-const projection = new AgentDirectoryReplica("host", () => {});
+let projection: AgentDirectoryReplica;
 function publish(id: string, patch: Partial<Agent> = {}) {
   const current = useSessionStore.getState().sessions.host?.agents.get(id);
   const value: Agent = {
@@ -269,6 +270,8 @@ beforeEach(async () => {
   transport.connected = true;
   transport.leases = 0;
   revision = 0;
+  projection = new AgentDirectoryReplica("host", () => {});
+  for (const id of ["a", "b", "next"]) avatarExpressionDelivery.forget("host", id);
   transport.client.getDefaultAssistantConversation.mockImplementation(async () => ({
     conversation: transport.conversation,
   }));
@@ -456,7 +459,7 @@ describe("app-native avatar binding", () => {
       for (const dpr of [1, 2, 1]) {
         Object.defineProperty(globalThis, "devicePixelRatio", { configurable: true, value: dpr });
         await waitFor(() => expect(canvas().width).toBe(Math.round(canvas().clientWidth * dpr)));
-        expect(canvas().height).toBe(Math.round(canvas().clientHeight * dpr));
+        expect(canvas().height).toBe(Math.round(bounds.height * dpr));
         expect(canvas().getBoundingClientRect().width).toBe(bounds.width);
         expect(canvas().getBoundingClientRect().height).toBe(bounds.height);
         await commands.pointerPath('[data-testid="agent-avatar"] canvas', [{ x: 0.5, y: 0.12 }]);
@@ -498,7 +501,7 @@ describe("app-native avatar binding", () => {
         Object.defineProperty(globalThis, "devicePixelRatio", { configurable: true, value: dpr });
         previous.dispatchEvent(new Event("change"));
         await waitFor(() => expect(target.width).toBe(Math.round(target.clientWidth * dpr)));
-        expect(target.height).toBe(Math.round(target.clientHeight * dpr));
+        expect(target.height).toBe(Math.round(target.getBoundingClientRect().height * dpr));
         expect(resolutions).toHaveLength(index + 2);
         const still = target.dataset.frames;
         previous.dispatchEvent(new Event("change"));
@@ -681,8 +684,14 @@ describe("app-native avatar binding", () => {
           { x: 0.43, y: 0.57 },
           { x: 0.39, y: 0.57 },
         ],
-      ])
+      ]) {
+        // The wide, short layout scrolls. Bring the gesture into view before pressing.
+        const panel = screen.getByTestId("avatar-panel");
+        const portraitHeight = canvas().offsetHeight;
+        panel.scrollTop = Math.max(0, portraitHeight * points[0].y - panel.clientHeight / 2);
         await commands.pointerPath('[data-testid="agent-avatar"] canvas', points);
+      }
+      screen.getByTestId("avatar-panel").scrollTop = 0;
       await waitFor(() => expect(transport.client.sendAvatarAction).toHaveBeenCalledTimes(4));
       expect(
         transport.client.sendAvatarAction.mock.calls.map(([input]) => input.gesture.region),
@@ -865,6 +874,7 @@ describe("app-native avatar binding", () => {
     const fps = ((Number(element.dataset.frames) - before) * 1000) / (performance.now() - start);
     expect(fps).toBeGreaterThan(12);
     expect(fps).toBeLessThan(25);
+    expect(element.dataset.renderMode).toBe("portrait");
     const [columns, rows] = element.dataset.grid!.split("×").map(Number);
     expect(columns * rows).toBeLessThanOrEqual(40000);
     const screenshot = await page.screenshot({ element: screen.getByTestId("avatar-panel") });
@@ -1047,7 +1057,7 @@ describe("live model-authored expression bridge", () => {
   });
 });
 
-it("advertises presence from the real ready glyph canvas and releases hidden/retained/disconnected targets", async () => {
+it("advertises presence from the real ready portrait canvas and releases hidden/retained/disconnected targets", async () => {
   useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), { packId: "sunny" });
   const view = render(show());
   await ready();
@@ -1979,7 +1989,7 @@ it("completes natural physical head pats, two-dimensional strokes and cheek rubs
     label.textContent = frame.label;
     image.width = frame.data.width;
     image.height = frame.data.height;
-    image.style.cssText = "width:357px;height:675px";
+    image.style.cssText = "width:304px;height:auto";
     image.getContext("2d")!.putImageData(frame.data, 0, 0);
     item.append(label, image);
     gallery.append(item);
@@ -2094,7 +2104,7 @@ it("keeps genuine rapid contact and passive pointer motion smooth without mocked
     title.textContent = snapshot.label;
     image.width = snapshot.data.width;
     image.height = snapshot.data.height;
-    image.style.cssText = "width:357px;height:675px";
+    image.style.cssText = "width:304px;height:auto";
     image.getContext("2d")!.putImageData(snapshot.data, 0, 0);
     frame.append(title, image);
     gallery.append(frame);
@@ -2147,7 +2157,7 @@ it("varies live contact without losing the completed action or restarting its an
   }
 });
 
-// These captures use the real registered panel and real ASCII canvas, not a portrait image mock.
+// These captures use the real registered panel and real portrait canvas, not a portrait image mock.
 it.each([288, 320, 360])(
   "captures the approved full avatar panel at %ipx and follows title edits",
   async (width) => {
@@ -2188,7 +2198,6 @@ it.each([288, 320, 360])(
     await waitFor(() => expect(screen.getByText("새 이름이 즉시 표시")).toBeTruthy());
     await page.screenshot({
       element: screen.getByTestId("approved-full-panel"),
-      path: "/tmp/Neko-approved-full-" + width + ".png",
     });
     mounted.unmount();
   },
@@ -2238,7 +2247,6 @@ it("keeps the unassigned avatar settings and Profile text on the chosen app them
   expect(getComputedStyle(soul).color).toBe(rgb(theme.colors.foreground));
   await page.screenshot({
     element: screen.getByTestId("avatar-panel"),
-    path: "/tmp/Neko-profile-settings-" + theme.colorScheme + ".png",
   });
   mounted.unmount();
 });
@@ -2256,9 +2264,6 @@ it.each([288, 320, 360])(
     transport.localized = true;
     useAvatarPreferences.getState().setFace(avatarOwnerKey("host", "a"), null);
     const theme = UnistylesRuntime.getTheme();
-    const scheme =
-      (import.meta as ImportMeta & { env?: Record<string, string> }).env?.VITE_TEST_AVATAR_THEME ||
-      theme.colorScheme;
     const view = (active = true) => (
       <div style={panelLayout(width, 780)}>
         <QueryClientProvider client={query}>
@@ -2323,14 +2328,12 @@ it.each([288, 320, 360])(
     expect(screen.getByText("소울").getBoundingClientRect().top).toBe(textTop);
     await page.screenshot({
       element: panel,
-      path: "/tmp/neko-theme-glass/" + scheme + "-settings-" + width + ".png",
     });
     if (width === 320) {
       const start = performance.now();
       for (let i = 0; i < 18; i++) {
         await page.screenshot({
           element: panel,
-          path: "/tmp/neko-theme-glass/" + scheme + "-frame-" + String(i).padStart(2, "0") + ".png",
         });
         await new Promise((resolve) =>
           setTimeout(resolve, Math.max(0, (i + 1) * 333 - (performance.now() - start))),
@@ -2457,7 +2460,6 @@ it("updates the open panel through runtime themes and bounds the brightest neutr
       if (name === "darkZinc" || name === "darkPureBlack")
         await page.screenshot({
           element: root,
-          path: "/tmp/neko-theme-glass/bright-" + name + ".png",
         });
       for (const loop of root.getAnimations({ subtree: true })) loop.play();
     }

@@ -75,6 +75,7 @@ import type { FileObserver } from "./file-explorer/observer.js";
 import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import { CreationService } from "./creation/index.js";
 import { MessageReceipts } from "./message-receipts/index.js";
+import { createCoordinatorReview } from "./agent/coordinator-review.js";
 import { createGmailLeadWake } from "./plugins/builtin/gmail-lead-wake.js";
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage, Server as HTTPServer } from "http";
@@ -875,7 +876,10 @@ export class VoiceAssistantWebSocketServer {
   ) {
     if (!this.agentManager.hasInFlightRun(agentId))
       throw Error("Memory synthesis requires the active lead turn");
-    return this.ownerMemory.resolveSynthesis(agentId, input);
+    return (
+      this.proactiveSuggestions.resolveWeek(agentId, input) ??
+      this.ownerMemory.resolveSynthesis(agentId, input)
+    );
   }
   private unsubscribeMemoryCompaction?: () => void;
   private readonly proactiveSuggestions: ProactiveSuggestions;
@@ -1346,6 +1350,17 @@ export class VoiceAssistantWebSocketServer {
     });
     this.ownerMemory = new OwnerMemory(paseoHome, Date.now, wsConfig.memoryCatalog);
     this.proactiveSuggestions = new ProactiveSuggestions({
+      readFacts: wsConfig.memoryCatalog
+        ? (refs) => wsConfig.memoryCatalog!.admittedExcerpts(refs)
+        : undefined,
+      review: createCoordinatorReview({
+        paseoHome,
+        agentManager,
+        agentStorage,
+        receipts: this.messageReceipts,
+        queued: (id) => this.agentMessages.hasPending(id),
+        logger: this.logger,
+      }),
       home: paseoHome,
       memory: () => this.ownerMemory.read(),
       workspaces: () => this.workspaceRegistry.listAll(),

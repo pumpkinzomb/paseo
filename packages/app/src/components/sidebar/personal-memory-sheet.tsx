@@ -101,13 +101,6 @@ export function PersonalMemorySheet({
         revision: state.revision,
       });
     };
-    const togglePublic = () => {
-      void change({
-        kind: "proactive-public",
-        enabled: !state.publicEnabled,
-        revision: state.revision,
-      });
-    };
     const openLink = () => {
       const source = state?.current?.source;
       if (source?.kind === "official-kstartup")
@@ -121,11 +114,10 @@ export function PersonalMemorySheet({
           revision: state.revision,
         });
     };
-    return { toggle, togglePublic, openLink, dismiss, state };
+    return { toggle, openLink, dismiss, state };
   }, [snapshot, change, t]);
   function renderProactive({
     toggle,
-    togglePublic,
     openLink,
     dismiss,
     state,
@@ -158,20 +150,6 @@ export function PersonalMemorySheet({
         <Button variant="outline" disabled={busy} onPress={toggle}>
           {t(state.enabled ? "leadIdentity.proactive.disable" : "leadIdentity.proactive.enable")}
         </Button>
-        {state.enabled ? (
-          <>
-            <Text selectable style={styles.detail}>
-              {t("leadIdentity.proactive.publicScope")}
-            </Text>
-            <Button variant="outline" disabled={busy} onPress={togglePublic}>
-              {t(
-                state.publicEnabled
-                  ? "leadIdentity.proactive.disablePublic"
-                  : "leadIdentity.proactive.enablePublic",
-              )}
-            </Button>
-          </>
-        ) : null}
         {state.current ? (
           <View style={styles.suggestion} testID="owner-proactive-current">
             <Text selectable style={styles.heading}>

@@ -86,8 +86,28 @@ pending work, and unsupported or uncertain native deletions. The tool does not
 delete the workspace, project files or other records; `archive_agent` and
 `kill_agent` still do not delete conversation history.
 
-
 Account rollover creates a new native segment only for an independent Lead,
 not a worker. Neither a rollover predecessor nor its successor is a worker
 cleanup target. This recovery path does not transfer archived worker ownership
 to another Lead segment; logical room membership alone is not deletion authority.
+
+## Turn scratch and task retirement
+
+Use `prepare_task_artifacts` with `lifetime: "turn"` for disposable intermediate files.
+A successful turn removes only its own verified scratch directory. Keep deliverables
+in session storage (the default) or the requested project destination. Interrupted
+turns and existing files elsewhere in the workspace remain available for recovery.
+
+Standalone projects accept an exact replay when ancestry fails. The last 512
+first-parent integration commits must contain the consecutive raw changes of the
+linear task (up to 64 commits), including paths, modes and both blob IDs.
+Squashes and conflicting edits can require review. Signed releases still require
+ancestry. Integration does not replace completion. If a process holds the checkout,
+the retry probes for open handles before repeating retirement.
+
+Both automatic retirement and explicit archive of a verified, merged task remove
+the local task branch without creating a recovery ref. The Git transaction checks
+both the integration tip and the reviewed task tip. Only a successful checkout
+removal permits branch cleanup. An interrupted manual archive resumes from its
+pending record, with at most three delayed retries on Git errors. A retained
+checkout, a changed task tip or an unproven merge leaves the branch intact.

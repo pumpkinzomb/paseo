@@ -50,6 +50,7 @@ export function AvatarCanvas({
     setFailure(null);
     void mountAvatar(canvas.current, {
       imageUrl: sunnyAssets.portrait,
+      portraitMode: true,
       onActivityChange: (active) => {
         if (gate.accepts(token)) latestActivity.current(active);
       },

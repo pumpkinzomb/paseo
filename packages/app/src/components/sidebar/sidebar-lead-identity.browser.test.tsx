@@ -219,35 +219,12 @@ it("edits owner memory with the current revision and shows its source", async ()
   await waitFor(() => expect(screen.queryByTestId("lead-memory-editor")).toBeNull());
 });
 
-it("offers explicit public discovery opt-in and explains the official suggestion", async () => {
-  const current = {
-    id: "11111111111111111111111111111111",
-    title: "Sample startup opportunity",
-    reason: "public-opportunity",
-    dueDate: "2026-12-10",
-    source: {
-      kind: "official-kstartup",
-      topic: "ir",
-      url: "https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do?schM=view&pbancSn=179929&pbancEndYn=N",
-    },
-  };
-  const memory = { revision: 0, enabled: true, entries: [] };
-  state.memory.mockImplementation(async (operation) => {
-    if (operation.kind === "read")
-      return {
-        ...memory,
-        proactive: { enabled: true, publicEnabled: false, revision: 4, current: null },
-      };
-    const publishing = operation.kind === "proactive-public";
-    return {
-      ...memory,
-      proactive: {
-        enabled: true,
-        publicEnabled: true,
-        revision: publishing ? 5 : 6,
-        current: publishing ? current : null,
-      },
-    };
+it("does not offer the retired topic catalog even on an older host", async () => {
+  state.memory.mockResolvedValue({
+    revision: 1,
+    enabled: true,
+    entries: [],
+    proactive: { enabled: true, publicEnabled: true, revision: 1, current: null },
   });
   render(
     <HostIdentity
@@ -258,26 +235,9 @@ it("offers explicit public discovery opt-in and explains the official suggestion
       onClose={vi.fn()}
     />,
   );
-  fireEvent.click(await screen.findByText("leadIdentity.proactive.enablePublic"));
-  await screen.findByText("Sample startup opportunity");
-  expect(state.memory).toHaveBeenCalledWith({
-    kind: "proactive-public",
-    enabled: true,
-    revision: 4,
-  });
-  expect(screen.getByText("leadIdentity.proactive.publicSource")).toBeTruthy();
-  expect(screen.getByText("leadIdentity.proactive.publicWhy")).toBeTruthy();
-  fireEvent.click(screen.getByText("leadIdentity.proactive.dismiss"));
-  await waitFor(() =>
-    expect(state.memory).toHaveBeenCalledWith({
-      kind: "proactive-dismiss",
-      id: current.id,
-      revision: 5,
-    }),
-  );
-  await waitFor(() => expect(screen.queryByText("Sample startup opportunity")).toBeNull());
+  await screen.findByTestId("owner-proactive-settings");
+  expect(screen.queryByText("leadIdentity.proactive.disablePublic")).toBeNull();
 });
-
 it("uses themed foreground and surfaces for Personal Memory copy and suggestions", async () => {
   state.memory.mockResolvedValue({
     revision: 1,

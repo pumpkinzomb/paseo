@@ -21718,6 +21718,10 @@ test("group deletion leaves an already registering session alone", async () => {
   await expect(f.manager.withWorkspaceSessionDeletion("group", async () => {})).rejects.toThrow(
     "still registering",
   );
+  await f.manager.withWorkspaceSessionDeletion("unrelated", async () => {}, "task");
+  await expect(
+    f.manager.withWorkspaceSessionDeletion("group", async () => {}, "task"),
+  ).rejects.toThrow(/admission|registration/);
   release.resolve();
   const agent = await creating;
   expect(await f.storage.get(agent.id)).not.toBeNull();

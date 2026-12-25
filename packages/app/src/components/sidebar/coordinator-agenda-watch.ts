@@ -1,3 +1,4 @@
+import { dayMs, delivered, repeated, type Delivered } from "./coordinator-discovery";
 import type { Overview } from "./coordinator-overview";
 import { z } from "zod";
 import { calendarResult, dayKey, organizeEvents, type AgendaPrefs } from "./coordinator-agenda";
@@ -5,6 +6,7 @@ import { calendarResult, dayKey, organizeEvents, type AgendaPrefs } from "./coor
 const minute = 60_000;
 export const watchState = z.object({
   checked: z.number(),
+  discoveries: z.array(delivered).max(12).optional(),
   preferences: z.string().optional(),
   followUp: z.string().optional(),
   followAttempts: z.number().optional(),
@@ -25,7 +27,7 @@ export interface Digest {
 }
 type CalendarRead = (selection: string[]) => Promise<unknown>;
 export interface Checks {
-  overview?: () => Promise<Overview>;
+  overview?: (previous: Delivered[]) => Promise<Overview>;
   mac?: CalendarRead;
   google?: CalendarRead;
   due: (day: string) => Promise<{ count: number; appointments: WatchState["sent"] }>;
@@ -66,6 +68,7 @@ function beginCheck(now: number, last?: WatchState) {
         : 0,
     attempts: attemptsToday(new Date(now), last),
     checked: now,
+    discoveries: last?.discoveries?.filter((d) => now - d.at < 30 * dayMs),
     next: now + 5 * minute,
     morning: last?.morning ?? "",
     sent: (last?.sent ?? []).filter((item) => item.start > now),
@@ -211,7 +214,10 @@ function hasUpdates(today: number, tasks: number, data?: Overview) {
 async function collectOverview(checks: Checks, state: WatchState) {
   if (!checks.overview) return;
   try {
-    const info = await checks.overview();
+    const previous = state.discoveries ?? [];
+    const info = await checks.overview(previous);
+    if (info.pick && repeated(info.pick.item, previous))
+      return { ...info, pick: undefined, news: 0 };
     if (info.partial) state.issues.push("overview");
     return info;
   } catch {
@@ -228,12 +234,16 @@ async function deliver(
 ) {
   // Reserve before IPC. A crash after display must not replay the notification.
   const previous = state.morning;
+  const before = state.discoveries;
+  const pick = digest.overview?.pick;
+  if (pick) state.discoveries = [{ ...pick, at: state.checked }, ...(before ?? [])].slice(0, 12);
   if (digest.morning) state.morning = day;
   const count = state.sent.length;
   for (const { id, start } of soon) state.sent.push({ id, start });
   await checks.save(state);
   const current = await checks.current().catch(() => false);
   if (!current) {
+    state.discoveries = before;
     state.morning = previous;
     state.sent.length = count;
     state.next = 0;
@@ -243,6 +253,7 @@ async function deliver(
   }
   try {
     if (await checks.notify(digest)) return false;
+    state.discoveries = before;
     state.morning = previous;
     state.sent.length = count;
   } catch {

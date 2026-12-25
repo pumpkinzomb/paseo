@@ -1,3 +1,4 @@
+import { TurnScratch } from "./server/turn-scratch.js";
 import { officeStudioTools, registerOfficeStudioHandlers } from "./server/studio-tools.js";
 import { z } from "zod";
 import { liveWorkbookPreviewRpc } from "@getpaseo/plugin";
@@ -84,15 +85,24 @@ export const renderedFilePreviewTool = defineAgentTool({
   }),
   async execute(input, { agent, signal }) {
     if (input.previewMode === "live") {
-      if (input.format !== "xlsx" || input.source.kind !== "workspace-file" ||
-        input.sourceUrl !== null || input.original) {
+      if (
+        input.format !== "xlsx" ||
+        input.source.kind !== "workspace-file" ||
+        input.sourceUrl !== null ||
+        input.original
+      ) {
         throw Error("Live preview requires an original local workspace XLSX");
       }
       const workbook = await resolveLiveWorkspaceWorkbook(agent.cwd, input.source.path);
       const citation = `:codex-file-citation{path=${JSON.stringify(workbook)} title=${JSON.stringify(input.title)} purpose="output"}`;
       return {
         text: citation,
-        structuredContent: { path: workbook, title: input.title, citation, kind: "live-workbook-preview" },
+        structuredContent: {
+          path: workbook,
+          title: input.title,
+          citation,
+          kind: "live-workbook-preview",
+        },
       };
     }
     const artifact = await publishPreview({
@@ -114,33 +124,67 @@ async function taskDirectory(agent: { cwd: string; workspaceId: string | null })
   return prepareTaskArtifactDirectory({ cwd: agent.cwd, workspaceId: agent.workspaceId });
 }
 
-export const taskArtifactsTool = defineAgentTool({
-  name: "prepare_task_artifacts",
-  title: "Prepare session-owned task output directory",
-  description:
-    "Before writing generated reports, patches, screenshots or test logs, obtain this session group's owned output directory. Save disposable task outputs only beneath the returned directory, not a shared root artifacts folder or another session's output. All model segments in this workspace share ownership. Permanent session-group/project removal deletes these generated outputs; archive preserves them. Keep authoritative source code and user documents in their proper project, not this disposable directory. This tool does not adopt legacy files, delete files, or grant filesystem permissions.",
-  input: z.object({}).strict(),
-  async execute(_input, { agent }) {
-    const directory = await taskDirectory(agent);
-    return {
-      text: `Session-owned generated output directory: ${directory}`,
-      structuredContent: {
-        directory,
-        workspaceId: agent.workspaceId,
-        cleanup: "permanent-session-group-removal",
-      },
-    };
-  },
-});
-
+function createTaskArtifactsTool(scratch: TurnScratch) {
+  return defineAgentTool({
+    name: "prepare_task_artifacts",
+    title: "Prepare session-owned task output directory",
+    description:
+      "Before writing generated reports, patches, screenshots or test logs, obtain this session group's owned output directory. Save disposable task outputs only beneath the returned directory, not a shared root artifacts folder or another session's output. All model segments in this workspace share ownership. Permanent session-group/project removal deletes these generated outputs; archive preserves them. Keep authoritative source code and user documents in their proper project, not this disposable directory. Set lifetime to turn for reproducible temporary downloads, test renders and intermediates only. That private directory is automatically removed after this turn succeeds. Finish all writers first. Never place originals, final outputs, citations, background jobs or resumable work there.",
+    input: z.object({ lifetime: z.enum(["session", "turn"]).optional() }).strict(),
+    async execute(input, { agent }) {
+      if (input.lifetime === "turn") {
+        const directory = await scratch.prepare(agent);
+        return {
+          text: "Temporary directory removed on successful turn completion: " + directory,
+          structuredContent: {
+            directory,
+            workspaceId: agent.workspaceId,
+            cleanup: "successful-turn",
+          },
+        };
+      }
+      const directory = await taskDirectory(agent);
+      return {
+        text: `Session-owned generated output directory: ${directory}`,
+        structuredContent: {
+          directory,
+          workspaceId: agent.workspaceId,
+          cleanup: "permanent-session-group-removal",
+        },
+      };
+    },
+  });
+}
+export const taskArtifactsTool = createTaskArtifactsTool(new TurnScratch());
 export default function contribute(server: PluginServerContext) {
   registerOfficeStudioHandlers(server);
   server.handle(liveWorkbookPreviewRpc, (bytes) => renderLiveWorkbook(bytes));
-  return server.addHook("agent.open.before", async ({ request }) => {
+  const scratch = new TurnScratch();
+  const tool = createTaskArtifactsTool(scratch);
+  const start = server.addHook("agent.turn.before", ({ agent, turnId }) =>
+    scratch.begin(agent, turnId),
+  );
+  const finish = server.addHook("agent.turn.after", ({ agent, turnId, outcome }) =>
+    scratch.end(agent, turnId, outcome.kind === "completed"),
+  );
+  const close = server.addHook("agent.close.after", ({ agent }) => scratch.forget(agent));
+  const remove = server.addHook("agent.open.before", async ({ request }) => {
     if (request.purpose !== "interactive") return;
     return {
       ...request,
-      tools: [...request.tools, taskArtifactsTool, documentPreviewTool, renderedFilePreviewTool, ...officeStudioTools],
+      tools: [
+        ...request.tools,
+        tool,
+        documentPreviewTool,
+        renderedFilePreviewTool,
+        ...officeStudioTools,
+      ],
     };
   });
+  return () => {
+    remove();
+    start();
+    finish();
+    close();
+  };
 }

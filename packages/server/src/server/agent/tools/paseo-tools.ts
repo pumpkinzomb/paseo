@@ -1,3 +1,4 @@
+import { RESEARCH_SCOPE_GUIDANCE } from "../pipeline-guidance.js";
 import { defaultAssistantSelection } from "../../default-assistant/index.js";
 import { workReview, workReviewInput, workReviewOutput } from "./work-review.js";
 import { managementRecord } from "../session-role.js";
@@ -2097,7 +2098,9 @@ function createToolCatalog(
   ]);
   const commonCreateAgentFields = {
     pipelineTask: PipelineTaskSchema.optional().describe(
-      "Required only for pipeline/auto. Give stage and scope, highRisk for security, schema, data or deployment changes, failedAttempts for the same issue, and diff counts for verify. Do small work yourself.",
+      "Required only for pipeline/auto. Give stage and scope, highRisk for security, schema, data or deployment changes, failedAttempts for the same issue, and diff counts for verify. Use research for public fact lookup or web source gathering including small lookups. " +
+        RESEARCH_SCOPE_GUIDANCE +
+        " Do other small work yourself.",
     ),
     taskBase: z
       .string()
@@ -4670,7 +4673,7 @@ function createToolCatalog(
     {
       title: "Create agent",
       description:
-        "Create an agent. Check list_profiles for role overrides. Unassigned roles automatically select a model from the calling provider. Do simple tasks yourself. For delegation use pipeline/auto with pipelineTask to route broad exploration, complex design, repeated failures, implementation or substantial review. If advice is returned, apply it and resume the original task. Use pipeline/explorer for broad searches, pipeline/advisor for hard decisions, pipeline/worker for implementation, pipeline/reviewer for independent review. Give a minimal self-contained brief without secrets. Keep explicit model choices. Agent-scoped creation defaults to a worker in your workspace. For a new subordinate Lead, set coordinationRole to lead and include handoff context in initialPrompt. For an existing Lead use list_project_leads and send_agent_prompt. To change your own role use set_session_coordination_role. For a new independent Lead use create_project_lead. Top-level creation without workspaceId creates a new local workspace. Requires provider/model from list_models and an initial prompt. For a different provider, omit settings.modeId unless the user needs a specific mode; known providers use a compatible supervised worker mode when possible. An explicit mode must stay within the caller's ceiling. Do not try shell or SSH for a denied create. Use list_providers and list_models if uncertain.",
+        "Create an agent. Check list_profiles for role overrides. Unassigned roles automatically select a model from the calling provider. Use pipeline/auto stage research for public lookups. Do other simple tasks yourself. For delegation use pipeline/auto with pipelineTask to route broad exploration, complex design, repeated failures, implementation or substantial review. If advice is returned, apply it and resume the original task. Use pipeline/explorer for broad searches, pipeline/advisor for hard decisions, pipeline/worker for implementation, pipeline/reviewer for independent review. Give a minimal self-contained brief without secrets. Keep explicit model choices. Agent-scoped creation defaults to a worker in your workspace. For a new subordinate Lead, set coordinationRole to lead and include handoff context in initialPrompt. For an existing Lead use list_project_leads and send_agent_prompt. To change your own role use set_session_coordination_role. For a new independent Lead use create_project_lead. Top-level creation without workspaceId creates a new local workspace. Requires provider/model from list_models and an initial prompt. For a different provider, omit settings.modeId unless the user needs a specific mode; known providers use a compatible supervised worker mode when possible. An explicit mode must stay within the caller's ceiling. Do not try shell or SSH for a denied create. Use list_providers and list_models if uncertain.",
       inputSchema: createAgentInputSchema,
       outputSchema: {
         agentId: z.string(),
@@ -7032,7 +7035,7 @@ function createToolCatalog(
       {
         title: "Consolidate related conversation evidence",
         description:
-          "Only for a current synthesis ticket in the owner memory block. Cite unique provided source indices. No arbitrary notes, permissions or credentials. Skip on conflict or ambiguity. Never retry.",
+          "Only for a current synthesis ticket in the owner memory block. For weekly coaching use the ticket instructions for trial, confirmation or withdrawal. Cite unique provided source indices. No arbitrary notes, permissions or credentials. Skip on conflict or ambiguity. Never retry.",
         inputSchema: synthesisInput,
       },
       async (input) => ({
@@ -7169,7 +7172,7 @@ function createToolCatalog(
     {
       title: "List agents",
       description:
-        "List recent agents as compact summaries across the host. Supports search query, workspaceId, cwd, statuses, and labels filtering, bounded by limit (default 20, max 100). Continue with nextOffset using the same filters.",
+        "List recent agents as compact summaries across the host. Supports search query, workspaceId, cwd, statuses, and labels filtering, bounded by limit (default 20, max 100). Continue with nextOffset using the same filters. For session cleanup includeBackground=true and omit statuses to include closed, unarchived sessions. Verify archivedAt separately from workspace retirement.",
       inputSchema: {
         query: z
           .string()
@@ -7218,6 +7221,7 @@ function createToolCatalog(
       },
       outputSchema: {
         agents: z.array(AgentDiscoveryItemSchema),
+        cleanupWarning: z.string().optional(),
         totalCount: z.number().int().nonnegative(),
         hasMore: z.boolean(),
         nextOffset: z.number().int().optional(),
@@ -7268,6 +7272,7 @@ function createToolCatalog(
             offset,
             result.totalCount,
             result.hasMore,
+            statuses,
           ),
         ),
       };
@@ -10019,6 +10024,7 @@ function archiveWorktreeDependencies(
     ...(options.workspaceRegistry
       ? {
           getWorkspace: (workspaceId: string) => options.workspaceRegistry!.get(workspaceId),
+          branchRegistry: options.workspaceRegistry,
         }
       : {}),
     listActiveWorkspaces: options.listActiveWorkspaces,

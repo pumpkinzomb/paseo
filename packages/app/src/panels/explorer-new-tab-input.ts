@@ -4,7 +4,7 @@ const EXPLICIT_WEB = /^(?:https?:\/\/|\/\/)/i;
 const LOCAL_WEB = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])(?::\d+)?(?:[/?#]|$)/i;
 const BARE_WEB = /^(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z\d-]{2,63}(?::\d+)?(?:[/?#]|$)/i;
 
-const EXPLORER_SHORTCUT_IDS = ["terminal", "files", "changes", "browser", "avatar"] as const;
+const EXPLORER_SHORTCUT_IDS = ["terminal", "files", "changes", "browser"] as const;
 
 /** Keep this landing intentionally small while respecting host/runtime availability. */
 export function selectExplorerNewTabShortcuts<Item extends { id: string }>(
@@ -16,7 +16,10 @@ export function selectExplorerNewTabShortcuts<Item extends { id: string }>(
   });
 }
 
-export type ExplorerLaunchInput = { url: string | null; searchQuery: string };
+export interface ExplorerLaunchInput {
+  url: string | null;
+  searchQuery: string;
+}
 
 /** Paths and dotted file names still search files; a clear web address avoids a filesystem query. */
 export function resolveExplorerLaunchInput(
@@ -33,13 +36,8 @@ export function resolveExplorerLaunchInput(
   if (!explicit && !local && !bare) return { url: null, searchQuery: input };
 
   try {
-    const prefix = explicit
-      ? input.startsWith("//")
-        ? "https:"
-        : ""
-      : local
-        ? "http://"
-        : "https://";
+    let prefix = local ? "http://" : "https://";
+    if (explicit) prefix = input.startsWith("//") ? "https:" : "";
     const parsed = new URL(prefix + input);
     if (!parsed.hostname || parsed.username || parsed.password) {
       return { url: null, searchQuery: input };

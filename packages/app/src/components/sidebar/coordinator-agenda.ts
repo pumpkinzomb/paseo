@@ -35,19 +35,24 @@ export const agendaKey = (serverId: string, logicalId: string) =>
   JSON.stringify(["neko.agenda.v1", serverId, logicalId]);
 export const agendaPrefs = z.object({
   news: z.boolean().optional(),
+  mutedTopics: z.array(z.string().max(220)).max(40).optional(),
+  likedTopics: z.array(z.string().max(220)).max(40).optional(),
   interests: z.string().max(240).optional(),
   overview: z.boolean().optional(),
   reminders: z.boolean().default(true),
   calendars: z.array(id).max(128),
   google: z.array(id).max(128).default([]),
   history: z.boolean(),
+  reopened: z.array(z.string().max(360)).max(500).optional(),
   done: z.array(z.string().max(360)).max(500),
 });
 export type AgendaPrefs = z.infer<typeof agendaPrefs>;
 // Only a missing record gets first-run defaults. Keep explicit opt-outs.
 export function readAgendaPrefs(raw: string | null) {
   return agendaPrefs.parse(
-    raw === null ? { history: true, overview: true, calendars: [], done: [] } : JSON.parse(raw),
+    raw === null
+      ? { history: true, overview: true, news: true, calendars: [], done: [] }
+      : JSON.parse(raw),
   );
 }
 
@@ -121,7 +126,8 @@ function dateOf(text: string, at: number) {
   return dayKey(date);
 }
 const closed =
-  /완료(?:했|함|됨)|취소(?:했|함|됨|[.!]?$)|마쳤|보냈어|처리했|제출했|회신했|\b(?:completed|cancelled|canceled|already sent|submitted)\b/iu;
+  /(?:완료(?:\s*처리해\s*줘|했어|함|됨|했다|했습니다|됐어|됐습니다|로\s*표시해\s*줘)?|취소(?:했어|함|됨|했다)?|끝났어|끝냈어|마쳤어|보냈어|처리했어|제출했어|회신했어|\b(?:done|completed|cancelled|canceled|already sent|submitted))\s*[.!。]*$/iu;
+const cancelled = /취소|cancelled|canceled/iu;
 const promised =
   /해야|까지|할게|할께|하겠습|드릴게|보낼게|약속했|마감|\b(?:i will|i’ll|i'll|i need to|i have to|due by|deadline)\b/iu;
 const action =
@@ -143,7 +149,48 @@ function topicOf(text: string) {
     )
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
-export function commitments(input: Message[], done: string[], now: number) {
+export interface FinishedCommitment extends Commitment {
+  closedBy?: string;
+}
+function matchClosed(tasks: Map<string, Commitment>, message: Message, done: Set<string>) {
+  const text = message.text.trim();
+  if (
+    /안\s*끝|못\s*끝|미완료|안\s*완료|못\s*완료|예정|않|미처|아니|아님|before|pending/iu.test(text)
+  )
+    return;
+  const when = dateOf(text, message.at);
+  const topic = topicOf(
+    text
+      .replace(closed, "")
+      .trim()
+      .replace(/^(?:아까|방금|그)\s+/u, "")
+      .replace(/[은는을를]$/u, ""),
+  );
+  if (topic.length < 2) return;
+  const matches = [...tasks.values()].filter(
+    (task) =>
+      !done.has(task.id) &&
+      (!when || task.due === when) &&
+      (task.topic === topic || (!message.assistant && task.topic.endsWith(topic))),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+export function commitments(
+  input: Message[],
+  done: string[],
+  now: number,
+  reopened: string[] = [],
+) {
+  return commitmentState(input, done, now, reopened).pending;
+}
+export function commitmentState(
+  input: Message[],
+  done: string[],
+  now: number,
+  reopened: string[] = [],
+) {
+  const completed = new Map<string, FinishedCommitment>();
+  const ignored = new Set(reopened);
   const tasks = new Map<string, Commitment>();
   const earliest = new Date(now);
   earliest.setDate(earliest.getDate() - 3);
@@ -151,20 +198,19 @@ export function commitments(input: Message[], done: string[], now: number) {
   const dismissed = new Set(done);
   for (const message of [...input].sort((a, b) => a.at - b.at)) {
     const text = message.text.trim();
-    if (
-      !Number.isFinite(message.at) ||
-      message.at > now ||
-      text.length > 220 ||
-      ignore.test(text) ||
-      !action.test(text)
-    )
+    if (!Number.isFinite(message.at) || message.at > now || text.length > 220 || ignore.test(text))
       continue;
-    const topic = topicOf(text);
-    if (topic.length < 2) continue;
     if (closed.test(text)) {
-      tasks.delete(topic);
+      const task = matchClosed(tasks, message, dismissed);
+      if (task && !ignored.has(message.id)) {
+        tasks.delete(task.topic);
+        if (!cancelled.test(text)) completed.set(task.id, { ...task, closedBy: message.id });
+      }
       continue;
     }
+    if (!action.test(text)) continue;
+    const topic = topicOf(text);
+    if (topic.length < 2) continue;
     const due = dateOf(text, message.at);
     if (
       !due ||
@@ -177,9 +223,15 @@ export function commitments(input: Message[], done: string[], now: number) {
       continue;
     tasks.set(topic, { ...message, topic, due });
   }
-  return [...tasks.values()]
-    .filter((task) => !dismissed.has(task.id) && task.due >= cutoff)
-    .sort((a, b) => a.due.localeCompare(b.due));
+  for (const task of tasks.values()) if (dismissed.has(task.id)) completed.set(task.id, task);
+  return {
+    pending: [...tasks.values()]
+      .filter((task) => !dismissed.has(task.id) && task.due >= cutoff)
+      .sort((a, b) => a.due.localeCompare(b.due)),
+    completed: [...completed.values()]
+      .filter((task) => task.due >= cutoff)
+      .sort((a, b) => b.at - a.at),
+  };
 }
 
 export function appointmentTime(text: string, day: string) {

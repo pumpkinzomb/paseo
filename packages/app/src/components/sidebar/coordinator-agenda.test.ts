@@ -3,6 +3,7 @@ import {
   appointmentTime,
   readAgendaPrefs,
   commitments,
+  commitmentState,
   organizeEvents,
   readCommitments,
   relatedTasks,
@@ -144,13 +145,21 @@ it("keeps the editable copy when the same event is synced from two calendars", (
 
 it("starts without any record and respects saved exclusions", () => {
   expect(readAgendaPrefs(null)).toMatchObject({
+    news: true,
     history: true,
     overview: true,
     reminders: true,
     google: [],
     calendars: [],
   });
-  const off = { history: false, overview: false, reminders: false, calendars: [], done: [] };
+  const off = {
+    news: false,
+    history: false,
+    overview: false,
+    reminders: false,
+    calendars: [],
+    done: [],
+  };
   expect(readAgendaPrefs(JSON.stringify(off))).toMatchObject(off);
   expect(() => readAgendaPrefs("broken")).toThrow();
 });
@@ -165,4 +174,32 @@ it("recognizes timed meetings and retains unresolved work for three days", () =>
     new Date(2026, 11, 31, 15, 30).getTime(),
   );
   expect(appointmentTime("25:90", "2026-12-31")).toBeUndefined();
+});
+
+it("tracks a named meeting in conversation and lets the owner reverse or manually complete it", () => {
+  const meeting = item("a", "오늘 오후 3시 디자인 검토 회의", -5000);
+  const closed = item("b", "그 회의 끝났어");
+  const events = [meeting, closed];
+  expect(commitmentState(events, [], now).completed).toMatchObject([{ id: "a", closedBy: "b" }]);
+  expect(commitments(events, [], now)).toEqual([]);
+  expect(commitments(events, [], now, ["b"])).toHaveLength(1);
+  expect(commitmentState(events, ["a"], now, ["b"]).completed).toMatchObject([{ id: "a" }]);
+  expect(commitments([meeting, item("z", "디자인 검토 회의 완료 처리해줘")], [], now)).toEqual([]);
+});
+it("keeps ambiguous, future, negative and cancelled reports out of finished work", () => {
+  const meeting = item("a", "오늘 오후 3시 디자인 검토 회의", -5000);
+  const other = item("c", "오늘 오후 4시 개발 회의", -4000);
+  for (const text of [
+    "그 회의 끝났어",
+    "회의 끝났어?",
+    "개발 회의 아직 안 끝났어",
+    "개발 회의 완료 예정",
+    "개발 회의 내일 끝낼게",
+  ]) {
+    expect(commitments([meeting, other, item("b", text)], [], now)).toHaveLength(2);
+  }
+  expect(commitmentState([meeting, item("x", "디자인 검토 회의 취소했어")], [], now)).toEqual({
+    pending: [],
+    completed: [],
+  });
 });

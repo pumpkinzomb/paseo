@@ -477,8 +477,10 @@ export function boundedDiscoveryPage(
   offset: number,
   totalCount: number,
   hasMore: boolean,
+  statuses?: readonly string[],
 ): {
   agents: AgentDiscoveryItem[];
+  cleanupWarning?: string;
   totalCount: number;
   hasMore: boolean;
   nextOffset?: number;
@@ -490,6 +492,7 @@ export function boundedDiscoveryPage(
   offset: number,
   totalCount: number,
   hasMore: boolean,
+  statuses?: readonly string[],
 ): {
   workspaces: WorkspaceDiscoveryItem[];
   totalCount: number;
@@ -503,11 +506,18 @@ export function boundedDiscoveryPage(
   offset: number,
   totalCount: number,
   hasMore: boolean,
+  statuses?: readonly string[],
 ) {
   const selected: Array<AgentDiscoveryItem | WorkspaceDiscoveryItem> = [];
   let detailsOmitted: true | undefined;
   const page = (items: typeof selected, more: boolean, omit?: true) => ({
     [key]: items,
+    ...(key === "agents" && statuses?.length && !statuses.includes("closed")
+      ? {
+          cleanupWarning:
+            "Closed sessions excluded. Omit statuses and include background sessions before concluding cleanup is complete.",
+        }
+      : {}),
     totalCount,
     hasMore: more,
     ...(more && items.length ? { nextOffset: offset + items.length } : {}),
@@ -629,6 +639,7 @@ async function fetchRemoteAgentsDirect(client: DaemonClient, parsed: ParsedListA
     parsed.offset,
     response.pageInfo.totalCount ?? parsed.offset + response.entries.length,
     response.pageInfo.hasMore,
+    parsed.statuses,
   );
 }
 
@@ -1085,6 +1096,7 @@ export function createHostResolver(input: {
                 parsed.offset,
                 page.totalCount,
                 page.hasMore,
+                parsed.statuses,
               ),
             );
           },

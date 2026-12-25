@@ -213,6 +213,29 @@ export default defineConfig({
           setupFiles: [path.resolve(__dirname, "vitest.browser.setup.ts")],
           browser: {
             enabled: true,
+            commands: {
+              async pointerPath(
+                { page, iframe },
+                selector: string,
+                points: { x: number; y: number }[],
+              ) {
+                const bounds = await iframe.locator(selector).boundingBox();
+                if (!bounds || !points.length) throw new Error("Missing avatar or gesture points");
+                const size = Math.min(bounds.width, bounds.height);
+                const move = ({ x, y }: { x: number; y: number }) =>
+                  page.mouse.move(
+                    bounds.x + (bounds.width - size) / 2 + x * size,
+                    bounds.y + (bounds.height - size) / 2 + y * size,
+                  );
+                await move(points[0]);
+                await page.mouse.down();
+                try {
+                  for (const point of points.slice(1)) await move(point);
+                } finally {
+                  await page.mouse.up();
+                }
+              },
+            },
             provider: playwright({
               launchOptions: {
                 args: [

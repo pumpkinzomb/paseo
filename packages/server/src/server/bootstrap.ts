@@ -1714,6 +1714,7 @@ async function assemblePaseoDaemon({
     findWorkspaceIdForCwd: findWorkspaceIdForCwdExternal,
     listActiveWorkspaces: listActiveWorkspacesExternal,
     getWorkspace: (workspaceIdToGet) => workspaceRegistry.get(workspaceIdToGet),
+    branchRegistry: workspaceRegistry,
     archiveWorkspaceRecord: (workspaceIdToArchive, archivedAt) =>
       archiveWorkspaceRecordExternal(workspaceIdToArchive, undefined, archivedAt),
     emitWorkspaceUpdatesForWorkspaceIds: emitWorkspaceUpdatesExternal,

@@ -1,3 +1,4 @@
+import { stageBranchRemoval } from "../task-integration.js";
 import { resolve } from "node:path";
 
 import type { WorkspaceArchiveWarning } from "@getpaseo/protocol/messages";
@@ -560,8 +561,21 @@ async function disposeBackingAfterRecordArchive(input: {
   // Last chance to keep the directory. Teardown commands already ran, so a cancel here restores
   // a workspace whose teardown hooks fired; that beats deleting what the user asked to keep.
   checkpoint();
+  const branch = await stageBranchRemoval(
+    dependencies,
+    input.archivedWorkspaceIds,
+    backing.path,
+  ).catch((err) => {
+    dependencies.sessionLogger?.warn({ err }, "Could not prepare task branch cleanup");
+    return null;
+  });
+  checkpoint();
   const disposal = await backing.dispose({ force, signal });
   if (disposal.status === "disposed") {
+    if (branch)
+      await branch().catch((err) =>
+        dependencies.sessionLogger?.warn({ err }, "Task branch cleanup deferred"),
+      );
     return { removedDirectory: true };
   }
   return {

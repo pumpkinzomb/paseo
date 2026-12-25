@@ -2,8 +2,10 @@ import React, { type ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CoordinatorRail } from "./coordinator-rail";
 import { matchNews } from "./coordinator-news";
-import { agendaChanged } from "./coordinator-agenda";
+import { News } from "./coordinator-news-view";
+import { agendaPrefs, agendaChanged } from "./coordinator-agenda";
 import { parseTime, preserveTime } from "./coordinator-event-editor";
 import { CoordinatorReminders } from "./coordinator-reminders";
 import { SidebarCoordinator } from "./sidebar-coordinator";
@@ -356,14 +358,7 @@ it("opens the pinned briefing without launching a model turn", async () => {
   );
   expect(state.invokePluginRpc).toHaveBeenCalledTimes(2);
   expect(state.manageOwnerMemory).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByText("leadIdentity.proactive.enablePublic"));
-  await waitFor(() =>
-    expect(state.manageOwnerMemory).toHaveBeenCalledWith({
-      kind: "proactive-public",
-      enabled: true,
-      revision: 7,
-    }),
-  );
+  expect(screen.queryByText("leadIdentity.proactive.enablePublic")).toBeNull();
   expect(state.open).not.toHaveBeenCalled();
 });
 it("selects two Google accounts on Windows without invoking EventKit or reading unselected events", async () => {
@@ -494,7 +489,7 @@ it("explains why discovery is paused and cannot silently enable memory", async (
   mount();
   fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
   await screen.findByText("defaultAssistant.discoveryMemoryOff");
-  fireEvent.click(screen.getByText("leadIdentity.proactive.enablePublic"));
+  expect(screen.queryByText("leadIdentity.proactive.enablePublic")).toBeNull();
   expect(state.manageOwnerMemory).toHaveBeenCalledTimes(1);
 });
 
@@ -600,3 +595,185 @@ it("starts on a fresh pin without opening settings, follows handoff and notifies
   );
   expect(state.notify).toHaveBeenCalledTimes(1);
 });
+
+vi.mock("@/components/ui/pane-content-toolbar", () => ({ ToolbarButton: () => null }));
+vi.mock("@/avatar/assets.web", () => ({ sunnyAssets: { portrait: "portrait.png" } }));
+vi.mock("@/avatar/use-avatar-binding", () => ({
+  useAvatarBinding: (_server: string, workspace: string, anchor: string) => ({
+    scope:
+      workspace === "initial" && anchor === "first"
+        ? { serverId: "home", agentId: "second" }
+        : null,
+  }),
+}));
+vi.mock("@/avatar/canvas", () => ({ AvatarCanvas: () => <div data-testid="active-avatar" /> }));
+it("keeps the profile on the pinned conversation across handoffs and opens account setup without reading calendars", async () => {
+  state.invokePluginRpc.mockImplementation(async (_, method) =>
+    method === "google.gmail.access"
+      ? { grants: [], state: "inactive" }
+      : { stage: "not-connected", route: "none", verification: "not-run" },
+  );
+  const { conversation } = await state.getDefaultAssistantConversation();
+  const cache = new QueryClient();
+  const profile = (
+    serverId: string,
+    target = {
+      ...conversation,
+      activeWorkspaceId: "current",
+      segments: [
+        { ...conversation.segments[0], workspaceId: "initial" },
+        { ...conversation.segments[1], workspaceId: "current" },
+      ],
+    },
+  ) => (
+    <QueryClientProvider client={cache}>
+      <CoordinatorRail workspaceId="workspace" serverId={serverId} conversation={target} />
+    </QueryClientProvider>
+  );
+  const view = render(profile("home"));
+  await screen.findByTestId("coordinator-rail");
+  await screen.findByTestId("active-avatar");
+  expect(screen.queryByText("defaultAssistant.connectMail")).toBeNull();
+  expect(screen.queryByText("defaultAssistant.rail.calendar")).toBeNull();
+  const portrait = screen.getByTestId("coordinator-avatar");
+  expect(portrait.clientHeight).toBeGreaterThanOrEqual(280);
+  expect(portrait.clientWidth).toBeGreaterThanOrEqual(300);
+  expect(
+    screen.getByTestId("lead-profile-identity").querySelector('[data-current-tone="identity"]'),
+  ).toBeTruthy();
+  expect(
+    screen.getByTestId("lead-profile-memory").querySelector('[data-current-tone="memory"]'),
+  ).toBeTruthy();
+  expect(document.querySelector(".neko-panel-current:not([data-current-tone])")).toBeTruthy();
+  await screen.findByText("Nova");
+  expect(state.google).not.toHaveBeenCalled();
+  state.fetchAgentTimeline.mockImplementation(async (agentId: string) => ({
+    agentId,
+    entries:
+      agentId === "second"
+        ? ["오늘 오후 3시 디자인 회의", "그 회의 끝났어"].map((text, i) => ({
+            seqStart: i + 1,
+            timestamp: new Date(Date.now() - 1000 + i).toISOString(),
+            item: { type: "user_message", text },
+          }))
+        : [],
+  }));
+  fireEvent.click(screen.getByText("defaultAssistant.rail.activity"));
+  await screen.findByText("defaultAssistant.rail.finished");
+  await screen.findByText("defaultAssistant.rail.calendar");
+  fireEvent.click(await screen.findByRole("checkbox", { checked: true }));
+  fireEvent.click(await screen.findByRole("checkbox", { checked: false }));
+  await screen.findByRole("checkbox", { checked: true });
+  fireEvent.click(await screen.findByText("defaultAssistant.connectMail"));
+  await screen.findByText("defaultAssistant.googleCalendars");
+  expect(state.google).not.toHaveBeenCalled();
+  expect(state.open).not.toHaveBeenCalled();
+  view.rerender(
+    profile("home", {
+      ...conversation,
+      segments: [{ ...conversation.segments[0], agentId: "ordinary" }],
+    }),
+  );
+  expect(screen.queryByTestId("coordinator-avatar")).toBeNull();
+  view.rerender(profile("mini"));
+  expect(screen.queryByTestId("coordinator-rail")).toBeNull();
+});
+it("matches arbitrary remembered interests while respecting exclusions and repeated titles", () => {
+  const art = { title: "도예 전시회", url: "1" };
+  expect(
+    matchNews(
+      [
+        art,
+        { ...art, url: "2" },
+        { title: "IR 공고", url: "3" },
+        { title: "Baseball season", url: "4" },
+      ],
+      ["도예에 관심이 있어", "Baseball", "Baseball 관심 없음"],
+      "",
+    ),
+  ).toEqual([art]);
+});
+
+it("shows the delivered story and applies feedback without requesting another feed", async () => {
+  const now = Date.now();
+  const item = { title: "Blender export patch", url: "https://news.ycombinator.com/item?id=123" };
+  state.storage.set(
+    "feedback.watch",
+    JSON.stringify({
+      checked: now,
+      next: now,
+      morning: "",
+      sent: [],
+      issues: [],
+      discoveries: [{ item, reason: "recent", topic: "blender", at: now }],
+    }),
+  );
+  const cache = new QueryClient();
+  const update = vi.fn();
+  const prefs = agendaPrefs.parse({ history: true, news: true, calendars: [], done: [] });
+  const card = (value: typeof prefs) => (
+    <QueryClientProvider client={cache}>
+      <News room="feedback" serverId="home" preview busy={false} prefs={value} update={update} />
+    </QueryClientProvider>
+  );
+  const view = render(card(prefs));
+  await screen.findByText(item.title);
+  fireEvent.click(screen.getByText("defaultAssistant.pickLike"));
+  const liked = { ...prefs, likedTopics: ["blender"] };
+  expect(update).toHaveBeenCalledWith(expect.objectContaining(liked));
+  view.rerender(card(liked));
+  fireEvent.click(screen.getByText("defaultAssistant.pickMute"));
+  const muted = { ...prefs, likedTopics: [], mutedTopics: ["blender"] };
+  expect(update).toHaveBeenLastCalledWith(muted);
+  view.rerender(card(muted));
+  expect(screen.queryByText(item.title)).toBeNull();
+});
+
+it("can re-enable model check-ins on the active coordinator after an opt-out", async () => {
+  state.manageOwnerMemory.mockResolvedValue({
+    enabled: true,
+    proactive: { enabled: true, revision: 7, reviewEnabled: false, current: null },
+  });
+  mount();
+  fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  const button = await screen.findByText("defaultAssistant.initiativeOn");
+  expect(state.manageOwnerMemory).toHaveBeenCalledTimes(1);
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(state.manageOwnerMemory).toHaveBeenCalledWith(
+      { kind: "proactive-toggle", enabled: true, review: true, revision: 7 },
+      "second",
+    ),
+  );
+});
+
+it.each([
+  [true, 0, false, true],
+  [true, 2, false, false],
+  [false, 0, false, false],
+  [true, 0, undefined, false],
+] as const)(
+  "initializes pinned review only on a fresh compatible host (memory %s, revision %s, review %s)",
+  async (enabled, revision, reviewEnabled, shouldStart) => {
+    state.manageOwnerMemory.mockResolvedValue({
+      enabled,
+      proactive: { enabled: false, revision, reviewEnabled },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CoordinatorReminders />
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(state.manageOwnerMemory).toHaveBeenCalledWith({ kind: "proactive-read" }),
+    );
+    if (shouldStart)
+      await waitFor(() =>
+        expect(state.manageOwnerMemory).toHaveBeenCalledWith(
+          { kind: "proactive-toggle", enabled: true, review: true, revision: 0 },
+          "second",
+        ),
+      );
+    expect(state.manageOwnerMemory).toHaveBeenCalledTimes(shouldStart ? 2 : 1);
+  },
+);

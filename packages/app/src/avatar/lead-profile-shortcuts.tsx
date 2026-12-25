@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { Pencil } from "lucide-react-native";
+import Pencil from "lucide-react-native/icons/pencil";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { HostIdentity } from "@/components/sidebar/sidebar-lead-identity";
@@ -86,7 +86,10 @@ export function LeadProfileName({ scope }: { scope: AvatarScope }) {
   );
 }
 
-type ProfileDates = { identity?: string; memory?: string };
+interface ProfileDates {
+  identity?: string;
+  memory?: string;
+}
 function realProfileDate(value: unknown): string | undefined {
   return typeof value === "string" && value.includes("T") && Number.isFinite(Date.parse(value))
     ? value
@@ -125,6 +128,7 @@ function useProfileDates(serverId: string, active: boolean): ProfileDates {
     let cancelled = false;
     void fetch().then((dates) => {
       if (!cancelled) setState({ host: serverId, dates });
+      return dates;
     });
     return () => {
       cancelled = true;
@@ -146,27 +150,19 @@ function formatProfileDate(date: string, language: string) {
   }).format(new Date(date));
 }
 
-export function LeadProfileShortcuts({
+function ProfileShortcuts({
+  palette,
   serverId,
   embedded = false,
+  memoryAgentId,
 }: {
   serverId: string;
+  palette: Record<"identity" | "memory", ReturnType<typeof profileGlassPalette>>;
   embedded?: boolean;
+  memoryAgentId?: string;
 }) {
   const { t, i18n } = useTranslation();
   const host = useSessionStore((s) => s.sessions[serverId]?.serverInfo?.hostname) ?? serverId;
-  // Stylesheet callbacks receive CSS var() tokens on web. The hook reads the
-  // actual scoped theme and subscribes to updates, so color arithmetic sees hex.
-  const {
-    theme: { colors },
-  } = useUnistyles();
-  const palette = useMemo(
-    () => ({
-      identity: profileGlassPalette(colors, "identity"),
-      memory: profileGlassPalette(colors, "memory"),
-    }),
-    [colors.surfaceWorkspace, colors.foreground, colors.foregroundMuted, colors.accent],
-  );
   const [open, setOpen] = useState<"identity" | "memory" | null>(null);
   const dates = useProfileDates(serverId, open === null);
   const close = useCallback(() => setOpen(null), []);
@@ -222,6 +218,7 @@ export function LeadProfileShortcuts({
           key={open}
           serverId={serverId}
           name={host}
+          memoryAgentId={memoryAgentId}
           initialSection={open}
           fromProfile
           onClose={close}
@@ -231,6 +228,12 @@ export function LeadProfileShortcuts({
   );
 }
 
+export const LeadProfileShortcuts = withUnistyles(ProfileShortcuts, ({ colors }) => ({
+  palette: {
+    identity: profileGlassPalette(colors, "identity"),
+    memory: profileGlassPalette(colors, "memory"),
+  },
+}));
 // Panel text follows the app theme; the ASCII canvas owns its own backdrop.
 const styles = StyleSheet.create((theme) => ({
   nameBlock: { paddingHorizontal: 28, paddingTop: 24, alignItems: "center", gap: 3 },
@@ -299,13 +302,13 @@ const styles = StyleSheet.create((theme) => ({
   date: { marginTop: 8, fontSize: theme.fontSize.sm, fontVariant: ["tabular-nums"] },
   scope: {
     marginTop: 16,
-    marginHorizontal: 16,
+    marginHorizontal: 8,
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     lineHeight: Math.round(theme.fontSize.sm * 1.5),
   },
   scopeMemory: {
-    marginHorizontal: 16,
+    marginHorizontal: 8,
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     lineHeight: Math.round(theme.fontSize.sm * 1.5),

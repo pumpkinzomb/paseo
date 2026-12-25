@@ -1,3 +1,12 @@
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { PressHighlight } from "@/components/ui/press-highlight";
+import { useSessionStore } from "@/stores/session-store";
+import Circle from "lucide-react-native/icons/circle";
+import CircleCheck from "lucide-react-native/icons/circle-check";
+import { ProfilePanelCurrent } from "@/avatar/profile-panel-current";
+import { withUnistyles } from "react-native-unistyles";
+import MailIcon from "lucide-react-native/icons/mail";
+import CalendarIcon from "lucide-react-native/icons/calendar";
 import { News } from "./coordinator-news-view";
 import { EventEditor } from "./coordinator-event-editor";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -23,7 +32,8 @@ import {
   calendarResult,
   organizeEvents,
   readCommitments,
-  commitments,
+  commitmentState,
+  type FinishedCommitment,
   relatedTasks,
   type AgendaPrefs,
   type CalendarOption,
@@ -33,9 +43,13 @@ import {
 interface Props {
   serverId: string;
   conversation: AssistantConversation;
+  pendingMail?: number;
+  section?: "activity" | "interests" | "connections";
+  needsMail?: boolean;
+  connect?: () => void;
 }
 
-export function CoordinatorAgenda({ serverId, conversation }: Props) {
+export function CoordinatorAgenda({ serverId, conversation, ...options }: Props) {
   const { t } = useTranslation();
   const cache = useQueryClient();
   const key = agendaKey(serverId, conversation.logicalId);
@@ -61,6 +75,7 @@ export function CoordinatorAgenda({ serverId, conversation }: Props) {
   return prefs.data ? (
     <AgendaBody
       key={key}
+      {...options}
       conversation={conversation}
       serverId={serverId}
       prefs={prefs.data}
@@ -79,6 +94,10 @@ function supportsNews() {
   return !!getDesktopHost()?.briefNews;
 }
 function AgendaBody({
+  section,
+  pendingMail,
+  needsMail,
+  connect,
   conversation,
   serverId,
   prefs,
@@ -87,33 +106,60 @@ function AgendaBody({
   failed,
 }: Props & Options & { failed: boolean }) {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
-  const desktop = getDesktopHost();
-  const mac = desktop?.platform === "darwin" ? desktop.calendarBrief : undefined;
-  const google =
-    desktop?.platform === "darwin" || desktop?.platform === "win32"
-      ? desktop.googleCalendar
-      : undefined;
-  const history = useFetchQuery({
-    queryKey: ["brief-promises", serverId, conversation.logicalId, conversation.activeAgentId],
-    enabled: prefs.history && !!client,
-    staleTimeMs: 0,
-    gcTime: 0,
-    retry: false,
-    dataShape: "value",
-    queryFn: async () => {
-      if (!client) throw Error("Offline");
-      return readCommitments(client, conversation);
-    },
-  });
-  const tasks =
-    prefs.history && !history.error
-      ? commitments(history.data?.messages ?? [], prefs.done, Date.now())
-      : [];
+  const { desktop, mac, google, needsCalendar } = calendarReaders(prefs);
+  const history = useAgendaHistory({ serverId, conversation, section }, prefs);
+  const { pending: tasks, completed } = commitmentState(
+    prefs.history && !history.error ? (history.data?.messages ?? []) : [],
+    prefs.done,
+    Date.now(),
+    prefs.reopened,
+  );
   const toggle = useCallback(() => update({ ...prefs, history: !prefs.history }), [update, prefs]);
+  const news = supportsNews() && (
+    <News
+      preview={section === "activity"}
+      room={agendaKey(serverId, conversation.logicalId)}
+      serverId={serverId}
+      prefs={prefs}
+      busy={busy}
+      update={update}
+    />
+  );
+  const calendars = (mac || google) && (
+    <Calendars prefs={prefs} busy={busy} update={update} mac={mac} google={google} tasks={tasks} />
+  );
+  const failure = failed && <Text style={styles.detail}>{t("common.errors.unableToSave")}</Text>;
+
+  if (section === "interests")
+    return (
+      <View style={styles.flat}>
+        {failure}
+        {news || <Text style={styles.detail}>{t("defaultAssistant.newsFailure")}</Text>}
+      </View>
+    );
+  if (section === "activity")
+    return (
+      <Activity
+        completed={completed}
+        prefs={prefs}
+        update={update}
+        busy={busy}
+        history={history}
+        tasks={tasks}
+        needsMail={needsMail}
+        needsCalendar={needsCalendar}
+        connect={connect}
+        toggle={toggle}
+        failed={failed}
+      >
+        <ActivitySummary pendingMail={pendingMail} prefs={prefs} tasks={tasks} />
+        {news}
+      </Activity>
+    );
   return (
     <View style={styles.card}>
       <Text style={styles.title}>{t("defaultAssistant.agenda")}</Text>
+      {section === "connections" && calendars}
       {!!desktop && (
         <ReminderSettings
           room={agendaKey(serverId, conversation.logicalId)}
@@ -122,26 +168,9 @@ function AgendaBody({
           update={update}
         />
       )}
-      {supportsNews() && (
-        <News
-          room={agendaKey(serverId, conversation.logicalId)}
-          serverId={serverId}
-          prefs={prefs}
-          busy={busy}
-          update={update}
-        />
-      )}
-      {failed && <Text style={styles.detail}>{t("common.errors.unableToSave")}</Text>}
-      {(mac || google) && (
-        <Calendars
-          prefs={prefs}
-          busy={busy}
-          update={update}
-          mac={mac}
-          google={google}
-          tasks={tasks}
-        />
-      )}
+      {!section && news}
+      {failure}
+      {!section && calendars}
       <Text style={styles.title}>{t("defaultAssistant.promises")}</Text>
       <Text style={styles.detail}>{t("defaultAssistant.promiseScope")}</Text>
       {prefs.history && (
@@ -255,25 +284,55 @@ function TaskList({
     </>
   );
 }
-function Task({ task, prefs, update, busy }: Options & { task: Commitment }) {
+function Task({
+  task,
+  prefs,
+  update,
+  busy,
+  complete = false,
+}: Options & { task: FinishedCommitment; complete?: boolean }) {
   const { t } = useTranslation();
-  const done = useCallback(
-    () => update({ ...prefs, done: [...prefs.done, task.id].slice(-500) }),
-    [task, prefs, update],
-  );
+  const toggle = useCallback(() => {
+    if (!complete) {
+      update({ ...prefs, done: [...prefs.done, task.id].slice(-500) });
+      return;
+    }
+    update({
+      ...prefs,
+      done: prefs.done.filter((id) => id !== task.id),
+      reopened: task.closedBy
+        ? [...(prefs.reopened ?? []), task.closedBy].slice(-500)
+        : prefs.reopened,
+    });
+  }, [task, prefs, update, complete]);
+  const checkState = useMemo(() => ({ checked: complete, disabled: busy }), [complete, busy]);
+  const Icon = complete ? CircleCheck : Circle;
   return (
-    <View style={styles.item}>
-      <Text style={styles.body}>
-        {task.due} · {task.text}
-      </Text>
-      <Text style={styles.detail}>
-        {t(task.assistant ? "defaultAssistant.promiseAssistant" : "defaultAssistant.promiseOwner")}{" "}
-        · {new Date(task.at).toLocaleString()}
-      </Text>
-      <Button variant="outline" disabled={busy} onPress={done}>
-        {t("defaultAssistant.doneTask")}
-      </Button>
-    </View>
+    <PressHighlight
+      accessibilityRole="checkbox"
+      accessibilityState={checkState}
+      aria-checked={complete}
+      accessibilityLabel={
+        (complete ? t("defaultAssistant.rail.reopen") : t("defaultAssistant.doneTask")) +
+        " · " +
+        task.text
+      }
+      disabled={busy}
+      onPress={toggle}
+      style={styles.taskRow}
+      highlightStyle={styles.hover}
+    >
+      <Icon size={16} color={complete ? "#509F80" : "#91999A"} />
+      <View style={styles.taskText}>
+        <Text style={complete ? styles.detail : styles.body}>{task.text}</Text>
+        <Text style={styles.detail}>
+          {task.due} ·{" "}
+          {t(
+            task.assistant ? "defaultAssistant.promiseAssistant" : "defaultAssistant.promiseOwner",
+          )}
+        </Text>
+      </View>
+    </PressHighlight>
   );
 }
 type ReadCalendar = (arg: "choose" | string[]) => Promise<unknown>;
@@ -290,6 +349,68 @@ function useEvents(source: string, read: ReadCalendar | undefined, selected: str
     enabled: !!read && !!selected.length,
     queryFn: async () => calendarResult.parse(await read!(selected)),
   });
+}
+function ActivitySummary({
+  pendingMail,
+  prefs,
+  tasks,
+}: Pick<Props, "pendingMail"> & Pick<Options, "prefs"> & { tasks: Commitment[] }) {
+  const { t } = useTranslation();
+  const { mac, google } = calendarReaders(prefs);
+  return (
+    <>
+      {" "}
+      {pendingMail !== undefined && (
+        <Text style={styles.body}>
+          Gmail · {t("defaultAssistant.mailPending", { count: pendingMail })}
+        </Text>
+      )}
+      {!!((mac && prefs.calendars.length) || (google && prefs.google.length)) && (
+        <Today mac={mac} google={google} prefs={prefs} tasks={tasks} />
+      )}
+    </>
+  );
+}
+function Today({
+  mac,
+  google,
+  prefs,
+  tasks,
+}: Pick<Options, "prefs"> & {
+  mac: ReadCalendar | undefined;
+  google: GoogleRead | undefined;
+  tasks: Commitment[];
+}) {
+  const { t } = useTranslation();
+  const local = useEvents("mac", mac, prefs.calendars);
+  const cloud = useEvents("google", google, prefs.google);
+  const data = [cloud, local].flatMap((q) => (q.data && !q.error ? [q.data] : []));
+  const now = new Date();
+  const tomorrow = new Date(now);
+  tomorrow.setHours(24, 0, 0, 0);
+  const rows = organizeEvents(
+    data.flatMap((d) => d.events),
+    [...prefs.google, ...prefs.calendars],
+    now.getTime(),
+  ).filter((row) => row.start < tomorrow.getTime());
+  return (
+    <View style={styles.item}>
+      <Text style={styles.section}>{t("defaultAssistant.todaySchedule")}</Text>
+      {!data.length ? (
+        <Text style={styles.detail}>
+          {local.error || cloud.error ? t("defaultAssistant.calendarFailed") : t("common.loading")}
+        </Text>
+      ) : (
+        <Schedule
+          googleIds={prefs.google}
+          rows={rows}
+          tasks={tasks}
+          partial={data.some((d) => d.partial) || !!local.error || !!cloud.error}
+          preview
+        />
+      )}
+    </View>
+  );
 }
 function Calendars({
   prefs,
@@ -544,12 +665,14 @@ function CalendarRow({ option, prefs, busy, update }: Options & { option: Calend
   );
 }
 function Schedule({
+  preview = false,
   googleIds,
   rows,
   tasks,
   partial,
 }: {
   googleIds: string[];
+  preview?: boolean;
   rows: ReturnType<typeof organizeEvents>;
   tasks: Commitment[];
   partial: boolean;
@@ -572,7 +695,7 @@ function Schedule({
               : time.format(row.start) + " – " + time.format(row.end)}
             {row.conflict ? " · " + t("defaultAssistant.calendarConflict") : ""}
           </Text>
-          {row.version && (
+          {!preview && row.version && (
             <EventEditor
               key={row.version}
               calendar={row.calendar}
@@ -596,9 +719,215 @@ function Schedule({
   );
 }
 const styles = StyleSheet.create((theme) => ({
+  hover: { backgroundColor: theme.colors.surfaceHover },
+  taskRow: {
+    flexDirection: "row",
+    gap: 9,
+    paddingVertical: 6,
+    alignItems: "flex-start",
+    borderRadius: 10,
+  },
+  taskText: { flex: 1, gap: 4 },
+  link: {
+    borderRadius: 14,
+    overflow: "hidden",
+    flexGrow: 1,
+    flexBasis: 115,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    minHeight: 68,
+    backgroundColor: theme.colors.surface2,
+    padding: 8,
+  },
+  linkRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 6 },
+  flat: { gap: 10 },
+  section: {
+    marginTop: 9,
+    color: theme.colors.foregroundMuted,
+    fontWeight: "600",
+    fontSize: theme.fontSize.sm,
+  },
   card: { backgroundColor: theme.colors.surface2, padding: 14, borderRadius: 12, gap: 10 },
   item: { gap: 5, paddingVertical: 4 },
   title: { fontSize: theme.fontSize.base, color: theme.colors.foreground, fontWeight: "600" },
   body: { fontSize: theme.fontSize.sm, color: theme.colors.foreground },
   detail: { fontSize: theme.fontSize.sm, color: theme.colors.foregroundMuted },
 }));
+
+function calendarReaders(prefs: AgendaPrefs) {
+  const desktop = getDesktopHost();
+  const mac = desktop?.platform === "darwin" ? desktop.calendarBrief : undefined;
+  const google =
+    desktop?.platform === "darwin" || desktop?.platform === "win32"
+      ? desktop.googleCalendar
+      : undefined;
+  const needsCalendar = !!(mac || google) && !prefs.google.length && !prefs.calendars.length;
+  return { desktop, mac, google, needsCalendar };
+}
+function useAgendaHistory({ serverId, conversation, section }: Props, prefs: AgendaPrefs) {
+  const client = useHostRuntimeClient(serverId);
+  const changed = useDebouncedValue(
+    useSessionStore((state) =>
+      section === "activity" && prefs.history
+        ? state.agentLastActivity?.get(conversation.activeAgentId)?.getTime()
+        : undefined,
+    ),
+    1200,
+  );
+  return useFetchQuery({
+    queryKey: [
+      "brief-promises",
+      serverId,
+      conversation.logicalId,
+      conversation.activeAgentId,
+      changed,
+    ],
+    refetchInterval: section === "activity" ? 300000 : false,
+    enabled: prefs.history && !!client && section !== "interests",
+    staleTimeMs: section && section !== "activity" ? 60000 : 0,
+    gcTime: section ? 60000 : 0,
+    retry: false,
+    dataShape: "value",
+    queryFn: async () => {
+      if (!client) throw Error("Offline");
+      return readCommitments(client, conversation);
+    },
+  });
+}
+interface HistoryProps {
+  completed: FinishedCommitment[];
+  prefs: AgendaPrefs;
+  history: ReturnType<typeof useAgendaHistory>;
+  tasks: Commitment[];
+}
+function Activity({
+  completed,
+  prefs,
+  update,
+  busy,
+  history,
+  tasks,
+  needsMail,
+  needsCalendar,
+  connect,
+  toggle,
+  children,
+  failed,
+}: Options &
+  HistoryProps &
+  Pick<Props, "connect" | "needsMail"> & {
+    needsCalendar: boolean;
+    toggle: () => void;
+    children: React.ReactNode;
+    failed: boolean;
+  }) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.flat}>
+      {failed && <Text style={styles.detail}>{t("common.errors.unableToSave")}</Text>}
+      <Connections needsMail={needsMail} needsCalendar={needsCalendar} connect={connect} />
+      {children}
+      <Text style={styles.section}>{t("defaultAssistant.rail.pending")}</Text>
+      {prefs.history ? (
+        <TaskList
+          tasks={tasks}
+          busy={busy}
+          prefs={prefs}
+          update={update}
+          failed={!!history.error}
+          loading={history.isLoading}
+          partial={!!history.data?.partial}
+        />
+      ) : (
+        <Button variant="outline" disabled={busy} onPress={toggle}>
+          {t("defaultAssistant.promisesOn")}
+        </Button>
+      )}
+      <Recent
+        prefs={prefs}
+        history={history}
+        tasks={tasks}
+        completed={completed}
+        update={update}
+        busy={busy}
+      />
+    </View>
+  );
+}
+function Recent({ prefs, history, tasks, completed, update, busy }: HistoryProps & Options) {
+  const { t } = useTranslation();
+  const messages =
+    prefs.history && !history.error
+      ? history.data?.messages
+          .filter(
+            (m) =>
+              !m.assistant &&
+              m.text.trim() &&
+              !completed.some((task) => task.id === m.id || task.closedBy === m.id) &&
+              !tasks.some((task) => task.id === m.id),
+          )
+          .slice(-5)
+          .toReversed()
+      : [];
+  return (
+    <>
+      {!!completed.length && (
+        <Text style={styles.section}>{t("defaultAssistant.rail.finished")}</Text>
+      )}
+      {completed.map((task) => (
+        <Task key={task.id} task={task} prefs={prefs} update={update} busy={busy} complete />
+      ))}
+      {!!messages?.length && (
+        <Text style={styles.section}>{t("defaultAssistant.rail.recent")}</Text>
+      )}
+      {messages?.map((item) => (
+        <View style={styles.item} key={item.id}>
+          <Text numberOfLines={2} style={styles.body}>
+            {item.text}
+          </Text>
+          <Text style={styles.detail}>{new Date(item.at).toLocaleString()}</Text>
+        </View>
+      ))}
+    </>
+  );
+}
+
+const MailSymbol = withUnistyles(MailIcon, (theme) => ({ color: theme.colors.foreground }));
+const CalendarSymbol = withUnistyles(CalendarIcon, (theme) => ({ color: theme.colors.foreground }));
+function Connections({
+  needsMail,
+  needsCalendar,
+  connect,
+}: Pick<Props, "needsMail" | "connect"> & { needsCalendar: boolean }) {
+  const { t } = useTranslation();
+  if (!needsMail && !needsCalendar) return null;
+  return (
+    <View style={styles.linkRow}>
+      {needsMail && (
+        <PressHighlight
+          accessibilityRole="button"
+          onPress={connect}
+          style={styles.link}
+          highlightStyle={styles.hover}
+        >
+          <ProfilePanelCurrent top={0} tone="identity" />
+          <MailSymbol size={19} />
+          <Text style={styles.body}>{t("defaultAssistant.connectMail")}</Text>
+        </PressHighlight>
+      )}
+      {needsCalendar && (
+        <PressHighlight
+          accessibilityRole="button"
+          onPress={connect}
+          style={styles.link}
+          highlightStyle={styles.hover}
+        >
+          <ProfilePanelCurrent top={0} tone="memory" />
+          <CalendarSymbol size={19} />
+          <Text style={styles.body}>{t("defaultAssistant.rail.calendar")}</Text>
+        </PressHighlight>
+      )}
+    </View>
+  );
+}

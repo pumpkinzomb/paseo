@@ -18,10 +18,8 @@ export function normalizeWorkspaceTabTarget(
   if (value.kind === "new_tab") {
     return { kind: "new_tab" };
   }
-  if (value.kind === "avatar") {
-    const agentId = trimNonEmpty(value.agentId);
-    return agentId ? { kind: "avatar", agentId } : { kind: "avatar" };
-  }
+  // Standalone avatar tabs predate the coordinator profile. Drop them on restore.
+  if (value.kind === "avatar") return null;
   if (value.kind === "agent") {
     const agentId = trimNonEmpty(value.agentId);
     return agentId ? { kind: "agent", agentId } : null;

@@ -16,6 +16,7 @@ export interface AvatarController {
 export function mountAvatar(
   canvas: HTMLCanvasElement,
   options?: {
+    portraitMode?: boolean;
     imageUrl?: string | URL;
     textures?: readonly { kind: string; file: string; url?: string }[];
     onStatus?: (message: string) => void;

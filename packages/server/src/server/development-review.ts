@@ -1,3 +1,4 @@
+import { exactTaskReplay } from "./task-integration.js";
 import { taskIntegrationRef } from "../utils/worktree-base-ref.js";
 import { readManagedCleanupAccounting } from "./managed-dependency-maintenance.js";
 import { parseDiff } from "./utils/diff-highlighter.js";
@@ -447,7 +448,15 @@ export class DevelopmentReview {
           ["merge-base", "--is-ancestor", evidence.headSha, "HEAD"],
           { cwd: source.cwd, acceptExitCodes: [0, 1] },
         );
-        scope.status = integrated.exitCode === 0 ? "integrated" : "committed";
+        scope.status =
+          integrated.exitCode === 0 ||
+          (await exactTaskReplay(
+            source.cwd,
+            evidence.headSha,
+            await gitControl(source.cwd, ["rev-parse", "--verify", "HEAD"]),
+          ).catch(() => false))
+            ? "integrated"
+            : "committed";
       } else {
         if ((await repository(workspace)) !== identity)
           throw new Error("Repository identity changed");

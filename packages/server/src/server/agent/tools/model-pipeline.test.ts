@@ -205,3 +205,106 @@ describe("adaptive pipeline", () => {
     expect(() => selectPipelineModel(auto, [{ ...model, legacy: true }])).toThrow("No current");
   });
 });
+
+it("keeps public research read-only and ignores unrelated failures", () => {
+  for (const scope of ["small", "broad"] as const) {
+    const task = { stage: "research" as const, scope };
+    const role = decidePipelineRole(task, 4);
+    expect(role).toBe("explorer");
+    const route = resolvePipelineRoute({
+      profiles: [],
+      provider: "pipeline/" + role,
+      callerProvider: "codex",
+    });
+    if (!route) throw Error("missing route");
+    const selected = selectPipelineModel(
+      route,
+      ["astra", "mini"].map((id) => ({
+        id,
+        label: id,
+        provider: "codex",
+        isDefault: id === "astra",
+      })),
+      task,
+    );
+    expect(selected.model).toBe(scope === "small" ? "mini" : "astra");
+    expect(selected.settings.systemPrompt).toContain("public search terms");
+    expect(route.taskKind).toBe("read-only");
+  }
+});
+
+describe("quality-aware model selection", () => {
+  it.each(["claude", "codex", "opencode", "cursor"])(
+    "separates role from reasoning depth on %s",
+    (provider) => {
+      const ids = provider === "claude" ? ["haiku", "sonnet", "opus"] : ["mini", "sol", "astra"];
+      const thinkingOptions = ["low", "medium", "high"].map((id) => ({ id, label: id }));
+      const models = ids.map((id) => ({
+        id,
+        label: id,
+        provider,
+        isDefault: id === ids[0],
+        thinkingOptions,
+      }));
+      for (const [task, level, effort] of [
+        [{ stage: "research", scope: "small" }, 0, "low"],
+        [{ stage: "research", scope: "broad" }, 1, "medium"],
+        [{ stage: "research", scope: "complex" }, 2, "high"],
+        [{ stage: "research", scope: "small", highRisk: true }, 2, "high"],
+        [{ stage: "research", scope: "small", failedAttempts: 1 }, 1, "medium"],
+        [{ stage: "research", scope: "small", failedAttempts: 2 }, 2, "high"],
+        [{ stage: "explore", scope: "complex" }, 2, "high"],
+        [{ stage: "implement", scope: "complex" }, 2, "high"],
+        [{ stage: "implement", scope: "broad" }, 1, "medium"],
+        [{ stage: "verify", scope: "broad" }, 2, "high"],
+      ] as const) {
+        const role = decidePipelineRole(task, 0);
+        const route = resolvePipelineRoute({
+          profiles: [],
+          provider: "pipeline/" + role,
+          callerProvider: provider,
+        })!;
+        expect(selectPipelineModel(route, models, task)).toMatchObject({
+          model: ids[level],
+          settings: { thinkingOptionId: effort },
+        });
+        if (task.stage === "research")
+          expect(route).toMatchObject({ role: "explorer", taskKind: "read-only" });
+      }
+    },
+  );
+  it("respects an explicit explorer model and reasoning option for complex tasks", () => {
+    const route = resolvePipelineRoute({
+      profiles: [{ ...profile, pipelineRoles: ["explorer"] }],
+      provider: "pipeline/explorer",
+      callerProvider: "claude",
+    })!;
+    const models = [profile.model!, "astra"].map((id) => ({ id, label: id, provider: "codex" }));
+    expect(
+      selectPipelineModel(route, models, { stage: "research", scope: "complex" }),
+    ).toMatchObject({
+      model: profile.model,
+      settings: {
+        thinkingOptionId: "medium",
+        systemPrompt: expect.stringContaining("public evidence"),
+      },
+    });
+  });
+  it("chooses a usable alternative over a default mini when a strong model is unavailable", () => {
+    const route = resolvePipelineRoute({
+      profiles: [],
+      provider: "pipeline/explorer",
+      callerProvider: "codex",
+    })!;
+    const models = ["mini", "sol", "astra"].map((id) => ({
+      id,
+      label: id,
+      provider: "codex",
+      isDefault: id === "mini",
+      isSelectable: id !== "astra",
+    }));
+    expect(selectPipelineModel(route, models, { stage: "research", scope: "complex" }).model).toBe(
+      "sol",
+    );
+  });
+});

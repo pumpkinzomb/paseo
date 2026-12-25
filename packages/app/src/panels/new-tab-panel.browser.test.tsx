@@ -335,7 +335,7 @@ describe("NewTabPanel spacing and plugin panel grouping", () => {
       host.querySelectorAll<HTMLElement>('[data-new-tab-launcher-row="true"]'),
     );
     expect(items.map((node) => node.dataset.testid)).toEqual(
-      ["terminal", "files", "changes", "browser", "avatar"].map((id) => "workspace-new-tab-" + id),
+      ["terminal", "files", "changes", "browser"].map((id) => "workspace-new-tab-" + id),
     );
     act(() => items[1]?.click());
     act(() => items[2]?.click());

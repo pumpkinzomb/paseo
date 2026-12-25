@@ -268,3 +268,12 @@ test("keeps an explicit conversation replacement receipt distinct from an ordina
     ),
   ).toBe(false);
 });
+
+it("drops standalone avatars without losing the ordinary agent tab on restore", () => {
+  expect(normalizeWorkspaceTabTarget({ kind: "avatar" })).toBeNull();
+  expect(normalizeWorkspaceTabTarget({ kind: "avatar", agentId: "lead" })).toBeNull();
+  expect(normalizeWorkspaceTabTarget({ kind: "agent", agentId: "lead" })).toEqual({
+    kind: "agent",
+    agentId: "lead",
+  });
+});

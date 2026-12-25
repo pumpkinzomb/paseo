@@ -1,3 +1,7 @@
+import {
+  publishAcceptedAvatarExpression,
+  avatarExpressionDelivery,
+} from "../avatar-expression-delivery";
 import type { FetchAgentsEntry } from "@getpaseo/client/internal/daemon-client";
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { useSessionStore, type Agent } from "@/stores/session-store";
@@ -186,6 +190,7 @@ export class AgentDirectoryReplica {
     const before = this.members.has(targetId);
 
     if (delta.kind === "remove") {
+      avatarExpressionDelivery.forget(this.serverId, targetId);
       this.observedAgents.delete(targetId);
       const existingDetail = this.observedDetails.get(targetId);
       if (existingDetail && existingDetail.archivedAt == null) {
@@ -227,6 +232,12 @@ export class AgentDirectoryReplica {
       this.onObservedChange?.([accepted.id]);
     });
     this.syncProjectedSingle(accepted.id);
+    publishAcceptedAvatarExpression(
+      this.serverId,
+      delta.agent,
+      accepted.updatedAt,
+      session?.clientGeneration ?? 0,
+    );
   }
 
   accept(agent: Agent): Agent {

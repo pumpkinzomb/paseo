@@ -1894,3 +1894,13 @@ for (const kind of ["agent", "workspace"] as const) {
     },
   );
 }
+
+test("an empty filtered page cannot certify cleanup of closed sessions", () => {
+  expect(
+    boundedDiscoveryPage("agents", [], 0, 0, false, ["idle", "running"]).cleanupWarning,
+  ).toContain("Closed sessions excluded");
+  expect(
+    boundedDiscoveryPage("agents", [], 0, 0, false, ["closed"]).cleanupWarning,
+  ).toBeUndefined();
+  expect(boundedDiscoveryPage("agents", [], 0, 0, false).cleanupWarning).toBeUndefined();
+});

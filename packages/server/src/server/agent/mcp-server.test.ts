@@ -4120,6 +4120,7 @@ describe("create_agent MCP tool", () => {
   it.each([
     ["claude", "claude", "claude-sonnet-4-20250514", "advisor", "design"],
     ["codex", "codex", "gpt-5.4", "worker", "implement"],
+    ["claude", "claude", "claude-sonnet-4-20250514", "explorer", "research"],
     ["claude", "claude", "claude-sonnet-4-20250514", "explorer", "explore"],
     ["codex", "codex", "gpt-5.4", "reviewer", "verify"],
     ["codex", "codex", "gpt-5.4", "advisor"],
@@ -4270,6 +4271,7 @@ describe("create_agent MCP tool", () => {
           expect(child.cwd).not.toBe(parent.cwd);
         } else expect(child.workspaceId).toBe(parent.workspaceId);
         expect(child.config.systemPrompt).toContain("Return your result");
+        if (stage === "research") expect(child.config.systemPrompt).toContain("public evidence");
         if (stage === "design" || stage === "verify")
           expect(childClient.sessions[0].prompts[0]).toContain("[Caller context]");
         await vi.waitFor(() => {

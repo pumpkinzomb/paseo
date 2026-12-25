@@ -901,3 +901,130 @@ test("a recovered request can actually save and is recalled on the following tur
   expect(withOwnerMemory("영상 편집", await restored.read(), "영상 편집")).toContain(observation);
   expect((await restored.context(["a"])).pending).toBe(0);
 });
+
+const improvement = [
+  "응 나는 개선을 하려는거지 덮어씌우려는게아니야",
+  "좋아 개선하자 그부분의 구멍을 매울수있게",
+  "개선해야하는 부분같은데",
+];
+const summaries = [
+  "기존 구조를 덮어씌우거나 교체하기보다, 있는 구조의 구멍을 메우며 개선하는 방식을 선호한다.",
+  "기존 구조를 덮어씌우지 않고, 있는 구조의 구멍을 메우는 방식으로 개선하는 것을 선호한다.",
+];
+async function verifyImprovement(
+  model: LocalEmbeddings | ReturnType<typeof pairModel>,
+  index: number,
+) {
+  const { memory, capture, accept, catalog, restart } = await fixture(model);
+  for (const line of improvement) await capture(line, "lead");
+  const offer = await vi.waitFor(
+    async () => {
+      const pending = await memory.prepareSynthesis("lead", await memory.read(), accept);
+      if (!pending) throw Error("Waiting for the local ranking worker");
+      return pending;
+    },
+    { timeout: 10000, interval: 100 },
+  );
+  expect(offer?.evidence.map((x) => x.text)).toEqual(improvement);
+  const result = await memory.resolveSynthesis("lead", {
+    ticket: offer!.ticket,
+    action: "create",
+    key: "개선 방식",
+    observation: summaries[index],
+    sources: index === 0 ? [0, 1] : [0, 1, 2],
+  });
+  expect(result.saved).toBe(true);
+  const entries = (await restart().read()).entries;
+  expect(entries).toHaveLength(1);
+  expect(entries[0].text).toBe(summaries[index]);
+  expect(catalog.inference(entries[0])?.evidence).toHaveLength(2);
+}
+test.each([0, 1])(
+  "retains the two supporting clauses despite a vague follow-up (%i)",
+  async (index) => {
+    const model = pairModel();
+    model.rerank.mockImplementation(async (query, passages) =>
+      Float32Array.from(
+        passages.map((p) => (query === summaries[index] && p === improvement[2] ? -5 : 4)),
+      ),
+    );
+    await verifyImprovement(model, index);
+  },
+);
+test.runIf(worker)(
+  "installed model consolidates both Korean contrast forms with exact attribution",
+  { timeout: 30000 },
+  async () => {
+    const model = new LocalEmbeddings(worker!, vi.fn());
+    try {
+      for (const i of [0, 1]) await verifyImprovement(model, i);
+    } finally {
+      model.close();
+    }
+  },
+);
+test.each([
+  ["이제부터는 기존 구조를 덮어씌우는 방식으로 바꿔줘", summaries[0], [0, 1]],
+  ["개선하지 말고 기존 구조를 덮어씌우는 방식을 선호해", summaries[1], [0, 1, 2]],
+  [improvement[2], "기존 구조를 개선하지 않고, 덮어씌우는 방식을 선호한다.", [0, 1]],
+  [improvement[2], summaries[1], [0, 0]],
+  [improvement[2], summaries[1], [0, 5]],
+  ["기존 구조를 3개로 나눠서 개선해줘", summaries[1], [0, 1]],
+] as const)("rejects reversals or unsupported selection %#", async (last, observation, sources) => {
+  const engine = new ConversationConsolidator(Date.now, pairModel());
+  const snapshot = { enabled: true, revision: 0, entries: [] };
+  for (const [i, text] of [improvement[0], improvement[1], last].entries())
+    engine.observe({ agentId: "lead", messageId: String(i), text, at: Date.now() + i });
+  const offer = await engine.prepare("lead", snapshot, () => true);
+  expect(offer?.evidence).toHaveLength(3);
+  await expect(
+    engine.validate(
+      "lead",
+      {
+        ticket: offer!.ticket,
+        action: "create",
+        key: "개선 방식",
+        observation,
+        sources: [...sources],
+      },
+      snapshot,
+    ),
+  ).rejects.toThrow();
+});
+
+test("an in-flight ranking job cannot hide a later reversal", async () => {
+  const model = pairModel();
+  const gate = Promise.withResolvers<void>();
+  model.embed.mockImplementationOnce(async (texts) => {
+    await gate.promise;
+    return texts.map(() => Float32Array.of(1, 0));
+  });
+  const snapshot = { enabled: true, revision: 0, entries: [] };
+  const engine = new ConversationConsolidator(Date.now, model);
+  function observe(text: string, i: number) {
+    engine.observe({ agentId: "lead", messageId: String(i), text, at: Date.now() + i });
+    engine.stage(snapshot);
+  }
+  observe("일반 답변은 간결하게 작성해줘", 0);
+  observe("나는 간결한 답변을 선호하고 있어", 1);
+  await Promise.resolve();
+  expect(model.embed).toHaveBeenCalledOnce();
+  observe("앞으로는 답변을 자세하게 작성해줘", 2);
+  const next = engine.prepare("lead", snapshot, () => true);
+  gate.resolve();
+  const offer = await next;
+  expect(offer?.evidence).toHaveLength(3);
+  await expect(
+    engine.validate(
+      "lead",
+      {
+        ticket: offer!.ticket,
+        action: "create",
+        sources: [0, 1],
+        key: "답변 길이",
+        observation: "간결한 답변을 선호한다",
+      },
+      snapshot,
+    ),
+  ).rejects.toThrow("Insufficient semantic support");
+});

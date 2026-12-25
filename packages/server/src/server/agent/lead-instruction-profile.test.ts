@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_LEAD_PERSONA, resolveLeadPersona } from "../default-assistant/persona.js";
 import {
   applyLeadInstructionProfile,
+  COORDINATOR_DISCOVERY_GUIDANCE,
   LEAD_CONTEXT_POLICY,
   LEAD_EXTERNAL_POLICY,
   LEAD_DELEGATION_POLICY,
@@ -34,6 +35,21 @@ describe("lead instruction profile", () => {
     expect(rendered).toMatch(/^Neko Agent/);
     expect(stripLeadObjective(rendered)).toBe(original);
     expect(stripLeadObjective(rendered.replace("Neko Agent", "Paseo"))).toBe(original);
+  });
+  it("keeps agent-led discovery across providers and removes it on demotion", () => {
+    const labels = { "paseo.role": "assistant", "neko.coordinator": "true" };
+    const first = applyLeadInstructionProfile(config, labels);
+    for (const provider of ["codex", "claude", "opencode", "cursor"] as const) {
+      const active = applyLeadInstructionProfile({ ...first, provider }, labels);
+      expect(active.systemPrompt?.split(COORDINATOR_DISCOVERY_GUIDANCE)).toHaveLength(2);
+      expect(active.systemPrompt).toContain("public search terms");
+      expect(active.systemPrompt).toContain("browser_snapshot");
+      expect(active.systemPrompt).toContain("pipelineTask stage research");
+      expect(active.systemPrompt).not.toContain("Do simple lookups and small edits yourself");
+      expect(
+        applyLeadInstructionProfile(active, { "paseo.role": "assistant" }).systemPrompt,
+      ).not.toContain(COORDINATOR_DISCOVERY_GUIDANCE);
+    }
   });
   it("gives leads and coordinators the same incident response after a handoff", () => {
     for (const coordinator of ["true", "false"]) {

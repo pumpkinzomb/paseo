@@ -2331,6 +2331,8 @@ export const ProactiveSuggestionSchema = z
 export type ProactiveSuggestion = z.infer<typeof ProactiveSuggestionSchema>;
 const proactiveSnapshot = z
   .object({
+    reviewEnabled: z.boolean().optional(),
+    reviewedAt: z.number().optional(),
     enabled: z.boolean(),
     publicEnabled: z.boolean(),
     revision: z.number().int().nonnegative(),
@@ -2474,6 +2476,7 @@ export const OwnerMemoryOperationSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("proactive-toggle"),
+      review: z.boolean().optional(),
       enabled: z.boolean(),
       revision: z.number().int().nonnegative(),
     })

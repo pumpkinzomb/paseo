@@ -166,7 +166,7 @@ describe("avatar conversation selection", () => {
     expect(preferredAvatarConversation(layout)).toBe("current");
     expect(preferredAvatarConversation(undefined)).toBeNull();
   });
-  it("uses focused split conversations, ignores hidden tabs and preserves ambiguity when the avatar is focused", () => {
+  it("uses focused split conversations, ignores hidden tabs and preserves ambiguity when a terminal is focused", () => {
     const pane = (id: string, target: import("@/workspace-tabs/model").WorkspaceTabTarget) => {
       const layout = createTabInLayout({
         layout: createDefaultLayout(),
@@ -181,7 +181,7 @@ describe("avatar conversation selection", () => {
     };
     const a = pane("a", { kind: "agent", agentId: "a" });
     const b = pane("b", { kind: "agent", agentId: "b" });
-    const avatar = pane("avatar", { kind: "avatar", agentId: "stale" });
+    const terminal = pane("terminal", { kind: "terminal", terminalId: "t" });
     const layout: import("@/stores/workspace-layout-actions").WorkspaceLayout = {
       root: {
         kind: "group",
@@ -189,7 +189,7 @@ describe("avatar conversation selection", () => {
           id: "split",
           direction: "horizontal",
           sizes: [1, 1, 1],
-          children: [a, b, avatar],
+          children: [a, b, terminal],
         },
       },
       focusedPaneId: "b",
@@ -197,7 +197,7 @@ describe("avatar conversation selection", () => {
     expect(preferredAvatarConversation(layout)).toBe("b");
     layout.focusedPaneId = "a";
     expect(preferredAvatarConversation(layout)).toBe("a");
-    layout.focusedPaneId = "avatar";
+    layout.focusedPaneId = "terminal";
     expect(preferredAvatarConversation(layout)).toBeNull();
     b.pane.hidden = true;
     expect(preferredAvatarConversation(layout)).toBe("a");

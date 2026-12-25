@@ -133,7 +133,7 @@ const manifests = {
   },
   avatar: {
     kind: "avatar",
-    supportedHosts: ["main", "explorer"],
+    supportedHosts: [],
     showCloseButton: true,
     singleton: false,
     oneTabPerInstance: false,

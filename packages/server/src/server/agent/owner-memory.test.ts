@@ -347,3 +347,49 @@ test("ordinary repeated profile facts survive restart, credential values never e
     /credential/,
   );
 });
+
+test("coordinator can revisit older interests without a forced confirmation or timeline leakage", () => {
+  const entry = {
+    key: "취미",
+    text: "도예를 좋아한다",
+    updatedAt: "2010-01-01T00:00:00.000Z",
+    source: { kind: "settings" as const },
+  };
+  const snapshot = { revision: 7, enabled: true, entries: [entry] };
+  const insights = [
+    {
+      key: entry.key,
+      strength: "aging" as const,
+      evidence: 1,
+      lastConfirmed: new Date(2019, 5, 10, 12).getTime(),
+      related: [],
+    },
+  ];
+  const raw = "이번 주말에 뭐하지?";
+  const prompt = String(
+    withOwnerMemory(raw, snapshot, raw, "Sunny", undefined, undefined, insights),
+  );
+  expect(prompt).toContain(entry.text);
+  expect(prompt).toContain('"olderContext":true');
+  expect(prompt).toContain('"lastConfirmed":"2019-06-10"');
+  expect(prompt).toMatch(/"hostDate":"\d{4}-\d{2}-\d{2}"/);
+  const undated = String(withOwnerMemory(raw, snapshot, raw, "Sunny"));
+  expect(undated).toContain('"updated":');
+  expect(undated).not.toContain('"lastConfirmed":');
+  expect(prompt).not.toContain('"needsConfirmation":true');
+  expect(stripOwnerMemory(prompt)).toBe(raw);
+  expect(
+    withOwnerMemory(
+      raw,
+      { ...snapshot, enabled: false },
+      raw,
+      "Sunny",
+      undefined,
+      undefined,
+      insights,
+    ),
+  ).not.toContain(entry.text);
+  expect(
+    withOwnerMemory(raw, snapshot, raw, undefined, undefined, undefined, insights),
+  ).not.toContain(entry.text);
+});

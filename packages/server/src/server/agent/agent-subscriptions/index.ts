@@ -522,6 +522,7 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
     targetServerId: string | null;
     title: string;
     reason: SubscriptionNotificationReason;
+    snapshot?: AgentSnapshotPayload | null;
     lastAssistantMessage: string | null;
     error?: string | null;
     permissionRequest?: AgentSnapshotPayload["pendingPermissions"][number];
@@ -542,6 +543,7 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
           serverId,
           title: input.title,
           reason: input.reason,
+          snapshot: input.snapshot,
           lastAssistantMessage: input.lastAssistantMessage,
           error: input.error,
           remote: !!input.targetServerId && input.targetServerId !== deps.serverId,
@@ -831,6 +833,7 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
         targetServerId: watch.record.targetServerId,
         title,
         reason: "finished",
+        snapshot: input.snapshot,
         lastAssistantMessage: lastMessage,
         messageId: `${watch.record.id}:idle:${deliveryToken}`,
         signal,

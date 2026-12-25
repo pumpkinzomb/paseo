@@ -2739,3 +2739,32 @@ export default function contribute(server) {
     await rm(directory, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("turn scratch isolates sibling agents and retains failed turns and session previews", async () => {
+  const { TurnScratch } =
+    await import("../../../../../plugins/document-preview/server/turn-scratch.js");
+  const cwd = await realpath(await mkdtemp(path.join(tmpdir(), "turn-scratch-")));
+  try {
+    const scratch = new TurnScratch();
+    const agent = { id: "one", workspaceId: "shared", cwd },
+      sibling = { ...agent, id: "two" };
+    scratch.begin(agent, "a");
+    scratch.begin(sibling, "b");
+    const dir = await scratch.prepare(agent),
+      other = await scratch.prepare(sibling);
+    expect(dir).not.toBe(other);
+    await writeFile(path.join(dir, "temporary.mp4"), "render");
+    const saved = path.join(path.dirname(dir), "saved.mp4");
+    await writeFile(saved, "keep");
+    await scratch.end(agent, "different", true);
+    expect(existsSync(dir)).toBe(true);
+    await scratch.end(agent, "a", true);
+    expect(existsSync(dir)).toBe(false);
+    await scratch.end(sibling, "b", false);
+    expect(existsSync(other)).toBe(true);
+    expect(await readFile(saved, "utf8")).toBe("keep");
+    await expect(scratch.prepare(sibling)).rejects.toThrow("active turn");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
