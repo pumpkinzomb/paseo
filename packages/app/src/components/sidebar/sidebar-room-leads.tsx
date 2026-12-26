@@ -87,7 +87,29 @@ function promotedSidebarLead(agent: Agent): SidebarLeadTarget {
   };
 }
 
+function useOrderedLeads(
+  serverId: string,
+  workspaceId: string,
+  query: ReturnType<typeof useRoomLeads>,
+) {
+  const key = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
+  const layout = useWorkspaceLayoutStore((state) =>
+    key ? state.layoutByWorkspace[key] : undefined,
+  );
+  const order = layout
+    ? collectAllTabs(layout.root).map((tab) =>
+        tab.target.kind === "agent" ? tab.target.agentId : "",
+      )
+    : [];
+  return [...(query.data ?? [])].sort((a, b) => {
+    const ai = order.indexOf(a.segments[0]!.agentId),
+      bi = order.indexOf(b.segments[0]!.agentId);
+    return (ai < 0 ? Infinity : ai) - (bi < 0 ? Infinity : bi);
+  });
+}
+
 export function SidebarRoomLeads({
+  leadsOnly = false,
   serverId,
   workspaceId,
   parentName = "",
@@ -95,6 +117,7 @@ export function SidebarRoomLeads({
 }: {
   serverId: string;
   workspaceId: string;
+  leadsOnly?: boolean;
   parentName?: string;
   archivedSubSessions?: readonly Archived[];
 }) {
@@ -108,24 +131,11 @@ export function SidebarRoomLeads({
   );
   const promotedIds = useMemo(() => new Set(promotedLeads.map((lead) => lead.id)), [promotedLeads]);
   const query = useRoomLeads(serverId, workspaceId);
-  const key = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
   const roomWork = useSidebarRoomWork(`${serverId}:${workspaceId}`);
   const placements = roomWork?.subSessions ?? EMPTY_PLACEMENTS;
   const entries = roomWork?.workspaceEntriesByKey ?? EMPTY_ENTRIES;
   const renderRow = roomWork?.renderRow ?? noRow;
-  const layout = useWorkspaceLayoutStore((state) =>
-    key ? state.layoutByWorkspace[key] : undefined,
-  );
-  const order = layout
-    ? collectAllTabs(layout.root).map((tab) =>
-        tab.target.kind === "agent" ? tab.target.agentId : "",
-      )
-    : [];
-  const leads = [...(query.data ?? [])].sort((a, b) => {
-    const ai = order.indexOf(a.segments[0]!.agentId),
-      bi = order.indexOf(b.segments[0]!.agentId);
-    return (ai < 0 ? Infinity : ai) - (bi < 0 ? Infinity : bi);
-  });
+  const leads = useOrderedLeads(serverId, workspaceId, query);
   const canonicalIds = new Set(
     leads.flatMap((lead) => lead.segments.map((segment) => segment.agentId)),
   );
@@ -304,6 +314,7 @@ export function SidebarRoomLeads({
               serverId={serverId}
               workspaceId={workspaceId}
               target={target}
+              leadsOnly={leadsOnly}
               promotedIds={promotedIds}
               subSessions={(partition.byLead.get(logicalId) ?? []).map((item) => item.placement)}
               archivedSubSessions={archivedSubSessions}
@@ -313,7 +324,7 @@ export function SidebarRoomLeads({
           );
         })}
       </SidebarLeadGroup>
-      {recovery}
+      {!leadsOnly && recovery}
     </>
   );
 }
@@ -443,7 +454,18 @@ type WorkProps = Pick<
   ComponentProps<typeof SidebarSubSessionGroup>,
   "subSessions" | "archivedSubSessions" | "workspaceEntriesByKey" | "renderRow"
 >;
+function leadLocation(target: SidebarLeadTarget, workspaceId: string) {
+  const agentWorkspaceId =
+    target.kind === "promoted"
+      ? target.agent.workspaceId
+      : target.conversation.segments[0]?.workspaceId;
+  const selectionWorkspaceId =
+    target.kind === "promoted" ? (agentWorkspaceId ?? workspaceId) : workspaceId;
+  return { agentWorkspaceId, selectionWorkspaceId };
+}
+
 function LeadRow({
+  leadsOnly,
   serverId,
   workspaceId,
   target,
@@ -455,6 +477,7 @@ function LeadRow({
 }: {
   serverId: string;
   workspaceId: string;
+  leadsOnly: boolean;
   target: SidebarLeadTarget;
   promotedIds: ReadonlySet<string>;
 } & WorkProps) {
@@ -462,12 +485,7 @@ function LeadRow({
   const identity = sidebarLeadIdentity(target);
   const conversation = target.kind === "conversation" ? target.conversation : undefined;
   const agentId = identity.segments[0]!.agentId;
-  const agentWorkspaceId =
-    target.kind === "promoted"
-      ? target.agent.workspaceId
-      : target.conversation.segments[0]?.workspaceId;
-  const selectionWorkspaceId =
-    target.kind === "promoted" ? (agentWorkspaceId ?? workspaceId) : workspaceId;
+  const { agentWorkspaceId, selectionWorkspaceId } = leadLocation(target, workspaceId);
   const removeSession = useDeleteSessionRecord(
     serverId,
     agentId,
@@ -657,17 +675,19 @@ function LeadRow({
   return (
     <>
       <View style={[styles.row, selected && styles.selected]}>
-        <PressHighlight
-          onPress={toggle}
-          accessibilityRole="button"
-          accessibilityLabel={descriptor.label}
-          accessibilityState={expandedState}
-          aria-expanded={!collapsed}
-          testID={`sidebar-lead-toggle-${serverId}:${agentId}`}
-          style={styles.chevron}
-        >
-          <TreeChevron expanded={!collapsed} />
-        </PressHighlight>
+        {!leadsOnly && (
+          <PressHighlight
+            onPress={toggle}
+            accessibilityRole="button"
+            accessibilityLabel={descriptor.label}
+            accessibilityState={expandedState}
+            aria-expanded={!collapsed}
+            testID={`sidebar-lead-toggle-${serverId}:${agentId}`}
+            style={styles.chevron}
+          >
+            <TreeChevron expanded={!collapsed} />
+          </PressHighlight>
+        )}
         <ContextMenu>
           <ContextMenuTrigger
             onPress={open}
@@ -719,7 +739,7 @@ function LeadRow({
           </View>
         ) : null}
       </View>
-      {!collapsed ? (
+      {!leadsOnly && !collapsed ? (
         <SidebarSubSessionGroup
           serverId={serverId}
           parentKey={`${serverId}:${workspaceId}`}

@@ -38,6 +38,8 @@ const testRouter = vi.hoisted(() => {
   };
 });
 
+vi.mock("@/avatar/assets.web", () => ({ sunnyAssets: { portrait: "portrait.png" } }));
+
 vi.mock("expo-router", async (importActual) => {
   const actual = await importActual<typeof import("expo-router")>();
   return {

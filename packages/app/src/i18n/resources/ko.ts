@@ -4923,7 +4923,8 @@ export const ko: TranslationResources = {
     connectMail: "Gmail 연결",
     agenda: "7일 일정과 준비할 일",
     promises: "대화에서 찾은 약속 후보",
-    followUpUnavailable: "먼저 챙길 일 설정을 불러오지 못했어요. 호스트 연결을 확인하세요.",
+    followUpUnavailable: "먼저 챙길 일을 불러오지 못했어요.",
+    followUpDirect: "이 기기의 개인 브리핑은 소유자 계정으로 직접 연결해야 볼 수 있어요.",
     initiativeHint:
       "일주일마다 대화 피드백을 검토해 일하는 방식을 조정해요. 새로 챙길 마감, 막힌 일, 기억이 있으면 코디네이터가 먼저 검토해요. 호스트 시간 8~20시 사이 하루 최대 한 번 검토해요. 검토와 필요시 별도 검색 도우미 사용에 모델 사용량이 들어요. 먼저 챙길 일을 끄면 함께 멈춰요.",
     initiativeOn: "코디네이터가 먼저 검토하기",

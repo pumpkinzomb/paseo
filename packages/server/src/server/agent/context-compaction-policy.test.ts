@@ -2,8 +2,12 @@ import { expect, it } from "vitest";
 import { paseoCompactionCeiling, compactionSetting } from "./context-compaction-policy.js";
 import { resolveClaudeCompactionCeiling } from "./providers/claude/compaction-ceiling.js";
 it("resolves each conversation against current capacity without changing provider limits", () => {
-  expect(paseoCompactionCeiling(1000000)).toBe(500000);
-  expect(paseoCompactionCeiling(400000)).toBe(256000);
+  expect(paseoCompactionCeiling(1000000)).toBe(512000);
+  expect(paseoCompactionCeiling(512001)).toBe(512000);
+  for (const max of [512000, 475000, 400000, 258400])
+    expect(paseoCompactionCeiling(max)).toBeUndefined();
+  expect(paseoCompactionCeiling(1000000, 500000)).toBe(500000);
+  expect(paseoCompactionCeiling(400000, 256000)).toBe(256000);
   expect(paseoCompactionCeiling(256000)).toBeUndefined();
   expect(paseoCompactionCeiling(200000, 50)).toBe(100000);
   expect(paseoCompactionCeiling(200000, 128000)).toBe(128000);

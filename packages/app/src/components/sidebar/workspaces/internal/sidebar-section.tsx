@@ -1,10 +1,7 @@
 import { memo, useCallback, useMemo, useSyncExternalStore, type MutableRefObject } from "react";
-import { router, type Href } from "expo-router";
-import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import type { GestureType } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
-import Plus from "lucide-react-native/icons/plus";
 import type { DraggableRenderItemInfo } from "@/components/draggable-list";
 import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
 import {
@@ -14,19 +11,16 @@ import {
 import { SidebarAgentListSkeleton } from "@/components/sidebar-agent-list-skeleton";
 import { resolveSidebarGroupVisibility } from "@/components/sidebar/sidebar-group-visibility";
 import { sidebarGroupStyles } from "@/components/sidebar/sidebar-group-header";
-import { SidebarGroupLink, SidebarShowMoreLink } from "@/components/sidebar/sidebar-group-link";
+import { SidebarShowMoreLink } from "@/components/sidebar/sidebar-group-link";
 import { useSidebarGroupReveal } from "@/components/sidebar/sidebar-list-scroll";
 import { SidebarSectionBody } from "@/components/sidebar/sidebar-section-header";
 import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pin";
-import { buildNewWorkspaceRoute } from "@/utils/host-routes";
-import { resolveProjectCreateHost } from "@/utils/sidebar-project-row-model";
 import { useSidebarModelStores } from "./model-provider";
 import { SidebarDragSequence } from "./sidebar-drag-sequence";
-import { SidebarHeader } from "./sidebar-header";
+import { SidebarCreateAction, SidebarHeader } from "./sidebar-header";
 import { SidebarWorkspaceRow } from "./sidebar-workspace-row";
 import type {
   Block,
-  CreateTarget,
   Fold,
   ResolvedSectionRows,
   RowOrder,
@@ -188,6 +182,11 @@ function TopLevelSectionView({
         <SidebarWorkspaceRow
           key={resolved.leading.key}
           row={resolved.leading}
+          collapsedRows={
+            section.header?.fold.kind === "workspaces" && section.rows?.kind === "collapsed"
+              ? section.rows.hiddenItems
+              : undefined
+          }
           onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
         />
       ) : null}
@@ -409,8 +408,10 @@ function SectionBlockView({
 
     case "create":
       return (
-        <NewWorkspaceGhostRow
-          target={block.target}
+        <SidebarCreateAction
+          visible
+          emptyRow
+          create={block.target}
           onBeforeCreateNavigate={callbacks.onBeforeCreateNavigate}
         />
       );
@@ -509,41 +510,6 @@ function DraggableSectionsBlock({
       extraData={callbacks}
       parentGestureRef={parentGestureRef}
       dragGestureHostActive={dragGestureHostActive}
-    />
-  );
-}
-
-function NewWorkspaceGhostRow({
-  target,
-  onBeforeCreateNavigate,
-}: {
-  target: Extract<CreateTarget, { kind: "inProject" }>;
-  onBeforeCreateNavigate?: () => void;
-}) {
-  const { t } = useTranslation();
-  const stores = useSidebarModelStores();
-  const handlePress = useCallback(() => {
-    onBeforeCreateNavigate?.();
-    const host = resolveProjectCreateHost(target, stores.selectionStore.getRawServerId());
-    router.navigate(
-      buildNewWorkspaceRoute({
-        serverId: host.serverId,
-        sourceDirectory: host.iconWorkingDir,
-        displayName: target.displayName,
-        projectId: host.projectId,
-      }) as Href,
-    );
-  }, [onBeforeCreateNavigate, stores, target]);
-
-  return (
-    <SidebarGroupLink
-      label={t("sidebar.workspace.actions.newWorkspace")}
-      icon={Plus}
-      accessibilityLabel={t("sidebar.workspace.actions.createWorkspaceFor", {
-        projectName: target.displayName,
-      })}
-      onPress={handlePress}
-      testID={target.ghostTestID}
     />
   );
 }

@@ -1,6 +1,9 @@
 /** Runtime-only operating guidance shared by providers that support daemon instructions. */
-export const TASK_RECOVERY =
+export const LEGACY_TASK_RECOVERY =
   "For every assigned task, diagnose failures before giving up. Check the actual cause, repair in scope and verify the original outcome. If more authority or scope is needed, explain the evidence, what you tried and the specific fix you offer to perform. Ask only for the missing decision. Workers report that proposal to their lead. Never repeat uncertain writes, bypass denials or restart stopped work.";
+export const BACKGROUND_BROWSER_POLICY =
+  "For your own checks, measurements, screenshots and research, including retries and delegated work, stay off the user's screen even if local instructions prefer personal-browser. Use Neko browser_new_tab with profile agent, reuse its browserId, or use a verified headless runner or HTTP checks. Private/incognito only isolates data; it does not guarantee a hidden window. Never fall back to a visible browser. If blocked, report what remains unverified. Use shared for requested previews beside chat. Use a personal browser only for explicit personal-browser work.";
+export const TASK_RECOVERY = LEGACY_TASK_RECOVERY + "\n" + BACKGROUND_BROWSER_POLICY;
 export const PASEO_OPERATION_RECOVERY = [
   TASK_RECOVERY,
   "Neko Agent operation recovery: Neko Agent tools are useful entry points, not a complete inventory or the only way to verify a result. Do not conclude that a record is absent, or that work is impossible, just because one tool is missing, empty, or returns Not Found.",

@@ -1,3 +1,8 @@
+import {
+  COMPACTION_KEY as key,
+  PASEO_COMPACTION_CEILING,
+  paseoCompactionCeiling,
+} from "@getpaseo/protocol/context-compaction";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useCallback, useMemo, useState } from "react";
 import { useSessionStore } from "@/stores/session-store";
@@ -7,15 +12,11 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { formatTokenCount } from "./context-window-meter.utils";
 
-const key = "neko.compactionThreshold";
-function defaultLimit(max = 0) {
-  return max > 500000 ? 500000 : 256000;
-}
 function formatLimit(selected: number, max?: number) {
-  const limit = selected || defaultLimit(max);
+  const limit = selected || PASEO_COMPACTION_CEILING;
   if (!max) return limit < 100 ? limit + "%" : formatTokenCount(limit);
-  const effective = limit < 100 ? Math.floor((max * limit) / 100) : limit;
-  return effective < max ? formatTokenCount(effective) : null;
+  const effective = paseoCompactionCeiling(max, selected);
+  return effective !== undefined ? formatTokenCount(effective) : null;
 }
 export function SessionCompaction({
   serverId,
@@ -63,7 +64,7 @@ export function SessionCompaction({
     </Text>
   );
   if (!editable) return heading;
-  const options = [0, 50, 70, 128000, 256000, 400000, 500000];
+  const options = [0, 50, 70, 128000, 256000, 400000, PASEO_COMPACTION_CEILING];
   if (!options.includes(selected)) options.push(selected);
   return (
     <View style={styles.summary}>

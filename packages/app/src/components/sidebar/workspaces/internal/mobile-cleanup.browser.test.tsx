@@ -7,7 +7,7 @@ import { View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { CoreActionsProvider } from "@/core-actions";
 import { SidebarModelProvider } from "@/components/sidebar/workspaces/model";
@@ -325,7 +325,7 @@ describe("mobile sidebar project row cleanup", () => {
       `[data-testid="sidebar-project-chevron-${PROJECT_ID}"]`,
     );
     const newWorktreeButton = projectRow.querySelector<HTMLElement>(
-      `[data-testid="sidebar-project-new-worktree-${PROJECT_ID}"]`,
+      `[data-testid="sidebar-project-new-worktree-${PROJECT_ID}-lead"]`,
     );
     expect(projectChevron).not.toBeNull();
     expect(newWorktreeButton).not.toBeNull();
@@ -364,6 +364,55 @@ describe("mobile sidebar project row cleanup", () => {
     const secondKebabHitTop = secondKebabRect!.top - 4;
     expect(plusRect.bottom).toBeLessThanOrEqual(firstKebabHitTop + 0.5);
     expect(firstKebabHitBottom).toBeLessThanOrEqual(secondKebabHitTop + 0.5);
+  });
+
+  it("separates workspace creation from the project lead action", async () => {
+    const container = await mountSidebarList(false);
+    const add = byTestId(container, "sidebar-section-new-workspace")!;
+    const menu = byTestId(container, "sidebar-display-preferences-menu")!;
+    expect(add.getAttribute("aria-label")).toBe("New workspace");
+    expect(add.getBoundingClientRect().right).toBeLessThanOrEqual(
+      menu.getBoundingClientRect().left,
+    );
+    const key = `sidebar-project-new-worktree-${PROJECT_ID}`;
+    expect(byTestId(container, key)).toBeNull();
+    const lead = byTestId(container, key + "-lead")!;
+    expect(lead.getAttribute("aria-label")).toBe("New lead agent");
+    await act(async () => {
+      await userEvent.hover(add);
+    });
+    const rowId = `sidebar-project-row-${PROJECT_ID}`;
+    const checkLead = () => {
+      const button = byTestId(container, key + "-lead")!;
+      expect(getComputedStyle(button).opacity).toBe("1");
+      expect(getComputedStyle(button).pointerEvents).not.toBe("none");
+      const icon = button.querySelector('[data-icon="UserRoundPlus"]')!;
+      const arrow = byTestId(container, rowId)!.querySelector(
+        '[data-testid="sidebar-group-chevron"] [data-icon]',
+      )!;
+      for (const attribute of ["color", "size"]) {
+        expect(icon.getAttribute(attribute)).toBeTruthy();
+        expect(icon.getAttribute(attribute)).toBe(arrow.getAttribute(attribute));
+      }
+      expect(icon.getBoundingClientRect().top).toBeCloseTo(arrow.getBoundingClientRect().top, 1);
+      return button;
+    };
+    checkLead();
+    await act(async () => {
+      await userEvent.hover(lead);
+    });
+    checkLead();
+    act(() => byTestId(container, rowId)!.click());
+    await expect
+      .poll(() => byTestId(container, rowId)?.getAttribute("aria-expanded"))
+      .toBe("false");
+    await act(async () => {
+      await userEvent.click(checkLead());
+    });
+    expect(byTestId(container, rowId)?.getAttribute("aria-expanded")).toBe("false");
+    await expect
+      .poll(() => document.querySelector('[data-testid="lead-creation-sheet"]'))
+      .not.toBeNull();
   });
 
   it("keeps trailing chevron and display preferences menu on desktop/pointer headers", async () => {

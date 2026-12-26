@@ -75,6 +75,7 @@ const ThemedCircleAlert = withUnistyles(CircleAlert);
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 
 export function SidebarWorkspaceRowFrame({
+  leadRooms,
   workspace,
   isDragging = false,
   isEditingTitle = false,
@@ -83,6 +84,7 @@ export function SidebarWorkspaceRowFrame({
   children,
 }: {
   workspace: SidebarWorkspaceEntry;
+  leadRooms?: readonly SidebarWorkspaceEntry[];
   isDragging?: boolean;
   /** Hover would fade the kebab in over the title being edited and open the hover card. */
   isEditingTitle?: boolean;
@@ -128,28 +130,42 @@ export function SidebarWorkspaceRowFrame({
     hoverHandlers,
   });
 
-  if (revealsWithoutHover) {
+  if (revealsWithoutHover && !leadRooms) {
     return content;
   }
 
   return (
     <>
-      <WorkspaceHoverCard
-        workspace={workspace}
-        prHint={workspace.prHint}
-        isDragging={isDragging}
-        disabled={contextMenuOpen || isEditingTitle || isSelectionMode || showArchiveIndicator}
-      >
-        {content}
-      </WorkspaceHoverCard>
-      {!isSelectionMode && (
-        <SidebarRoomLeads
-          serverId={workspace.serverId}
-          workspaceId={workspace.workspaceId}
-          parentName={workspace.name}
-          archivedSubSessions={workspace.archivedSubSessions}
-        />
+      {revealsWithoutHover ? (
+        content
+      ) : (
+        <WorkspaceHoverCard
+          workspace={workspace}
+          prHint={workspace.prHint}
+          isDragging={isDragging}
+          disabled={contextMenuOpen || isEditingTitle || isSelectionMode || showArchiveIndicator}
+        >
+          {content}
+        </WorkspaceHoverCard>
       )}
+      {!isSelectionMode &&
+        (leadRooms ? (
+          leadRooms.map((room) => (
+            <SidebarRoomLeads
+              key={room.workspaceKey}
+              serverId={room.serverId}
+              workspaceId={room.workspaceId}
+              leadsOnly
+            />
+          ))
+        ) : (
+          <SidebarRoomLeads
+            serverId={workspace.serverId}
+            workspaceId={workspace.workspaceId}
+            parentName={workspace.name}
+            archivedSubSessions={workspace.archivedSubSessions}
+          />
+        ))}
     </>
   );
 }
@@ -226,6 +242,7 @@ function WorkspaceRowLeadingVisual({
 export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowContent({
   workspace,
   hostBadge,
+  summaryProjectName = null,
   leadingProjectName = null,
   leadingProjectIconDataUri = null,
   serviceSummary = null,
@@ -246,6 +263,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   workspace: SidebarWorkspaceRowSubject;
   hostBadge?: HostBadgeModel | null;
   /** Hoisted rows use their project icon as the leading visual because no project row contains them. */
+  summaryProjectName?: string | null;
   leadingProjectName?: string | null;
   leadingProjectIconDataUri?: string | null;
   serviceSummary?: WorkspaceServiceSummary | null;
@@ -271,7 +289,11 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   const {
     settings: { workspaceTitleSource },
   } = useAppSettings();
-  const workspaceLabel = resolveSidebarWorkspacePrimaryLabel({ workspace, workspaceTitleSource });
+  const workspaceLabel = resolveSidebarWorkspacePrimaryLabel({
+    workspace,
+    workspaceTitleSource,
+    summaryProjectName,
+  });
   // The workspace carries label names; their colors live in its host's catalog, so the row is
   // where the two meet — the meta line is handed finished definitions.
   const labels = useWorkspaceLabelDefinitions(workspace.serverId, workspace.labels);
@@ -324,7 +346,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
           <View style={metaStyle}>
             <WorkspaceMetaRow
               currentBranch={workspace.currentBranch}
-              projectName={leadingProjectName}
+              projectName={summaryProjectName ? null : leadingProjectName}
               hostBadge={hostBadge ?? null}
               prHint={workspace.prHint}
               serviceSummary={serviceSummary}

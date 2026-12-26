@@ -743,7 +743,7 @@ async function mountLeads(
   const missingEntries = new Set<string>();
   const emptyRows = new Set<string>();
   const renderRoomRow = makeTestRoomRenderer(emptyRows);
-  const draw = () => (
+  const draw = (leadsOnly = false) => (
     <QueryClientProvider client={queryClient}>
       <SidebarRoomWorkProvider
         parentKey="host:parent"
@@ -758,6 +758,7 @@ async function mountLeads(
         renderRow={renderRoomRow}
       >
         <SidebarRoomLeads
+          leadsOnly={leadsOnly}
           serverId="host"
           workspaceId="parent"
           parentName="Room"
@@ -783,7 +784,7 @@ async function mountLeads(
     archive,
     missingEntries,
     emptyRows,
-    redraw: () => render(draw(), { container }),
+    redraw: (leadsOnly = false) => render(draw(leadsOnly), { container }),
   };
 }
 async function readContextMenuRows(menu: string) {
@@ -823,6 +824,23 @@ function TestChildParentLink({ agentId }: { agentId: string }) {
 }
 
 describe("logical lead task hierarchy", () => {
+  it("keeps both leads in the lead summary without showing children or changing the full tree", async () => {
+    const { container, redraw } = await mountLeads(320, true);
+    const toggle = "sidebar-lead-toggle-host:lead-a";
+    expect(testElement(container, toggle).getAttribute("aria-expanded")).toBe("true");
+    redraw(true);
+    expect(testElement(container, "sidebar-lead-host:lead-a").textContent).toContain("First lead");
+    expect(testElement(container, "sidebar-lead-host:lead-b").textContent).toContain("Second lead");
+    expect(
+      container.querySelector(
+        '[data-testid^="sidebar-lead-toggle-"],[data-testid^="sidebar-sub-sessions-"],[data-testid^="sidebar-room-recovery-"],[data-testid^="row-"]',
+      ),
+    ).toBeNull();
+    redraw();
+    expect(testElement(container, toggle).getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('[data-testid^="sidebar-sub-sessions-"]')).not.toBeNull();
+  });
+
   it("uses the same disclosure and keeps newly created children linked to the promoted lead", async () => {
     const { container } = await mountLeads(320, true);
     patchLead("shared-child", {

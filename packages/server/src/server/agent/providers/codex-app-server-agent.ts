@@ -4361,6 +4361,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   private resolvedWorkspaceWrite: NonNullable<
     CodexProviderOptions["sandbox_workspace_write"]
   > | null = null;
+  private hasPersonalBrowserStdio = false;
   private configuredDeveloperInstructions: string | undefined;
   private resolvedSandboxPolicy: Record<string, unknown> | null = null;
   private currentThreadId: string | null = null;
@@ -4787,6 +4788,9 @@ export class CodexAppServerAgentSession implements AgentSession {
         }),
       );
       const config = toObjectRecord(response?.config);
+      const browser = toObjectRecord(toObjectRecord(config?.mcp_servers)?.["personal-browser"]);
+      this.hasPersonalBrowserStdio =
+        typeof browser?.command === "string" && browser.enabled !== false;
       this.resolvedWorkspaceWrite = readSandboxWorkspaceWrite(config?.sandbox_workspace_write);
       this.configuredDeveloperInstructions =
         typeof config?.developer_instructions === "string"
@@ -7672,6 +7676,28 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
+  private configurePrivateBrowser(innerConfig: Record<string, unknown>): void {
+    // Scope to this thread. Never create a partial MCP entry on machines without this server.
+    const browserKey = "mcp_servers.personal-browser";
+    const browser =
+      toObjectRecord(innerConfig[browserKey]) ??
+      toObjectRecord(toObjectRecord(innerConfig.mcp_servers)?.["personal-browser"]);
+    if (browser && typeof browser.command === "string" && browser.enabled !== false) {
+      const scoped = {
+        ...browser,
+        env: { ...toObjectRecord(browser.env), NEKO_PRIVATE_HEADLESS: "1" },
+      };
+      if (innerConfig[browserKey]) innerConfig[browserKey] = scoped;
+      else
+        innerConfig.mcp_servers = {
+          ...toObjectRecord(innerConfig.mcp_servers),
+          "personal-browser": scoped,
+        };
+    } else if (!browser && this.hasPersonalBrowserStdio && !innerConfig.mcp_servers) {
+      innerConfig[browserKey + ".env.NEKO_PRIVATE_HEADLESS"] = "1";
+    }
+  }
+
   private buildCodexInnerConfig(): Record<string, unknown> | null {
     const innerConfig: Record<string, unknown> = {};
     const { service_tier: _tier, plan_mode: _plan, ...codexConfig } = this.providerOptions;
@@ -7720,6 +7746,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         }
       }
     }
+    this.configurePrivateBrowser(innerConfig);
     let configured = applyCodexToolPolicy(innerConfig, this.config.toolPolicy);
     const paseoConfig =
       toObjectRecord(configured[`mcp_servers.${PASEO_MCP_SERVER_NAME}`]) ??

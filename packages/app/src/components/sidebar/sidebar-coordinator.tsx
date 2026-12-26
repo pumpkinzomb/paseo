@@ -263,8 +263,12 @@ export function SidebarCoordinator({
     rename,
   });
   const brief = useCallback(() => {
-    if (pin) setStep({ kind: "brief", target: pin });
-  }, [setStep, pin]);
+    if (!pin) return;
+    for (const { query } of followUps) {
+      if (!query.isFetching && (query.isError || query.data === null)) void query.refetch();
+    }
+    setStep({ kind: "brief", target: pin });
+  }, [setStep, pin, followUps]);
   const disabled = !connected || open.isPending;
   const external = useCallback(() => {
     if (pin) setStep({ kind: "external", serverId: pin.serverId });

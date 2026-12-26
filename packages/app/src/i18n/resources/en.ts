@@ -5019,7 +5019,8 @@ export const en = {
     connectMail: "Connect Gmail",
     agenda: "Next seven days",
     promises: "Possible commitments",
-    followUpUnavailable: "Could not load follow-up settings. Check your host connection.",
+    followUpUnavailable: "Could not load follow-ups.",
+    followUpDirect: "Connect directly as the owner to view this device’s personal briefing.",
     initiativeHint:
       "Weekly reviews adapt work habits from conversation feedback. The coordinator can check deadlines, blockers and memories and research public information. Runs once at most between 8 am and 8 pm each day on the host. Reviews and optional research helpers use model quota. Turning off follow-ups stops reviews too.",
     initiativeOn: "Enable coordinator reviews",

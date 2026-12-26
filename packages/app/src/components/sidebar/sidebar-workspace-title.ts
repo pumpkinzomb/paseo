@@ -5,8 +5,10 @@ import { getStatusBucketLabel } from "@/hooks/sidebar-status-view-model";
 
 export function resolveSidebarWorkspacePrimaryLabel(input: {
   workspace: Pick<SidebarWorkspaceEntry, "name" | "currentBranch">;
+  summaryProjectName?: string | null;
   workspaceTitleSource: WorkspaceTitleSource;
 }): string {
+  if (input.summaryProjectName?.trim()) return input.summaryProjectName;
   if (input.workspaceTitleSource === "branch") {
     return input.workspace.currentBranch ?? input.workspace.name;
   }

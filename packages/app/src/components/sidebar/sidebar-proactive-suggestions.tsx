@@ -35,7 +35,8 @@ export function useCoordinatorFollowUps(hosts: ReturnType<typeof useHosts>, enab
       staleTimeMs: 0,
       gcTime: 0,
       retry: false,
-      refetchInterval: ({ state }) => (state.status === "success" && state.data ? 120_000 : false),
+      // Keep the existing low-frequency poll alive across reconnects and failed reads.
+      refetchInterval: 120_000,
     })),
   );
   return active.map(({ serverId, label }, i) => ({

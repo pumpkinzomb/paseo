@@ -22454,9 +22454,9 @@ test("native avatar binds exact opt-in socket and call without a fake turn, hide
 });
 
 const automaticCompactionCases = [
-  [1_000_000, 499_999, true, "turn_completed", 0],
-  [1_000_000, 500_000, true, "turn_completed", 1],
-  [500_000, 256_000, true, "turn_completed", 1],
+  [1_000_000, 511_999, true, "turn_completed", 0],
+  [1_000_000, 512_000, true, "turn_completed", 1],
+  [475_000, 256_000, true, "turn_completed", 0],
   [300_000, 255_999, true, "turn_completed", 0],
   [256_000, 256_000, true, "turn_completed", 0],
   [1_000_000, 530_000, false, "turn_completed", 0],

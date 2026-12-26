@@ -103,6 +103,8 @@ test("unavailable worker backs off and timeouts do not block lexical lookup", as
   const { memory, save } = await setup(model);
   await save("install");
   expect((await memory.recall("install")).similarities).toBeUndefined();
+  // Lexical fallback can return before the worker reports its asynchronous startup error.
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1), { timeout: 5000 });
   await memory.recall("retry");
   expect(warn).toHaveBeenCalledTimes(1);
   expect(await boundedRecall(new Promise(() => {}), 5)).toBeUndefined();

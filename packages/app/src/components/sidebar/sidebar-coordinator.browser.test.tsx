@@ -340,6 +340,31 @@ it("never replaces a saved conversation with a different host response", async (
   expect(state.saved).toBe(pin);
 });
 
+it("recovers a failed background read on opening and retries only the failed host", async () => {
+  state.hosts.push({ serverId: "mini", label: "Mini" });
+  state.sessions.mini = { agents: new Map(), serverInfo: { features: { ownerMemory: true } } };
+  const failure = new Error("Open the direct native owner connection to manage memory.");
+  state.manageOwnerMemory
+    .mockResolvedValueOnce({
+      proactive: { enabled: true, current: { id: "one", reason: "blocked", title: "Local task" } },
+    })
+    .mockRejectedValueOnce(failure)
+    .mockRejectedValueOnce(failure)
+    .mockResolvedValue({ proactive: { enabled: true, current: null } });
+  mount();
+  await screen.findByTestId("coordinator-brief-count");
+  fireEvent.click(screen.getByTestId("coordinator-brief-button"));
+  await screen.findByText(/Mini · defaultAssistant.followUpDirect/);
+  expect(screen.getByTestId("brief-suggestion-home")).toBeTruthy();
+  expect(state.manageOwnerMemory).toHaveBeenCalledTimes(3);
+  fireEvent.click(screen.getByText("common.actions.retry"));
+  await waitFor(() =>
+    expect(screen.queryByText(/Mini · defaultAssistant.followUpDirect/)).toBeNull(),
+  );
+  expect(state.manageOwnerMemory).toHaveBeenCalledTimes(4);
+  expect(screen.getByTestId("brief-suggestion-home")).toBeTruthy();
+});
+
 it("keeps remote suggestions in the briefing and updates its count after dismissal", async () => {
   state.hosts.push({ serverId: "mini", label: "Mini" });
   state.sessions = { mini: { agents: new Map(), serverInfo: { features: { ownerMemory: true } } } };

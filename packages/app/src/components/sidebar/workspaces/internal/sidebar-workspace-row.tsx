@@ -71,10 +71,12 @@ import {
   useSidebarWorkspaceEntry,
 } from "./model-provider";
 import { useSidebarWorkspaceSwitch } from "./sidebar-workspace-switch-context";
+import { collapsedLeadRooms } from "./projection";
 import type { SidebarRowPlacement } from "./types";
 
 export interface SidebarWorkspaceRowProps {
   row: SidebarRowPlacement;
+  collapsedRows?: readonly SidebarRowPlacement[];
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
   reserveIdleStatusIndicatorSpace?: boolean;
   drag?: () => void;
@@ -90,6 +92,7 @@ export interface SidebarWorkspaceRowProps {
  */
 export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
   row,
+  collapsedRows,
   onToggleWorkspacePin,
   reserveIdleStatusIndicatorSpace = true,
   drag,
@@ -105,7 +108,7 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
   );
   const nested = useSyncExternalStore(listMetaStore.subscribe, getChildren, getChildren);
   const expandable = Boolean(nested || workspace?.archivedSubSessions?.length);
-  const entries = useSidebarEntriesMap(entriesStore, expandable);
+  const entries = useSidebarEntriesMap(entriesStore, expandable || !!collapsedRows);
   const renderChild = useCallback(
     (child: import("@/hooks/use-sidebar-workspaces-list").SidebarWorkspacePlacement) => {
       const childRow = placementForChild(row, child.workspaceKey);
@@ -123,6 +126,7 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
   const content = (
     <SidebarWorkspaceRowBound
       row={row}
+      leadRooms={collapsedRows ? collapsedLeadRooms(workspace, collapsedRows, entries) : undefined}
       workspace={workspace}
       onToggleWorkspacePin={onToggleWorkspacePin}
       reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
@@ -146,6 +150,7 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
 
 function SidebarWorkspaceRowBound({
   row,
+  leadRooms,
   workspace,
   onToggleWorkspacePin,
   reserveIdleStatusIndicatorSpace,
@@ -153,6 +158,7 @@ function SidebarWorkspaceRowBound({
   isDragging,
   dragHandleProps,
 }: SidebarWorkspaceRowProps & {
+  leadRooms?: readonly SidebarWorkspaceEntry[];
   workspace: SidebarWorkspaceEntry;
   reserveIdleStatusIndicatorSpace: boolean;
   isDragging: boolean;
@@ -240,6 +246,7 @@ function SidebarWorkspaceRowBound({
   return (
     <>
       <SidebarWorkspaceRowInner
+        leadRooms={leadRooms}
         workspace={workspace}
         hostBadge={hostBadge}
         leadingProjectName={leadingProjectName}
@@ -272,6 +279,7 @@ function SidebarWorkspaceRowBound({
 }
 
 interface SidebarWorkspaceRowInnerProps {
+  leadRooms?: readonly SidebarWorkspaceEntry[];
   workspace: SidebarWorkspaceEntry;
   hostBadge: HostBadgeModel | null;
   leadingProjectName: string | null;
@@ -300,6 +308,7 @@ interface SidebarWorkspaceRowInnerProps {
 }
 
 function SidebarWorkspaceRowInner({
+  leadRooms,
   workspace,
   hostBadge,
   leadingProjectName,
@@ -381,6 +390,7 @@ function SidebarWorkspaceRowInner({
 
   return (
     <SidebarWorkspaceRowFrame
+      leadRooms={leadRooms}
       workspace={workspace}
       isDragging={isDragging}
       isEditingTitle={isEditingTitle}
@@ -465,6 +475,9 @@ function SidebarWorkspaceRowInner({
               testID={`sidebar-workspace-row-${workspace.workspaceKey}`}
             >
               <SidebarWorkspaceRowContent
+                summaryProjectName={
+                  leadRooms ? (leadingProjectName ?? workspace.projectName) : null
+                }
                 workspace={workspace}
                 hostBadge={hostBadge}
                 leadingProjectName={leadingProjectName}

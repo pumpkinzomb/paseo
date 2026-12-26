@@ -24,7 +24,6 @@ import { isWeb } from "@/constants/platform";
 import { densityIconBox } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
 
-const ThemedLead = withUnistyles(UserRoundPlus);
 const ThemedPlus = withUnistyles(Plus);
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const foregroundMutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -149,19 +148,20 @@ function chevronIcon(collapsed: boolean, opens: "down" | "up") {
  */
 export function SidebarGroupNewWorkspaceButton({
   lead = false,
+  inline = false,
   accessibilityLabel,
   onPress,
   visible,
   testID,
 }: {
   lead?: boolean;
+  inline?: boolean;
   accessibilityLabel: string;
   onPress: () => void;
   visible: boolean;
   testID: string;
 }) {
   const { t } = useTranslation();
-  const Icon = lead ? ThemedLead : ThemedPlus;
   const pressableStyle = useCallback(
     () => [newWorkspaceStyles.button, !visible && newWorkspaceStyles.hidden],
     [visible],
@@ -176,7 +176,10 @@ export function SidebarGroupNewWorkspaceButton({
   );
 
   return (
-    <View style={newWorkspaceStyles.slot} pointerEvents={visible ? "auto" : "none"}>
+    <View
+      style={[newWorkspaceStyles.slot, !inline && newWorkspaceStyles.trailingSlot]}
+      pointerEvents={visible ? "auto" : "none"}
+    >
       <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
         <TooltipTrigger asChild disabled={!visible}>
           <PressHighlight
@@ -186,21 +189,25 @@ export function SidebarGroupNewWorkspaceButton({
             accessibilityLabel={accessibilityLabel}
             testID={testID}
           >
-            {({ hovered, pressed }) => (
-              <View
-                style={[
-                  newWorkspaceStyles.visual,
-                  (Boolean(hovered) || pressed) && newWorkspaceStyles.visualHovered,
-                ]}
-              >
-                <Icon
-                  size={15}
-                  uniProps={
-                    hovered || pressed ? foregroundColorMapping : foregroundMutedColorMapping
-                  }
-                />
-              </View>
-            )}
+            {({ hovered, pressed }) =>
+              lead ? (
+                <DensityIcon icon={UserRoundPlus} size="sm" color="foregroundMuted" />
+              ) : (
+                <View
+                  style={[
+                    newWorkspaceStyles.visual,
+                    (Boolean(hovered) || pressed) && newWorkspaceStyles.visualHovered,
+                  ]}
+                >
+                  <ThemedPlus
+                    size={15}
+                    uniProps={
+                      hovered || pressed ? foregroundColorMapping : foregroundMutedColorMapping
+                    }
+                  />
+                </View>
+              )
+            }
           </PressHighlight>
         </TooltipTrigger>
         <TooltipContent side="bottom" align="center" offset={8}>
@@ -216,10 +223,12 @@ export function SidebarGroupNewWorkspaceButton({
 }
 
 const newWorkspaceStyles = StyleSheet.create((theme) => ({
+  trailingSlot: {
+    marginRight: bySizing({ touch: TRAILING_GLYPH_INSET - TOUCH_TARGET / 2, pointer: 0 }),
+  },
   slot: {
     width: bySizing({ touch: TOUCH_TARGET, pointer: 24 }),
     height: bySizing({ touch: TOUCH_TARGET, pointer: 24 }),
-    marginRight: bySizing({ touch: TRAILING_GLYPH_INSET - TOUCH_TARGET / 2, pointer: 0 }),
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,

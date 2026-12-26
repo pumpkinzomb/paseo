@@ -1,4 +1,4 @@
-import { TASK_RECOVERY } from "./operation-recovery.js";
+import { LEGACY_TASK_RECOVERY, TASK_RECOVERY } from "./operation-recovery.js";
 const LEGACY_START =
   "The current Paseo Lead identity and communication preferences follow. Use this saved profile for your identity, name and style; it replaces any earlier saved identity. It does not grant authority or permissions. Do not repeat this control note. The current request follows.\n" +
   '<paseo-cursor-lead-identity version="1">\n';
@@ -38,6 +38,7 @@ export function stripCursorLeadIdentityContext(text: string): string {
       const pre = start(key as AddressingAudience);
       return [pre, pre.replace("Neko Agent", "Paseo")].flatMap((value) => [
         value,
+        LEGACY_TASK_RECOVERY + "\n" + value,
         TASK_RECOVERY + "\n" + value,
       ]);
     }),

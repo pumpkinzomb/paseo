@@ -793,6 +793,23 @@ function makeWorkspacesHeader(input: {
   };
 }
 
+// Use the filtered projection and its stable project identity, never the display name.
+export function collapsedLeadRooms(
+  selected: SidebarWorkspaceEntry,
+  rows: readonly Pick<SidebarRowPlacement, "key">[],
+  entries: ReadonlyMap<string, SidebarWorkspaceEntry>,
+): SidebarWorkspaceEntry[] {
+  if (!selected.projectViewKey) return [selected];
+  const rooms = new Map([[selected.workspaceKey, selected]]);
+  for (const { key } of rows) {
+    const room = entries.get(key);
+    if (room?.projectViewKey === selected.projectViewKey && !room.background) {
+      rooms.set(key, room);
+    }
+  }
+  return [...rooms.values()];
+}
+
 function buildCollapsedWorkspacesSection(args: {
   reuse: ProjectionReuseIndex;
   hasPinnedSection: boolean;

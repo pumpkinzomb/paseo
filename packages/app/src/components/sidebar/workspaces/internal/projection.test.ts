@@ -12,6 +12,7 @@ import {
   resolveSidebarProjectIconTargets,
 } from "@/utils/sidebar-project-row-model";
 import {
+  collapsedLeadRooms,
   buildSidebarProjection,
   buildSidebarShortcutsProjection,
   collectVisibleKeys,
@@ -339,6 +340,21 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
         }),
       },
     ]);
+  });
+
+  it("keeps only visible rooms from the selected project in the lead summary", () => {
+    const first = makeWorkspace("a").entry;
+    const second = makeWorkspace("b").entry;
+    const other = makeWorkspace("c", "done", [], "different").entry;
+    const filtered = makeWorkspace("d").entry;
+    const entries = new Map(
+      [first, second, other, filtered].map((room) => [room.workspaceKey, room]),
+    );
+    const rows = [first, other, second, first].map((room) => ({ key: room.workspaceKey }));
+    expect(collapsedLeadRooms(second, rows, entries)).toEqual([second, first]);
+    expect(collapsedLeadRooms(other, rows, entries)).toEqual([other]);
+    const scratch = { ...first, projectViewKey: null };
+    expect(collapsedLeadRooms(scratch, rows, entries)).toEqual([scratch]);
   });
 
   it("handles collapsed peeks at both section and group levels without numbering them in shortcuts", () => {

@@ -194,10 +194,9 @@ function BriefSummary({
   const { t } = useTranslation();
   const suggestions = followUps.filter((h) => h.query.isSuccess && h.query.data?.current);
 
-  let empty = t("defaultAssistant.clearBrief");
-  if (followUps.some((h) => h.query.isPending)) empty = t("common.loading");
-  if (!followUps.length || followUps.some((h) => h.query.error))
-    empty = t("defaultAssistant.followUpUnavailable");
+  const failed = followUps.filter(({ query }) => query.isError || query.data === null);
+  const loading = followUps.some(({ query }) => query.isPending);
+  const empty = loading ? t("common.loading") : t("defaultAssistant.clearBrief");
   return (
     <>
       {" "}
@@ -205,7 +204,15 @@ function BriefSummary({
       {suggestions.map((host) => (
         <Suggestion key={host.serverId + ":" + host.query.data?.current?.id} {...host} />
       ))}
-      {!suggestions.length && <Text style={styles.body}>{empty}</Text>}
+      {!followUps.length && (
+        <Text style={styles.body}>{t("defaultAssistant.followUpUnavailable")}</Text>
+      )}
+      {followUps.length > 0 && !suggestions.length && !failed.length && (
+        <Text style={styles.body}>{empty}</Text>
+      )}
+      {failed.map(({ serverId, label, query }) => (
+        <BriefReadError key={serverId} label={label} query={query} />
+      ))}
       {watch?.length && !healthy ? (
         <View style={styles.card}>
           <Text style={styles.title}>{t("defaultAssistant.scheduleWatch")}</Text>
@@ -240,6 +247,27 @@ function BriefLink({ title, onPress }: { title: string; onPress: () => void }) {
       <Text style={styles.body}>{title}</Text>
       <DensityIcon icon={ChevronRight} size="sm" color="foregroundMuted" />
     </PressHighlight>
+  );
+}
+
+function BriefReadError({ label, query }: { label?: string; query: HostFollowUp["query"] }) {
+  const { t } = useTranslation();
+  const direct = query.error?.message.includes("direct native owner connection");
+  const { refetch } = query;
+  const retry = useCallback(() => void refetch(), [refetch]);
+  const message = direct
+    ? t("defaultAssistant.followUpDirect")
+    : t("defaultAssistant.followUpUnavailable");
+  return (
+    <View>
+      <Text style={styles.detail}>
+        {label ? label + " · " : ""}
+        {query.isFetching ? t("common.loading") : message}
+      </Text>
+      <Button size="sm" variant="ghost" disabled={query.isFetching} onPress={retry}>
+        {t("common.actions.retry")}
+      </Button>
+    </View>
   );
 }
 
@@ -350,9 +378,7 @@ function FollowUp({
   return (
     <>
       {query.isPending && <Text style={styles.detail}>{t("common.loading")}</Text>}
-      {(query.error || (!query.isPending && !query.data)) && (
-        <Text style={styles.detail}>{t("defaultAssistant.followUpUnavailable")}</Text>
-      )}
+      {(query.error || (!query.isPending && !query.data)) && <BriefReadError query={query} />}
       {memoryOff && <Text style={styles.detail}>{t("defaultAssistant.discoveryMemoryOff")}</Text>}
       {query.data && (
         <>

@@ -1,3 +1,6 @@
+import { useOpenNewWorkspace } from "@/components/sidebar/sidebar-nav-rows";
+import { SidebarGroupLink } from "@/components/sidebar/sidebar-group-link";
+import UserRoundPlus from "lucide-react-native/icons/user-round-plus";
 import { LeadCreationSheet } from "@/default-assistant/lead-creation-sheet";
 import type { LeadCreationTarget } from "@/default-assistant/lead-creation";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -116,29 +119,21 @@ function DisplayMenuAction() {
   );
 }
 
-// One element for every render, so SidebarSectionHeader's `actions` prop keeps its identity.
-const displayMenuAction = <DisplayMenuAction />;
-
-function navigateToCreateTarget(
-  target: CreateTarget,
-  activeServerId: string | null,
-  onBeforeCreateNavigate?: () => void,
-): void {
-  onBeforeCreateNavigate?.();
-  if (target.kind === "inProject") {
-    const host = resolveProjectCreateHost(target, activeServerId);
-    router.navigate(
-      buildNewWorkspaceRoute({
-        serverId: host.serverId,
-        sourceDirectory: host.iconWorkingDir,
-        displayName: target.displayName,
-        projectId: host.projectId,
-      }) as Href,
-    );
-    return;
-  }
-  const serverId = resolveNoProjectCreateServerId(target, activeServerId);
-  router.navigate(buildNewWorkspaceRoute({ serverId, noProject: true }) as Href);
+function WorkspaceActions({ beforeNavigate }: { beforeNavigate?: () => void }) {
+  const { t } = useTranslation();
+  const open = useOpenNewWorkspace(beforeNavigate);
+  return (
+    <View style={styles.workspaceActions}>
+      <SidebarGroupNewWorkspaceButton
+        visible
+        inline
+        testID="sidebar-section-new-workspace"
+        accessibilityLabel={t("sidebar.workspace.actions.newWorkspace")}
+        onPress={open}
+      />
+      <DisplayMenuAction />
+    </View>
+  );
 }
 
 export interface SidebarHeaderProps {
@@ -168,7 +163,14 @@ export const SidebarHeader = memo(function SidebarHeader({
   dragHandleProps,
 }: SidebarHeaderProps) {
   if (header.level === "section") {
-    return <SectionLevelHeader header={header} peek={peek} onToggleFold={onToggleFold} />;
+    return (
+      <SectionLevelHeader
+        onBeforeCreateNavigate={onBeforeCreateNavigate}
+        header={header}
+        peek={peek}
+        onToggleFold={onToggleFold}
+      />
+    );
   }
   return (
     <GroupLevelHeader
@@ -185,14 +187,23 @@ export const SidebarHeader = memo(function SidebarHeader({
 
 function SectionLevelHeader({
   header,
+  onBeforeCreateNavigate,
   peek,
   onToggleFold,
 }: {
   header: Header;
+  onBeforeCreateNavigate?: () => void;
   peek: boolean;
   onToggleFold: (fold: Fold) => void;
 }) {
   const isCompact = useIsCompactFormFactor();
+  const actions = useMemo(
+    () =>
+      header.displayMenu && !isCompact ? (
+        <WorkspaceActions beforeNavigate={onBeforeCreateNavigate} />
+      ) : undefined,
+    [header.displayMenu, isCompact, onBeforeCreateNavigate],
+  );
   const handleToggle = useCallback(() => {
     onToggleFold(header.fold);
   }, [header.fold, onToggleFold]);
@@ -206,7 +217,7 @@ function SectionLevelHeader({
       showRule={header.showRule ?? true}
       peek={peek}
       chevron={header.chevron === "trailing" ? "trailing" : "afterTitle"}
-      actions={header.displayMenu && !isCompact ? displayMenuAction : undefined}
+      actions={actions}
       testID={header.testID}
     />
   );
@@ -505,46 +516,15 @@ function GroupHeaderBody({
   isArchiving: boolean;
   onBeforeCreateNavigate?: () => void;
 }) {
-  const { t } = useTranslation();
   const revealsWithoutHover = useRevealsWithoutHover();
   const isTouchSizing = controlSizingForLayout(useIsCompactFormFactor()) === "touch";
 
-  const stores = useSidebarModelStores();
   const create = header.create;
-  const [leadTarget, setLeadTarget] = useState<LeadCreationTarget | null>(null);
-  const closeLead = useCallback(() => setLeadTarget(null), []);
-  const openLead = useCallback(() => {
-    if (create?.kind !== "inProject") return;
-    const host = resolveProjectCreateHost(create, stores.selectionStore.getRawServerId());
-    setLeadTarget({
-      serverId: host.serverId,
-      hostLabel:
-        getHostRuntimeStore()
-          .getHosts()
-          .find((item) => item.serverId === host.serverId)?.label ?? host.serverId,
-      projectId: host.projectId,
-      workspaceLabel: create.displayName,
-      cwd: host.iconWorkingDir,
-    });
-  }, [create, stores]);
-  const handleCreate = useCallback(() => {
-    if (!create) return;
-    navigateToCreateTarget(create, stores.selectionStore.getRawServerId(), onBeforeCreateNavigate);
-  }, [create, onBeforeCreateNavigate, stores]);
-
   const showInlineChevron =
     header.chevron === "afterTitle" || (header.chevron === "adaptive" && isTouchSizing);
   const showTrailingChevron =
     header.chevron === "trailing" || (header.chevron === "adaptive" && !isTouchSizing);
   const hasTrailingActions = create !== null || showTrailingChevron;
-
-  let createAccessibilityLabel = "";
-  if (create) {
-    createAccessibilityLabel =
-      create.kind === "inProject"
-        ? t("sidebar.workspace.actions.createWorkspaceFor", { projectName: create.displayName })
-        : t("sidebar.noProject.createWorkspace");
-  }
 
   return (
     <>
@@ -571,33 +551,94 @@ function GroupHeaderBody({
       </View>
       {hasTrailingActions ? (
         <View style={sidebarGroupStyles.trailingActions}>
-          {leadTarget ? (
-            <LeadCreationSheet
-              target={leadTarget}
-              onClose={closeLead}
-              onCreated={onBeforeCreateNavigate}
-            />
-          ) : null}
-          {create?.kind === "inProject" ? (
-            <SidebarGroupNewWorkspaceButton
-              lead
-              accessibilityLabel={t("defaultAssistant.createLead")}
-              onPress={openLead}
-              visible={isHovered || revealsWithoutHover}
-              testID={create.testID + "-lead"}
-            />
-          ) : null}
           {create ? (
-            <SidebarGroupNewWorkspaceButton
-              accessibilityLabel={createAccessibilityLabel}
-              onPress={handleCreate}
-              visible={isHovered || revealsWithoutHover}
-              testID={create.testID}
+            <SidebarCreateAction
+              create={create}
+              visible={create.kind === "inProject" || isHovered || revealsWithoutHover}
+              onBeforeCreateNavigate={onBeforeCreateNavigate}
             />
           ) : null}
           {showTrailingChevron ? <SidebarGroupChevron collapsed={header.collapsed} /> : null}
         </View>
       ) : null}
+    </>
+  );
+}
+
+export function SidebarCreateAction({
+  create,
+  visible,
+  onBeforeCreateNavigate,
+  emptyRow = false,
+}: {
+  create: CreateTarget;
+  visible: boolean;
+  onBeforeCreateNavigate?: () => void;
+  emptyRow?: boolean;
+}) {
+  const { t } = useTranslation();
+  const stores = useSidebarModelStores();
+
+  const [leadTarget, setLeadTarget] = useState<LeadCreationTarget | null>(null);
+  const closeLead = useCallback(() => setLeadTarget(null), []);
+  const openLead = useCallback(() => {
+    if (create?.kind !== "inProject") return;
+    const host = resolveProjectCreateHost(create, stores.selectionStore.getRawServerId());
+    setLeadTarget({
+      serverId: host.serverId,
+      hostLabel:
+        getHostRuntimeStore()
+          .getHosts()
+          .find((item) => item.serverId === host.serverId)?.label ?? host.serverId,
+      projectId: host.projectId,
+      workspaceLabel: create.displayName,
+      cwd: host.iconWorkingDir,
+    });
+  }, [create, stores]);
+  const handleCreate = useCallback(() => {
+    if (create.kind === "inProject") return;
+    onBeforeCreateNavigate?.();
+    const serverId = resolveNoProjectCreateServerId(create, stores.selectionStore.getRawServerId());
+    router.navigate(buildNewWorkspaceRoute({ serverId, noProject: true }) as Href);
+  }, [create, onBeforeCreateNavigate, stores]);
+
+  if (create.kind !== "inProject") {
+    return (
+      <SidebarGroupNewWorkspaceButton
+        accessibilityLabel={t("sidebar.noProject.createWorkspace")}
+        onPress={handleCreate}
+        visible={visible}
+        testID={create.testID}
+      />
+    );
+  }
+  const label = t("defaultAssistant.createLead");
+  return (
+    <>
+      {leadTarget ? (
+        <LeadCreationSheet
+          target={leadTarget}
+          onClose={closeLead}
+          onCreated={onBeforeCreateNavigate}
+        />
+      ) : null}
+      {emptyRow ? (
+        <SidebarGroupLink
+          label={label}
+          icon={UserRoundPlus}
+          accessibilityLabel={label}
+          onPress={openLead}
+          testID={create.ghostTestID}
+        />
+      ) : (
+        <SidebarGroupNewWorkspaceButton
+          lead
+          accessibilityLabel={label}
+          onPress={openLead}
+          visible={visible}
+          testID={create.testID + "-lead"}
+        />
+      )}
     </>
   );
 }
@@ -729,6 +770,7 @@ function ProjectMenuItems({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  workspaceActions: { flexDirection: "row", alignItems: "center", gap: 4 },
   displayMenuRailSlot: sectionActionSlot(SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE),
   tooltipText: {
     fontSize: theme.fontSize.base,

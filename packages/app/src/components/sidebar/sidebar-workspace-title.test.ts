@@ -6,6 +6,26 @@ import {
 } from "@/components/sidebar/sidebar-workspace-title";
 
 describe("resolveSidebarWorkspacePrimaryLabel", () => {
+  it("uses the project title above the leads only in a project summary", () => {
+    const workspace = { name: "Lead agent", currentBranch: "main" };
+    for (const workspaceTitleSource of ["title", "branch"] as const) {
+      expect(
+        resolveSidebarWorkspacePrimaryLabel({
+          workspace,
+          workspaceTitleSource,
+          summaryProjectName: "Sunny Agent",
+        }),
+      ).toBe("Sunny Agent");
+    }
+    expect(
+      resolveSidebarWorkspacePrimaryLabel({
+        workspace,
+        workspaceTitleSource: "title",
+        summaryProjectName: null,
+      }),
+    ).toBe("Lead agent");
+  });
+
   it("uses the workspace name in title mode", () => {
     const label = resolveSidebarWorkspacePrimaryLabel({
       workspace: { name: "Investigate search", currentBranch: "fix/search" },

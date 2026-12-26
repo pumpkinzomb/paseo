@@ -1,4 +1,8 @@
-import { TASK_RECOVERY, PASEO_OPERATION_RECOVERY } from "../operation-recovery.js";
+import {
+  LEGACY_TASK_RECOVERY,
+  TASK_RECOVERY,
+  PASEO_OPERATION_RECOVERY,
+} from "../operation-recovery.js";
 import {
   cursorLeadIdentityContext,
   stripCursorLeadIdentityContext,
@@ -2714,6 +2718,9 @@ test("recovery reaches ACP and daemon sessions without leaking into old or new t
   expect(PASEO_OPERATION_RECOVERY).toContain(TASK_RECOVERY);
   const text = cursorLeadIdentityContext("Test", "colleague");
   expect(text).toContain(TASK_RECOVERY);
-  for (const prefix of [text, text.slice(TASK_RECOVERY.length + 1)])
+  expect(text).toContain("including retries and delegated work");
+  expect(text).toContain("Never fall back to a visible browser");
+  const bare = text.slice(TASK_RECOVERY.length + 1);
+  for (const prefix of [text, LEGACY_TASK_RECOVERY + "\n" + bare, bare])
     expect(stripCursorLeadIdentityContext(prefix + "hi")).toBe("hi");
 });

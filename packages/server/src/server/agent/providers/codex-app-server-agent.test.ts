@@ -3644,6 +3644,59 @@ describe("Codex app-server provider", () => {
     },
   );
 
+  test.each(["thread/start", "thread/resume"] as const)(
+    "%s keeps private measurement retries headless without replacing personal-browser settings",
+    async (method) => {
+      const appServer = createFakeCodexAppServer({
+        "config/read": () => ({
+          config: { mcp_servers: { "personal-browser": { command: "node" } } },
+        }),
+      });
+      const provider = createProviderWithFakeAppServer(appServer);
+      const session =
+        method === "thread/start"
+          ? await provider.createSession(createConfig({}))
+          : await provider.resumeSession({ sessionId: "saved-thread" }, {});
+      try {
+        await session.startTurn("check page");
+        await appServer.waitForTurnStart();
+        const params = appServer.requests().find((request) => request.method === method)?.params;
+        expect(params).toMatchObject({
+          config: { "mcp_servers.personal-browser.env.NEKO_PRIVATE_HEADLESS": "1" },
+        });
+        appServer.assertNoErrors();
+      } finally {
+        await session.close();
+      }
+    },
+  );
+
+  test.each([
+    {},
+    { "personal-browser": { enabled: false, command: "node" } },
+    { "personal-browser": { url: "https://example.test/mcp" } },
+  ])(
+    "does not override missing, disabled or remote personal-browser settings %j",
+    async (servers) => {
+      const appServer = createFakeCodexAppServer({
+        "config/read": () => ({ config: { mcp_servers: servers } }),
+      });
+      const session = await createProviderWithFakeAppServer(appServer).createSession(
+        createConfig({}),
+      );
+      try {
+        await session.startTurn("check page");
+        await appServer.waitForTurnStart();
+        const request = appServer.requests().find((item) => item.method === "thread/start");
+        expect(request).toBeDefined();
+        expect(JSON.stringify(request?.params)).not.toContain("NEKO_PRIVATE_HEADLESS");
+        appServer.assertNoErrors();
+      } finally {
+        await session.close();
+      }
+    },
+  );
+
   test("reopen injects current instructions once, including an explicit empty snapshot", async () => {
     const handlers = {
       initialize: () => ({ userAgent: "codex/0.165.0" }),
