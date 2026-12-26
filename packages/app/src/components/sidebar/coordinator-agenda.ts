@@ -1,3 +1,4 @@
+import { recordedWork, type ActivityRecord } from "./coordinator-activity";
 import { z } from "zod";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AssistantConversation } from "@getpaseo/protocol/messages";
@@ -275,6 +276,7 @@ export async function readCommitments(
   conversation: AssistantConversation,
 ) {
   const messages: Message[] = [];
+  const work: ActivityRecord[] = [];
   const segments = conversation.segments.slice(-6);
   let partial = segments.length !== conversation.segments.length;
   for (const { agentId } of segments) {
@@ -291,6 +293,7 @@ export async function readCommitments(
       continue;
     }
     partial ||= !!(page.hasOlder || page.gap);
+    work.push(...recordedWork(page.entries));
     for (const row of page.entries) {
       const { item } = row;
       if (item.type !== "user_message" && item.type !== "assistant_message") continue;
@@ -303,5 +306,5 @@ export async function readCommitments(
       });
     }
   }
-  return { messages, partial };
+  return { messages, partial, work };
 }

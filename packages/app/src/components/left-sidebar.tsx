@@ -1,5 +1,4 @@
 import { SidebarCoordinator } from "./sidebar/sidebar-coordinator";
-import { SidebarProactiveSuggestions } from "./sidebar/sidebar-proactive-suggestions";
 import { SidebarLeadIdentitySheet } from "./sidebar/sidebar-lead-identity";
 import { SidebarConnectedDevicesMenu } from "./sidebar/sidebar-connected-devices";
 import { router, usePathname } from "expo-router";
@@ -421,7 +420,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
         <>
           {!isCompactLayout ? <DesktopSidebarNavRows onBeforeNavigate={closeSidebar} /> : null}
 
-          <SidebarCoordinator onNavigate={closeSidebar} />
+          <SidebarCoordinator onNavigate={closeSidebar} onAddHost={handleAddHost} />
           <SidebarListTopScrimProvider height={desktopTopScrimHeight}>
             <SidebarWorkspaceBody
               active={active}
@@ -822,7 +821,6 @@ export function SidebarFooter({
           visibleItems={footerItems.filter((item) => !iconKeys.includes(item.key))}
           onBeforeNavigate={onBeforeNavigate}
         />
-        <SidebarProactiveSuggestions />
         <View
           ref={iconLineRef}
           collapsable={false}

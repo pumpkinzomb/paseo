@@ -1,10 +1,11 @@
+import { useCoordinatorFollowUps } from "./sidebar-proactive-suggestions";
 import { useFetchQueries } from "@/data/query";
 import { watchSummary, type HostWatch } from "@/schedules/aggregated-schedules";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isIndependentLead } from "@getpaseo/protocol/project-lead-links";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Orbit from "lucide-react-native/icons/orbit";
-import Newspaper from "lucide-react-native/icons/newspaper";
+import Inbox from "lucide-react-native/icons/inbox";
 import {
   SIDEBAR_MIN_HEIGHT,
   SIDEBAR_ACTION_END,
@@ -57,6 +58,44 @@ type Step =
   | { kind: "create"; host: Host; name: string }
   | { kind: "rename"; pin: Pin };
 
+// Only resolve personal coordinators. A generic lead, or the daemon's current agent,
+// may belong to an unrelated project. Directory reads never create or promote agents.
+function useSharedCoordinator(hosts: ReturnType<typeof useHosts>, enabled: boolean) {
+  const ids = useMemo(() => hosts.map((h) => h.serverId), [hosts]);
+  const statuses = useHostRuntimeConnectionStatuses(ids);
+  const online = JSON.stringify(enabled ? ids.filter((id) => statuses.get(id) === "online") : []);
+  useEffect(() => {
+    const releases = (JSON.parse(online) as string[]).map((id) =>
+      getHostRuntimeStore().acquireDirectoryDemand(id),
+    );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [online]);
+  return useSessionStore(
+    useShallow((state) => {
+      if (!enabled) return null;
+      let match: Pin | null = null;
+      for (const serverId of ids) {
+        const agents = state.sessions[serverId]?.agents;
+        if (!agents) continue;
+        for (const agent of agents.values()) {
+          if (!isPersonalCoordinator(agent)) continue;
+          if (match) return null;
+          match = { serverId, agentId: agent.id, name: agent.title?.trim() || agent.id };
+        }
+      }
+      return match;
+    }),
+  );
+}
+function getCoordinatorMarker(serverId: string, agentId: string) {
+  const agent = useSessionStore.getState().sessions[serverId]?.agents.get(agentId);
+  return agent && isPersonalCoordinator(agent);
+}
+function isPersonalCoordinator(agent: import("@/stores/session-store").Agent) {
+  return agent.labels?.["neko.coordinator"] === "true" && isHomeLead(agent);
+}
 function useCoordinator(onNavigate: () => void) {
   const { t } = useTranslation();
   const cache = useQueryClient();
@@ -71,13 +110,15 @@ function useCoordinator(onNavigate: () => void) {
     dataShape: "value",
     staleTimeMs: 60_000,
   });
+  const shared = useSharedCoordinator(hosts, pin === null && !error);
+  const target = pin ?? shared;
   const [step, setStep] = useState<Step | null>(null);
   const close = useCallback(() => setStep(null), []);
-  const connected = useHostRuntimeIsConnected(pin?.serverId ?? "");
+  const connected = useHostRuntimeIsConnected(target?.serverId ?? "");
   const title = useSessionStore((state) =>
     pin ? state.sessions[pin.serverId]?.agents.get(pin.agentId)?.title : null,
   );
-  const name = title?.trim() || pin?.name || t("defaultAssistant.coordinator");
+  const name = title?.trim() || target?.name || t("defaultAssistant.coordinator");
   const save = useCallback(
     async (next: Pin) => {
       await AsyncStorage.setItem(key, JSON.stringify(next));
@@ -118,7 +159,8 @@ function useCoordinator(onNavigate: () => void) {
       await cacheAssistantConversation(cache, serverId, conversation);
       if (selected !== pin) {
         const anchor = conversation.segments[0].agentId;
-        await client.updateAgent(anchor, { labels: { "neko.coordinator": "true" } });
+        if (selected !== shared && !getCoordinatorMarker(serverId, agentId))
+          await client.updateAgent(anchor, { labels: { "neko.coordinator": "true" } });
         await save({ ...selected, agentId: anchor });
       }
       navigateAssistantConversation({ serverId, conversation });
@@ -132,10 +174,10 @@ function useCoordinator(onNavigate: () => void) {
   const choose = useCallback(() => setStep({ kind: "choose" }), []);
   const enter = () => {
     if (error) void refetch();
-    else if (pin && connected) open.mutate(pin);
+    else if (target && connected) open.mutate(target);
     else choose();
   };
-  const hostName = hosts.find((h) => h.serverId === pin?.serverId)?.label || pin?.serverId;
+  const hostName = hosts.find((h) => h.serverId === target?.serverId)?.label || target?.serverId;
   return {
     hosts,
     pin,
@@ -181,7 +223,13 @@ function useScheduleWatch(hosts: ReturnType<typeof useHosts>, enabled: boolean):
   }));
 }
 
-export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
+export function SidebarCoordinator({
+  onNavigate,
+  onAddHost,
+}: {
+  onNavigate: () => void;
+  onAddHost: () => void;
+}) {
   const { t } = useTranslation();
   const {
     hosts,
@@ -198,7 +246,13 @@ export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
     rename,
     setStep,
   } = useCoordinator(onNavigate);
+  const addHost = useCallback(() => {
+    close();
+    onAddHost();
+  }, [close, onAddHost]);
   const watch = useScheduleWatch(hosts, !!pin);
+  const followUps = useCoordinatorFollowUps(hosts, !!pin);
+  const suggestions = followUps.filter((h) => h.query.isSuccess && h.query.data?.current).length;
   const alerts = watch.reduce((sum, h) => sum + (h.result?.issues.length ?? 0), 0);
   const { edit, memory, start, cancelName, submitName, provision } = useSetupActions({
     step,
@@ -229,11 +283,13 @@ export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
         choose={choose}
         enter={enter}
         alerts={alerts}
+        suggestions={suggestions}
         brief={brief}
       />
       {step?.kind === "brief" && (
         <CoordinatorBrief
           watch={watch}
+          followUps={followUps}
           serverId={step.target.serverId}
           agentId={step.target.agentId}
           name={name}
@@ -260,6 +316,9 @@ export function SidebarCoordinator({ onNavigate }: { onNavigate: () => void }) {
                 </Button>
               </>
             )}
+            <Button variant="outline" disabled={open.isPending} onPress={addHost}>
+              {t("settings.addHost")}
+            </Button>
             <CoordinatorHosts
               hosts={hosts}
               pin={pin}
@@ -382,11 +441,12 @@ function HostChoices({
     [onCreate, serverId, hostLabel],
   );
   const toggle = useCallback(() => setExpanded((value) => !value), []);
-  const leads = useSessionStore(
+  const personal = useSessionStore(
     useShallow((state) =>
       Array.from(state.sessions[serverId]?.agents.values() ?? []).filter(isHomeLead),
     ),
   );
+  const leads = personal.filter((lead) => !isPersonalCoordinator(lead));
   return (
     <View style={[styles.group, preferred && styles.currentGroup]}>
       <View style={styles.hostHeader}>
@@ -401,6 +461,16 @@ function HostChoices({
         )}
       </View>
       {!connected && <Text style={styles.hint}>{t("projectLeads.disconnected")}</Text>}
+      {personal.filter(isPersonalCoordinator).map((lead) => (
+        <ExistingLead
+          key={lead.id}
+          serverId={serverId}
+          agentId={lead.id}
+          name={lead.title?.trim() || lead.id}
+          disabled={disabled || !connected}
+          onSelect={onSelect}
+        />
+      ))}
       <Button
         variant={preferred ? "default" : "outline"}
         disabled={disabled || !connected}
@@ -479,7 +549,21 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.xl,
     fontWeight: theme.fontWeight.semibold,
   },
-  alert: { color: theme.colors.destructive, fontWeight: "600" },
+  badge: {
+    position: "absolute",
+    top: -2,
+    right: -2,
+    minWidth: 14,
+    height: 14,
+    paddingHorizontal: 3,
+    borderRadius: 7,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.accent,
+  },
+  count: { fontSize: 10, lineHeight: 13, fontWeight: "600", color: theme.colors.accentForeground },
+  warningBadge: { backgroundColor: theme.colors.destructive },
+  warningCount: { color: theme.colors.destructiveForeground },
   tooltipText: { fontSize: theme.fontSize.base, color: theme.colors.popoverForeground },
   detail: { maxWidth: "42%", color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
@@ -558,7 +642,8 @@ function CoordinatorRow({
   enter,
   brief,
   alerts,
-}: { alerts: number; brief: () => void } & Pick<
+  suggestions,
+}: { suggestions: number; alerts: number; brief: () => void } & Pick<
   ReturnType<typeof useCoordinator>,
   "pin" | "connected" | "name" | "hostName" | "error" | "open" | "choose" | "enter"
 >) {
@@ -599,17 +684,26 @@ function CoordinatorRow({
       {pin && (
         <PressHighlight
           accessibilityRole="button"
-          accessibilityLabel={t("defaultAssistant.brief")}
+          accessibilityLabel={[t("defaultAssistant.brief"), alerts + suggestions || null]
+            .filter(Boolean)
+            .join(", ")}
           testID="coordinator-brief-button"
           disabled={open.isPending}
           style={styles.settings}
           highlightStyle={styles.hover}
           onPress={brief}
         >
-          {alerts ? (
-            <Text style={styles.alert}>{alerts}</Text>
-          ) : (
-            <DensityIcon icon={Newspaper} size="sm" color="foregroundMuted" />
+          <DensityIcon icon={Inbox} size="sm" color="foregroundMuted" />
+          {alerts + suggestions > 0 && (
+            <View
+              pointerEvents="none"
+              style={[styles.badge, alerts > 0 && styles.warningBadge]}
+              testID="coordinator-brief-count"
+            >
+              <Text style={[styles.count, alerts > 0 && styles.warningCount]}>
+                {alerts + suggestions > 9 ? "9+" : alerts + suggestions}
+              </Text>
+            </View>
           )}
         </PressHighlight>
       )}

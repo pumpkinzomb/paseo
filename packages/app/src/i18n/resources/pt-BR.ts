@@ -4346,6 +4346,13 @@ export const ptBR: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    rail: {
+      ...en.defaultAssistant.rail,
+      activity: "Atividade",
+      ongoing: "Em andamento",
+      recent: "Trabalhos recentes",
+      finished: "Concluído",
+    },
     coordinator: "Coordenador",
     coordinatorHint:
       "Crie um coordenador ou fixe um líder existente neste dispositivo. A conversa fica em um host e pode incluir líderes vinculados de outros hosts.",

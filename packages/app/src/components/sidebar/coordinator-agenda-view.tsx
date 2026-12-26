@@ -1,3 +1,5 @@
+import { BriefToggle } from "./brief-toggle";
+import { activityGroups, type ActivityRecord } from "./coordinator-activity";
 import { ConnectionRow, CalendarSource } from "./coordinator-connection";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -45,7 +47,7 @@ interface Props {
   serverId: string;
   conversation: AssistantConversation;
   pendingMail?: number;
-  section?: "activity" | "interests" | "connections";
+  section?: "brief" | "preferences" | "activity" | "interests" | "connections";
   needsMail?: boolean;
   connect?: (target: "calendar" | "mail") => void;
   initialCalendar?: boolean;
@@ -74,6 +76,16 @@ export function CoordinatorAgenda({ serverId, conversation, ...options }: Props)
     },
   });
   if (prefs.error) return <Text style={styles.detail}>{t("common.errors.unableToSave")}</Text>;
+  if (prefs.data && (options.section === "brief" || options.section === "preferences"))
+    return (
+      <BriefAgenda
+        section={options.section}
+        prefs={prefs.data}
+        busy={save.isPending}
+        failed={!!save.error}
+        update={save.mutate}
+      />
+    );
   return prefs.data ? (
     <AgendaBody
       key={key}
@@ -91,6 +103,54 @@ interface Options {
   prefs: AgendaPrefs;
   busy: boolean;
   update: (value: AgendaPrefs) => void;
+}
+function BriefAgenda({
+  section,
+  prefs,
+  busy,
+  failed,
+  update,
+}: Options & { section: "brief" | "preferences"; failed: boolean }) {
+  const { t } = useTranslation();
+  const { desktop, mac, google } = calendarReaders(prefs);
+  const failure = failed && <Text style={styles.detail}>{t("common.errors.unableToSave")}</Text>;
+  const flipReminders = useCallback(
+    () => update({ ...prefs, reminders: !prefs.reminders }),
+    [prefs, update],
+  );
+  const flipOverview = useCallback(
+    () => update({ ...prefs, overview: !prefs.overview }),
+    [prefs, update],
+  );
+  if (section === "brief")
+    return (mac && prefs.calendars.length) || (google && prefs.google.length) ? (
+      <Today next mac={mac} google={google} prefs={prefs} tasks={[]} />
+    ) : null;
+
+  return desktop ? (
+    <>
+      {failure}
+      <BriefToggle
+        testID="brief-reminders"
+        label={t("defaultAssistant.rail.notifications")}
+        hint={t(
+          hasSources(prefs)
+            ? "defaultAssistant.briefing.reminders"
+            : "defaultAssistant.reminderSetup",
+        )}
+        value={prefs.reminders}
+        disabled={busy}
+        onChange={flipReminders}
+      />
+      <BriefToggle
+        testID="brief-overview"
+        label={t("defaultAssistant.briefing.overview")}
+        value={!!prefs.overview && prefs.reminders}
+        disabled={busy || !prefs.reminders}
+        onChange={flipOverview}
+      />
+    </>
+  ) : null;
 }
 function supportsNews() {
   return !!getDesktopHost()?.briefNews;
@@ -306,7 +366,14 @@ function TaskList({
   failed,
   loading,
   partial,
-}: Options & { tasks: Commitment[]; failed: boolean; loading: boolean; partial: boolean }) {
+  showEmpty = true,
+}: Options & {
+  tasks: Commitment[];
+  failed: boolean;
+  loading: boolean;
+  showEmpty?: boolean;
+  partial: boolean;
+}) {
   const { t } = useTranslation();
   const [more, setMore] = useState(false);
   const expand = useCallback(() => setMore(true), []);
@@ -319,7 +386,9 @@ function TaskList({
   return (
     <>
       {partial && <Text style={styles.detail}>{t("defaultAssistant.historyPartial")}</Text>}
-      {!tasks.length && <Text style={styles.detail}>{t("defaultAssistant.clearBrief")}</Text>}
+      {showEmpty && !tasks.length && (
+        <Text style={styles.detail}>{t("defaultAssistant.clearBrief")}</Text>
+      )}
       {tasks.slice(0, more ? undefined : 3).map((task) => (
         <Task key={task.id} task={task} prefs={prefs} busy={busy} update={update} />
       ))}
@@ -424,11 +493,13 @@ function ActivitySummary({
   );
 }
 function Today({
+  next,
   mac,
   google,
   prefs,
   tasks,
 }: Pick<Options, "prefs"> & {
+  next?: boolean;
   mac: ReadCalendar | undefined;
   google: GoogleRead | undefined;
   tasks: Commitment[];
@@ -444,10 +515,21 @@ function Today({
     data.flatMap((d) => d.events),
     [...prefs.google, ...prefs.calendars],
     now.getTime(),
-  ).filter((row) => row.start < tomorrow.getTime());
+  ).filter((row) => next || row.start < tomorrow.getTime());
+  if (
+    next &&
+    data.length &&
+    !rows.length &&
+    !local.error &&
+    !cloud.error &&
+    !data.some((d) => d.partial)
+  )
+    return null;
   return (
     <View style={styles.item}>
-      <Text style={styles.section}>{t("defaultAssistant.todaySchedule")}</Text>
+      <Text style={styles.section}>
+        {t(next ? "defaultAssistant.briefing.next" : "defaultAssistant.todaySchedule")}
+      </Text>
       {!data.length ? (
         <Text style={styles.detail}>
           {local.error || cloud.error ? t("defaultAssistant.calendarFailed") : t("common.loading")}
@@ -455,7 +537,7 @@ function Today({
       ) : (
         <Schedule
           googleIds={prefs.google}
-          rows={rows}
+          rows={next ? rows.slice(0, 1) : rows}
           tasks={tasks}
           partial={data.some((d) => d.partial) || !!local.error || !!cloud.error}
           preview
@@ -783,6 +865,9 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "flex-start",
     borderRadius: 10,
   },
+  workGroup: { gap: 5 },
+  workIcon: { paddingTop: 2 },
+  workTitle: { color: theme.colors.foreground, fontSize: theme.fontSize.sm, fontWeight: "600" },
   taskText: { flex: 1, gap: 4 },
   link: {
     borderRadius: 14,
@@ -840,7 +925,7 @@ function useAgendaHistory({ serverId, conversation, section }: Props, prefs: Age
       changed,
     ],
     refetchInterval: section === "activity" ? 300000 : false,
-    enabled: prefs.history && !!client && section !== "interests",
+    enabled: prefs.history && !!client && section !== "interests" && section !== "preferences",
     staleTimeMs: section && section !== "activity" ? 60000 : 0,
     gcTime: section ? 60000 : 0,
     retry: false,
@@ -884,9 +969,12 @@ function Activity({
       {failed && <Text style={styles.detail}>{t("common.errors.unableToSave")}</Text>}
       <Connections needsMail={needsMail} needsCalendar={needsCalendar} connect={connect} />
       {children}
-      <Text style={styles.section}>{t("defaultAssistant.rail.pending")}</Text>
+      {(!prefs.history || !!tasks.length) && (
+        <Text style={styles.section}>{t("defaultAssistant.rail.pending")}</Text>
+      )}
       {prefs.history ? (
         <TaskList
+          showEmpty={!history.data?.work.length && !completed.length}
           tasks={tasks}
           busy={busy}
           prefs={prefs}
@@ -913,39 +1001,67 @@ function Activity({
 }
 function Recent({ prefs, history, tasks, completed, update, busy }: HistoryProps & Options) {
   const { t } = useTranslation();
-  const messages =
-    prefs.history && !history.error
-      ? history.data?.messages
-          .filter(
-            (m) =>
-              !m.assistant &&
-              m.text.trim() &&
-              !completed.some((task) => task.id === m.id || task.closedBy === m.id) &&
-              !tasks.some((task) => task.id === m.id),
-          )
-          .slice(-5)
-          .toReversed()
-      : [];
+  const groups = useMemo(
+    () =>
+      activityGroups(
+        prefs.history && !history.error ? (history.data?.work ?? []) : [],
+        [...tasks, ...completed].map((task) => task.text),
+      ),
+    [prefs.history, history.data, history.error, tasks, completed],
+  );
   return (
     <>
-      {!!completed.length && (
-        <Text style={styles.section}>{t("defaultAssistant.rail.finished")}</Text>
-      )}
-      {completed.map((task) => (
-        <Task key={task.id} task={task} prefs={prefs} update={update} busy={busy} complete />
-      ))}
-      {!!messages?.length && (
-        <Text style={styles.section}>{t("defaultAssistant.rail.recent")}</Text>
-      )}
-      {messages?.map((item) => (
-        <View style={styles.item} key={item.id}>
-          <Text numberOfLines={2} style={styles.body}>
-            {item.text}
-          </Text>
-          <Text style={styles.detail}>{new Date(item.at).toLocaleString()}</Text>
-        </View>
-      ))}
+      {(["ongoing", "recent", "finished"] as const).map((state) => {
+        const items = groups[state];
+        if (!items.length && !(state === "finished" && completed.length)) return null;
+        return (
+          <View style={styles.workGroup} key={state}>
+            <Text style={styles.section}>{t(`defaultAssistant.rail.${state}` as const)}</Text>
+            {items.map((item) => (
+              <WorkRow key={item.title} item={item} />
+            ))}
+            {state === "finished" &&
+              completed.map((task) => (
+                <Task
+                  key={task.id}
+                  task={task}
+                  prefs={prefs}
+                  update={update}
+                  busy={busy}
+                  complete
+                />
+              ))}
+          </View>
+        );
+      })}
     </>
+  );
+}
+
+function WorkRow({ item }: { item: ActivityRecord }) {
+  const { i18n } = useTranslation();
+  const Icon = item.state === "finished" ? CircleCheck : Circle;
+  const date = new Date(item.at).toLocaleString(i18n?.language, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return (
+    <View style={styles.taskRow}>
+      <View style={styles.workIcon}>
+        <Icon size={14} color={item.state === "ongoing" ? "#509F80" : "#91999A"} />
+      </View>
+      <View style={styles.taskText}>
+        <Text numberOfLines={2} style={styles.workTitle}>
+          {item.title}
+        </Text>
+        <Text numberOfLines={2} style={styles.detail}>
+          {date}
+          {item.detail ? " · " + item.detail : ""}
+        </Text>
+      </View>
+    </View>
   );
 }
 

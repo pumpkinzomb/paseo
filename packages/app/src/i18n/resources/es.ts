@@ -4366,6 +4366,13 @@ export const es: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    rail: {
+      ...en.defaultAssistant.rail,
+      activity: "Actividad",
+      ongoing: "En curso",
+      recent: "Trabajo reciente",
+      finished: "Completado",
+    },
     coordinator: "Coordinador",
     coordinatorHint:
       "Crea un coordinador o fija un líder existente en este dispositivo. La conversación se guarda en un host y puedes vincular líderes de otros hosts.",

@@ -79,7 +79,22 @@ vi.mock("@/project-leads/use-remote-roster", () => ({ useRemoteRoster: () => [] 
 vi.mock("./sidebar-lead-identity", () => ({ HostIdentity: () => <div>memory</div> }));
 vi.mock("@/components/adaptive-modal-sheet", () => ({
   FULL_SHEET_SNAP_POINTS: ["100%"],
-  AdaptiveModalSheet: ({ children }: { children: ReactNode }) => <section>{children}</section>,
+  AdaptiveModalSheet: ({
+    children,
+    header,
+  }: {
+    children: ReactNode;
+    header?: { back?: { onPress: () => void } };
+  }) => (
+    <section>
+      {header?.back && (
+        <button type="button" onClick={header.back.onPress}>
+          back
+        </button>
+      )}
+      {children}
+    </section>
+  ),
 }));
 vi.mock("@/components/ui/form-field", () => ({
   Field: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -163,10 +178,10 @@ vi.mock("react-i18next", async (original) => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));
 const pin = JSON.stringify({ serverId: "home", agentId: "first", name: "Nova" });
-function mount() {
+function mount(onAddHost: () => void = vi.fn()) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <SidebarCoordinator onNavigate={state.onNavigate} />
+      <SidebarCoordinator onNavigate={state.onNavigate} onAddHost={onAddHost} />
     </QueryClientProvider>,
   );
 }
@@ -178,7 +193,8 @@ beforeEach(() => {
     agentId,
     entries: [],
   }));
-  state.sessions = {};
+  state.sessions = { home: { agents: new Map(), serverInfo: { features: { ownerMemory: true } } } };
+  state.manageOwnerMemory.mockResolvedValue({});
   state.offline.clear();
   state.hosts = [{ serverId: "home", label: "Mac" }];
   state.connected = true;
@@ -324,13 +340,67 @@ it("never replaces a saved conversation with a different host response", async (
   expect(state.saved).toBe(pin);
 });
 
+it("keeps remote suggestions in the briefing and updates its count after dismissal", async () => {
+  state.hosts.push({ serverId: "mini", label: "Mini" });
+  state.sessions = { mini: { agents: new Map(), serverInfo: { features: { ownerMemory: true } } } };
+  state.scheduleList
+    .mockResolvedValueOnce({ schedules: [] })
+    .mockResolvedValueOnce({ schedules: [] });
+  state.manageOwnerMemory.mockResolvedValueOnce({
+    proactive: {
+      enabled: true,
+      revision: 3,
+      current: { id: "remote", title: "Remote task", reason: "blocked" },
+    },
+  });
+  mount();
+  await screen.findByTestId("coordinator-brief-count");
+  expect(screen.queryByTestId("sidebar-proactive-badge")).toBeNull();
+  fireEvent.click(screen.getByTestId("coordinator-brief-button"));
+  const row = await screen.findByTestId("brief-suggestion-mini");
+  expect(row.textContent).toContain("Mini");
+  expect(row.textContent).toContain("Remote task");
+  expect(row.textContent).toContain("leadIdentity.proactive.blocked");
+  fireEvent.click(screen.getByTestId("brief-dismiss-mini"));
+  await waitFor(() => expect(screen.queryByTestId("coordinator-brief-count")).toBeNull());
+  expect(state.manageOwnerMemory).toHaveBeenCalledWith({
+    kind: "proactive-dismiss",
+    id: "remote",
+    revision: 3,
+  });
+  expect(screen.queryByTestId("brief-suggestion-mini")).toBeNull();
+  expect(state.open).not.toHaveBeenCalled();
+});
+
+it("keeps review paused when proactive suggestions are off and avoids loading history in settings", async () => {
+  state.manageOwnerMemory.mockResolvedValue({
+    enabled: true,
+    proactive: { enabled: false, reviewEnabled: false, revision: 4 },
+  });
+  mount();
+  fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  fireEvent.click(await screen.findByText("defaultAssistant.briefing.settings"));
+  const review = await screen.findByTestId("brief-review");
+  fireEvent.click(review);
+  expect(state.manageOwnerMemory.mock.calls).toEqual([[{ kind: "proactive-read" }]]);
+  expect(state.fetchAgentTimeline).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId("brief-proactive"));
+  await waitFor(() =>
+    expect(state.manageOwnerMemory).toHaveBeenCalledWith({
+      kind: "proactive-toggle",
+      enabled: true,
+      revision: 4,
+    }),
+  );
+});
+
 it("opens the pinned briefing without launching a model turn", async () => {
   state.manageOwnerMemory.mockResolvedValue({
     proactive: {
       enabled: true,
       revision: 7,
       publicEnabled: false,
-      current: { title: "Check deadline", reason: "blocked" },
+      current: { id: "due", title: "Check deadline", reason: "blocked" },
     },
   });
   state.invokePluginRpc.mockImplementation(async (_, method) =>
@@ -345,13 +415,24 @@ it("opens the pinned briefing without launching a model turn", async () => {
   state.offline.add("mini");
   mount();
   const button = await screen.findByTestId("coordinator-brief-button");
-  await waitFor(() => expect(button.textContent).toContain("1"));
+  await waitFor(() => expect(button.textContent).toContain("2"));
   fireEvent.click(button);
   await screen.findByText(/P1 .*defaultAssistant.scheduleIssues.repeated_slot/);
   await screen.findByText(/Mini .*defaultAssistant.scheduleUnknown/);
   expect(state.scheduleList).toHaveBeenCalledTimes(1);
   await screen.findByText("Check deadline");
+  expect(state.invokePluginRpc).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("brief-proactive")).toBeNull();
+  fireEvent.click(await screen.findByText("defaultAssistant.briefing.settings"));
+  await screen.findByTestId("brief-proactive");
+  expect(screen.queryByText("Check deadline")).toBeNull();
+  await waitFor(() => expect(state.invokePluginRpc).toHaveBeenCalledTimes(2));
+  fireEvent.click(await screen.findByText("defaultAssistant.rail.connections"));
   await screen.findByText("defaultAssistant.mailAllow");
+  fireEvent.click(screen.getByText("back"));
+  await screen.findByTestId("brief-proactive");
+  fireEvent.click(screen.getByText("back"));
+  await screen.findByText("Check deadline");
   expect(state.manageOwnerMemory).toHaveBeenCalledWith({ kind: "proactive-read" });
   expect(state.invokePluginRpc).toHaveBeenCalledWith(
     "external-connections",
@@ -390,11 +471,14 @@ it("selects two Google accounts on Windows without invoking EventKit or reading 
   );
   mount();
   fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  fireEvent.click(await screen.findByText("defaultAssistant.briefing.settings"));
+  const reminders = await screen.findByTestId("brief-reminders");
+  fireEvent.click(reminders);
+  await waitFor(() => expect(reminders.getAttribute("aria-checked")).toBe("false"));
+  fireEvent.click(await screen.findByText("defaultAssistant.rail.connections"));
   fireEvent.click(await screen.findByText("defaultAssistant.rail.calendar"));
   const button = await screen.findByText("defaultAssistant.rail.googleCalendar");
   expect(state.google).not.toHaveBeenCalled();
-  fireEvent.click(await screen.findByText("defaultAssistant.reminderOff"));
-  await screen.findByText("defaultAssistant.reminderOn");
   fireEvent.click(button);
   fireEvent.click(await screen.findByText(/○ Personal/));
   await screen.findByText("Design review");
@@ -406,7 +490,8 @@ it("selects two Google accounts on Windows without invoking EventKit or reading 
   await waitFor(() => expect(screen.queryByText("Design review")).toBeNull());
   expect(state.mac).not.toHaveBeenCalled();
   expect(state.google).toHaveBeenCalledTimes(3);
-  expect(screen.getByText("defaultAssistant.reminderOn")).toBeTruthy();
+  fireEvent.click(screen.getByText("back"));
+  expect((await screen.findByTestId("brief-reminders")).getAttribute("aria-checked")).toBe("false");
 });
 
 it("opens registered external agents on the pinned host without sending a prompt", async () => {
@@ -491,6 +576,7 @@ it("explains why discovery is paused and cannot silently enable memory", async (
   });
   mount();
   fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  fireEvent.click(await screen.findByText("defaultAssistant.briefing.settings"));
   await screen.findByText("defaultAssistant.discoveryMemoryOff");
   expect(screen.queryByText("leadIdentity.proactive.enablePublic")).toBeNull();
   expect(state.manageOwnerMemory).toHaveBeenCalledTimes(1);
@@ -542,6 +628,8 @@ it("routes a new event to the chosen calendar and confirms deletion", async () =
   });
   mount();
   fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  fireEvent.click(await screen.findByText("defaultAssistant.briefing.settings"));
+  fireEvent.click(await screen.findByText("defaultAssistant.rail.connections"));
   fireEvent.click(await screen.findByText("defaultAssistant.rail.calendar"));
   fireEvent.click(await screen.findByText("defaultAssistant.rail.googleCalendar"));
   fireEvent.click(await screen.findByText(/○ Home/));
@@ -655,15 +743,26 @@ it("keeps the profile on the pinned conversation across handoffs and opens accou
     agentId,
     entries:
       agentId === "second"
-        ? ["오늘 오후 3시 디자인 회의", "그 회의 끝났어"].map((text, i) => ({
+        ? [
+            "오늘 오후 3시 디자인 회의",
+            "그 회의 끝났어",
+            "좋아.",
+            "✓ **SSD 용량 확인** — 여유 공간 512GB",
+            "◐ **주말 여행 일정** — 교통편 확인 중",
+          ].map((text, i) => ({
             seqStart: i + 1,
             timestamp: new Date(Date.now() - 1000 + i).toISOString(),
-            item: { type: "user_message", text },
+            turnId: String(i),
+            item: { type: i >= 3 ? "assistant_message" : "user_message", text },
           }))
         : [],
   }));
   fireEvent.click(screen.getByText("defaultAssistant.rail.activity"));
   await screen.findByText("defaultAssistant.rail.finished");
+  await screen.findByText("SSD 용량 확인");
+  await screen.findByText(/여유 공간 512GB/);
+  await screen.findByText("주말 여행 일정");
+  expect(screen.queryByText("좋아.")).toBeNull();
   await screen.findByText("defaultAssistant.rail.calendar");
   fireEvent.click(await screen.findByRole("checkbox", { checked: true }));
   fireEvent.click(await screen.findByRole("checkbox", { checked: false }));
@@ -750,7 +849,8 @@ it("can re-enable model check-ins on the active coordinator after an opt-out", a
   });
   mount();
   fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
-  const button = await screen.findByText("defaultAssistant.initiativeOn");
+  fireEvent.click(await screen.findByText("defaultAssistant.briefing.settings"));
+  const button = await screen.findByTestId("brief-review");
   expect(state.manageOwnerMemory).toHaveBeenCalledTimes(1);
   fireEvent.click(button);
   await waitFor(() =>
@@ -797,6 +897,8 @@ it("opens one calendar entry on Mac and only requests the selected source", asyn
   state.mac.mockResolvedValue({ status: "ready", calendars: [] });
   mount();
   fireEvent.click(await screen.findByTestId("coordinator-brief-button"));
+  fireEvent.click(await screen.findByText("defaultAssistant.briefing.settings"));
+  fireEvent.click(await screen.findByText("defaultAssistant.rail.connections"));
   const entry = await screen.findByText("defaultAssistant.rail.calendar");
   expect(screen.queryByText("defaultAssistant.rail.googleCalendar")).toBeNull();
   expect(screen.queryByText("defaultAssistant.rail.macCalendar")).toBeNull();
@@ -808,4 +910,83 @@ it("opens one calendar entry on Mac and only requests the selected source", asyn
   await screen.findByText("defaultAssistant.calendarEmpty");
   expect(state.mac).toHaveBeenCalledWith("choose");
   expect(state.google).not.toHaveBeenCalled();
+});
+
+function coordinatorHost(serverId: string, name: string, archived = false) {
+  state.hosts.push({ serverId, label: serverId });
+  state.sessions[serverId] = {
+    agents: new Map([
+      [
+        "first",
+        {
+          id: "first",
+          workspaceId: "w",
+          title: name,
+          status: "closed",
+          archivedAt: archived ? new Date() : null,
+          labels: { "paseo.role": "assistant", "neko.coordinator": "true" },
+          cwd: "/private/assistant/" + "a".repeat(24),
+        },
+      ],
+    ]),
+  };
+}
+it("reuses the only shared closed coordinator without creating or relabeling it", async () => {
+  state.saved = null;
+  coordinatorHost("book", "Sunny");
+  coordinatorHost("retired", "Old", true);
+  mount();
+  fireEvent.click(await screen.findByText("Sunny"));
+  await waitFor(() =>
+    expect(state.open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        serverId: "book",
+        conversation: expect.objectContaining({ activeAgentId: "second" }),
+      }),
+    ),
+  );
+  expect(state.updateAgent).not.toHaveBeenCalled();
+  expect(JSON.parse(state.saved ?? "null")).toEqual({
+    serverId: "book",
+    agentId: "first",
+    name: "Sunny",
+  });
+});
+it("offers separate host coordinators before creation and remembers the chosen host", async () => {
+  state.saved = null;
+  coordinatorHost("book", "Sunny");
+  coordinatorHost("mini", "Luna");
+  mount();
+  const row = screen.getByTestId("sidebar-coordinator") as HTMLButtonElement;
+  await waitFor(() => expect(row.disabled).toBe(false));
+  fireEvent.click(row);
+  expect(await screen.findByText(/Sunny · first/)).toBeTruthy();
+  fireEvent.click(await screen.findByText(/Luna · first/));
+  await waitFor(() =>
+    expect(state.open).toHaveBeenCalledWith(expect.objectContaining({ serverId: "mini" })),
+  );
+  expect(state.updateAgent).not.toHaveBeenCalled();
+});
+it("does not replace an offline pin with another host's coordinator", async () => {
+  state.offline.add("home");
+  coordinatorHost("book", "Sunny");
+  mount();
+  await screen.findByText("Nova");
+  fireEvent.click(screen.getByTestId("sidebar-coordinator"));
+  await screen.findByText(/Sunny · first/);
+  expect(state.saved).toBe(pin);
+  expect(state.open).not.toHaveBeenCalled();
+});
+
+it("allows pairing a missing host without creating a local duplicate", async () => {
+  state.saved = null;
+  const add = vi.fn();
+  mount(add);
+  const row = screen.getByTestId("sidebar-coordinator") as HTMLButtonElement;
+  await waitFor(() => expect(row.disabled).toBe(false));
+  fireEvent.click(row);
+  fireEvent.click(await screen.findByText("settings.addHost"));
+  expect(add).toHaveBeenCalledOnce();
+  expect(state.saved).toBeNull();
+  expect(state.updateAgent).not.toHaveBeenCalled();
 });

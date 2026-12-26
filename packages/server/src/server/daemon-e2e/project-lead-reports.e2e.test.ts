@@ -8,7 +8,14 @@ import { expect, test } from "vitest";
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 
-test("an owner-linked cross-host Lead reports privately with durable receipts and exact authority", async () => {
+test.each([false, true])(
+  "an owner-linked cross-host Lead reports privately with durable receipts and exact authority (separate coordinators: %s)",
+  verifyCrossHostReports,
+  80_000,
+);
+async function verifyCrossHostReports(coordinators: boolean) {
+  const roles: Record<string, string> = { "paseo.role": "assistant" };
+  if (coordinators) roles["neko.coordinator"] = "true";
   const cleanups: Array<() => Promise<unknown>> = [];
   const starts: string[] = [];
   interface Bound {
@@ -98,7 +105,7 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
       cwd: home.server.workDir,
       workspaceId: homeRoom,
       title: "Home Lead",
-      labels: { "paseo.role": "assistant" },
+      labels: { ...roles },
     });
     const homeMcp = await mcp(home.bindings.pop()!);
     const subordinate = await b.createAgent({
@@ -106,7 +113,7 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
       cwd: worker.server.workDir,
       workspaceId: leadRoom,
       title: "Project Lead",
-      labels: { "paseo.role": "assistant" },
+      labels: { ...roles },
     });
     const subMcp = await mcp(worker.bindings.pop()!);
     const unlinkedAgent = await b.createAgent({
@@ -117,6 +124,14 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
       labels: { "paseo.role": "assistant" },
     });
     const unlinked = await mcp(worker.bindings.pop()!);
+    if (coordinators) {
+      const found = await content(homeMcp, "list_agents", {
+        serverId: bId,
+        labels: { "neko.coordinator": "true" },
+      });
+      expect(JSON.stringify(found.agents)).toContain(subordinate.id);
+      expect(JSON.stringify(found.agents)).not.toContain(unlinkedAgent.id);
+    }
     await expect(
       mcp({
         url: `http://127.0.0.1:${worker.server.port}/_internal/mcp/agents`,
@@ -238,7 +253,12 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
     await a.updateHost(host.registrationId, { enabled: true });
     await expect.poll(() => status(a), eventually).toBe("online");
     await a.updateAgent(supervisor.id, { projectLeadLink: { ...link, linked: true } });
-    const fresh = { ...report, kind: "completed", reportId: randomUUID(), text: "New link report" };
+    const fresh = {
+      ...report,
+      kind: "completed",
+      reportId: randomUUID(),
+      text: "New link report",
+    };
     // The old lease is still cached until the first admitted poll; wait for new binding
     // via the destination's private fixture file without touching any production state.
     await expect
@@ -254,7 +274,9 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
         return state.bindings.some(({ bindingId }) => bindingId === roster[0]!.reportBindingId);
       }, eventually)
       .toBe(true);
-    expect(await content(subMcp, "report_to_home_lead", fresh)).toMatchObject({ status: "queued" });
+    expect(await content(subMcp, "report_to_home_lead", fresh)).toMatchObject({
+      status: "queued",
+    });
     await expect
       .poll(() => receipt(fresh.reportId), eventually)
       .toMatchObject({ status: "delivered" });
@@ -333,6 +355,20 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
       projection: "canonical",
     });
     expect(JSON.stringify(timeline.entries)).not.toContain(direct.text);
+    if (coordinators) {
+      const assignment = "Check the remote coordinator route.";
+      expect(
+        await content(homeMcp, "send_agent_prompt", {
+          serverId: bId,
+          agentId: subordinate.id,
+          prompt: assignment,
+          notifyOnFinish: true,
+        }),
+      ).toMatchObject({ success: true });
+      await expect
+        .poll(() => starts.some((prompt) => prompt.includes(assignment)), eventually)
+        .toBe(true);
+    }
     const returning = "Synthetic Home reply to the identified worker.";
     expect(
       await content(homeMcp, "send_agent_prompt", {
@@ -348,4 +384,4 @@ test("an owner-linked cross-host Lead reports privately with durable receipts an
   } finally {
     for (const cleanup of cleanups.toReversed()) await cleanup();
   }
-}, 80_000);
+}

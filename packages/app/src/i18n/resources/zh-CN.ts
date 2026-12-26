@@ -4301,6 +4301,13 @@ export const zhCN: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    rail: {
+      ...en.defaultAssistant.rail,
+      activity: "活动",
+      ongoing: "进行中",
+      recent: "近期工作",
+      finished: "已完成",
+    },
     coordinator: "协调员",
     coordinatorHint:
       "创建协调员或选择已有负责人固定在此设备上。对话保存在一台主机上，也可关联其他主机的负责人。",

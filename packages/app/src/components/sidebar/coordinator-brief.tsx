@@ -1,10 +1,18 @@
+import { BriefToggle } from "./brief-toggle";
+import Clock from "lucide-react-native/icons/clock";
+import CirclePause from "lucide-react-native/icons/circle-pause";
+import X from "lucide-react-native/icons/x";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import { DensityIcon } from "@/components/ui/density-icon";
+import { PressHighlight } from "@/components/ui/press-highlight";
+import type { HostFollowUp } from "./sidebar-proactive-suggestions";
 import { ConnectionRow } from "./coordinator-connection";
 import { router } from "expo-router";
 import { buildPluginSettingsRoute } from "@/plugins/settings/routes";
 import type { HostWatch } from "@/schedules/aggregated-schedules";
 import { CoordinatorAgenda } from "./coordinator-agenda-view";
-import { useCallback, useEffect, useMemo } from "react";
-import { Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Linking, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useMutation } from "@tanstack/react-query";
 import { StyleSheet } from "react-native-unistyles";
@@ -41,13 +49,13 @@ interface Target {
   agentId: string;
 }
 interface Props extends Target {
+  followUps: HostFollowUp[];
   name: string;
   onClose: () => void;
   onMemory: () => void;
 }
-export function CoordinatorBrief({ watch, serverId, agentId, name, onClose, onMemory }: Props) {
+function useBriefConversation(serverId: string, agentId: string) {
   const { t } = useTranslation();
-  const header = useMemo(() => ({ title: t("defaultAssistant.brief") + " · " + name }), [t, name]);
   const connected = useHostRuntimeIsConnected(serverId);
   const client = useHostRuntimeClient(serverId);
   const conversation = useFetchQuery({
@@ -64,103 +72,253 @@ export function CoordinatorBrief({ watch, serverId, agentId, name, onClose, onMe
   });
   let unavailable = t(conversation.error ? "projectLeads.unavailable" : "common.loading");
   if (!connected) unavailable = t("projectLeads.disconnected");
+  const room = connected && !conversation.error ? conversation.data : undefined;
+  return { room, unavailable };
+}
+export function CoordinatorBrief({
+  followUps,
+  watch,
+  serverId,
+  agentId,
+  name,
+  onClose,
+  onMemory,
+}: Props) {
+  const { t } = useTranslation();
+  const pinned = followUps.find((h) => h.serverId === serverId);
+  const [page, setPage] = useState<"brief" | "preferences" | "connections">("brief");
+  const preferences = useCallback(() => setPage("preferences"), []);
+  const connections = useCallback(() => setPage("connections"), []);
+  const back = useCallback(
+    () => setPage((current) => (current === "connections" ? "preferences" : "brief")),
+    [],
+  );
+  const header = useMemo(
+    () =>
+      page === "brief"
+        ? {
+            title:
+              t("defaultAssistant.brief") +
+              " · " +
+              new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+          }
+        : {
+            title: t(
+              page === "preferences"
+                ? "defaultAssistant.briefing.settings"
+                : "defaultAssistant.rail.connections",
+            ),
+            back: { onPress: back },
+          },
+    [t, page, back],
+  );
+  const healthy = schedulesHealthy(watch);
+  const { room, unavailable } = useBriefConversation(serverId, agentId);
   return (
-    <AdaptiveModalSheet visible onClose={onClose} header={header} desktopMaxWidth={480}>
+    <AdaptiveModalSheet visible onClose={onClose} header={header} desktopMaxWidth={420}>
       <View style={styles.content} testID="coordinator-brief">
-        {watch?.length ? (
-          <View style={styles.card}>
-            <Text style={styles.title}>{t("defaultAssistant.scheduleWatch")}</Text>
-            {watch.map(({ serverId: id, label, result }) => (
-              <View key={id}>
-                <Text style={styles.body}>
-                  {label} ·{" "}
-                  {result?.verified
-                    ? t("defaultAssistant.scheduleActive", { total: result.active })
-                    : t("defaultAssistant.scheduleUnknown")}
-                </Text>
-                {result?.issues.map((issue) => (
-                  <Text key={issue.id} style={styles.detail}>
-                    {issue.name || issue.id} ·{" "}
-                    {t(`defaultAssistant.scheduleIssues.${issue.health}`)}
-                  </Text>
-                ))}
-              </View>
-            ))}
-          </View>
-        ) : null}
-        {connected && conversation.data && !conversation.error ? (
+        {page === "brief" ? (
           <>
-            <CoordinatorAgenda serverId={serverId} conversation={conversation.data} />
-            <FollowUp
-              agentId={conversation.data.activeAgentId}
-              serverId={serverId}
-              onMemory={onMemory}
-            />
-            <Teams serverId={serverId} agentId={agentId} />
-            <Mail
-              key={conversation.data.activeAgentId}
-              serverId={serverId}
-              anchor={agentId}
-              agentId={conversation.data.activeAgentId}
-            />
+            <BriefSummary followUps={followUps} watch={watch} healthy={!!healthy} />
+            {room ? (
+              <>
+                <Teams serverId={serverId} agentId={agentId} />
+                <CoordinatorAgenda serverId={serverId} conversation={room} section="brief" />
+              </>
+            ) : (
+              <Text style={styles.body}>{unavailable}</Text>
+            )}
+            <View style={styles.footer}>
+              <Text style={styles.detail}>
+                {healthy ? t("defaultAssistant.briefing.healthy", { total: watch?.length }) : name}
+              </Text>
+              {room && (
+                <BriefLink title={t("defaultAssistant.briefing.settings")} onPress={preferences} />
+              )}
+            </View>
           </>
-        ) : (
-          <Text style={styles.body}>{unavailable}</Text>
+        ) : null}
+        {page !== "brief" && !room && <Text style={styles.body}>{unavailable}</Text>}
+        {page !== "brief" && room && (
+          <>
+            {page === "preferences" && (
+              <>
+                <Text style={styles.detail}>
+                  {name} · {pinned?.label || serverId}
+                </Text>
+                {pinned ? (
+                  <FollowUp query={pinned.query} agentId={room.activeAgentId} serverId={serverId} />
+                ) : (
+                  <Text style={styles.detail}>{t("defaultAssistant.followUpUnavailable")}</Text>
+                )}
+                <View style={styles.group}>
+                  <Text style={styles.detail}>{t("defaultAssistant.briefing.sources")}</Text>
+                  <CoordinatorAgenda
+                    serverId={serverId}
+                    conversation={room}
+                    section="preferences"
+                  />
+                </View>
+              </>
+            )}
+            {page === "connections" && (
+              <CoordinatorAgenda serverId={serverId} conversation={room} section="connections" />
+            )}
+            <Mail
+              key={room.activeAgentId}
+              preferences={page === "preferences"}
+              serverId={serverId}
+              agentId={room.activeAgentId}
+              anchor={agentId}
+            />
+            {page === "preferences" && (
+              <View style={styles.footer}>
+                <BriefLink title={t("leadIdentity.memory.title")} onPress={onMemory} />
+                <BriefLink title={t("defaultAssistant.rail.connections")} onPress={connections} />
+              </View>
+            )}
+          </>
         )}
       </View>
     </AdaptiveModalSheet>
   );
 }
-
-function ReviewControl({
-  enabled,
-  busy,
-  memoryOff,
-  at,
-  onPress,
-}: {
-  enabled: boolean;
-  busy: boolean;
-  memoryOff: boolean;
-  at?: number;
-  onPress: () => void;
-}) {
+function schedulesHealthy(watch: HostWatch[] = []) {
+  return watch.length > 0 && watch.every((h) => h.result?.verified && !h.result.issues.length);
+}
+function BriefSummary({
+  followUps,
+  watch,
+  healthy,
+}: Pick<Props, "followUps" | "watch"> & { healthy: boolean }) {
   const { t } = useTranslation();
+  const suggestions = followUps.filter((h) => h.query.isSuccess && h.query.data?.current);
+
+  let empty = t("defaultAssistant.clearBrief");
+  if (followUps.some((h) => h.query.isPending)) empty = t("common.loading");
+  if (!followUps.length || followUps.some((h) => h.query.error))
+    empty = t("defaultAssistant.followUpUnavailable");
   return (
     <>
-      <Text style={styles.detail}>{t("defaultAssistant.initiativeHint")}</Text>
-      {at !== undefined && (
-        <Text style={styles.detail}>
-          {t("defaultAssistant.initiativeAt", { at: new Date(at).toLocaleString() })}
-        </Text>
-      )}
-      <Button variant="outline" disabled={busy || (!enabled && memoryOff)} onPress={onPress}>
-        {t(enabled ? "defaultAssistant.initiativeOff" : "defaultAssistant.initiativeOn")}
-      </Button>
+      {" "}
+      <Text style={styles.detail}>{t("leadIdentity.proactive.title")}</Text>
+      {suggestions.map((host) => (
+        <Suggestion key={host.serverId + ":" + host.query.data?.current?.id} {...host} />
+      ))}
+      {!suggestions.length && <Text style={styles.body}>{empty}</Text>}
+      {watch?.length && !healthy ? (
+        <View style={styles.card}>
+          <Text style={styles.title}>{t("defaultAssistant.scheduleWatch")}</Text>
+          {watch.map(({ serverId: id, label, result }) => (
+            <View key={id}>
+              <Text style={styles.body}>
+                {label} ·{" "}
+                {result?.verified
+                  ? t("defaultAssistant.scheduleActive", { total: result.active })
+                  : t("defaultAssistant.scheduleUnknown")}
+              </Text>
+              {result?.issues.map((issue) => (
+                <Text key={issue.id} style={styles.detail}>
+                  {issue.name || issue.id} · {t(`defaultAssistant.scheduleIssues.${issue.health}`)}
+                </Text>
+              ))}
+            </View>
+          ))}
+        </View>
+      ) : null}
     </>
   );
 }
+function BriefLink({ title, onPress }: { title: string; onPress: () => void }) {
+  return (
+    <PressHighlight
+      accessibilityRole="button"
+      onPress={onPress}
+      style={styles.link}
+      highlightStyle={styles.hover}
+    >
+      <Text style={styles.body}>{title}</Text>
+      <DensityIcon icon={ChevronRight} size="sm" color="foregroundMuted" />
+    </PressHighlight>
+  );
+}
+
+function Suggestion({ serverId, label, query }: HostFollowUp) {
+  const { t } = useTranslation();
+  const client = useHostRuntimeClient(serverId);
+  const state = query.data;
+  const current = state?.current;
+  const source = current?.source;
+  const { refetch } = query;
+  const { mutate, isPending, error } = useMutation({
+    mutationFn: async (action: "open" | "dismiss") => {
+      if (action === "open") {
+        if (source?.kind === "official-kstartup") await Linking.openURL(source.url);
+        return;
+      }
+      if (!state || !current || !client || getHostRuntimeStore().getClient(serverId) !== client)
+        throw Error("Offline");
+      await client.manageOwnerMemory({
+        kind: "proactive-dismiss",
+        id: current.id,
+        revision: state.revision,
+      });
+    },
+    onSettled: async (_, __, action) => {
+      if (action === "dismiss") await refetch();
+    },
+  });
+  const dismiss = useCallback(() => mutate("dismiss"), [mutate]);
+  const open = useCallback(() => mutate("open"), [mutate]);
+  if (!current) return null;
+  const reason = (
+    {
+      deadline: "leadIdentity.proactive.deadline",
+      "public-opportunity": "leadIdentity.proactive.publicWhy",
+      blocked: "leadIdentity.proactive.blocked",
+    } as const
+  )[current.reason];
+  return (
+    <View testID={"brief-suggestion-" + serverId} style={styles.suggestion}>
+      <DensityIcon
+        icon={current.reason === "blocked" ? CirclePause : Clock}
+        size="md"
+        color="foregroundMuted"
+      />
+      <View style={styles.copy}>
+        <Text style={styles.title}>{current.title}</Text>
+        <Text style={styles.detail}>
+          {t(reason, { date: current.dueDate })} · {label}
+        </Text>
+        {error && <Text style={styles.detail}>{t("leadIdentity.failed")}</Text>}
+        {source?.kind === "official-kstartup" && (
+          <Button size="sm" variant="ghost" disabled={isPending} onPress={open}>
+            {t("leadIdentity.proactive.openSource")}
+          </Button>
+        )}
+      </View>
+      <PressHighlight
+        accessibilityRole="button"
+        accessibilityLabel={t("leadIdentity.proactive.dismiss")}
+        testID={"brief-dismiss-" + serverId}
+        style={styles.dismiss}
+        highlightStyle={styles.hover}
+        disabled={isPending || query.isFetching}
+        onPress={dismiss}
+      >
+        <DensityIcon icon={X} size="sm" color="foregroundMuted" />
+      </PressHighlight>
+    </View>
+  );
+}
+
 function FollowUp({
   serverId,
   agentId,
-  onMemory,
-}: Pick<Props, "serverId" | "agentId" | "onMemory">) {
+  query,
+}: Pick<Props, "serverId" | "agentId"> & Pick<HostFollowUp, "query">) {
   const client = useHostRuntimeClient(serverId);
   const { t } = useTranslation();
-  const query = useFetchQuery({
-    queryKey: ["coordinator-follow-up", serverId],
-    queryFn: async () => {
-      if (!client) throw Error("Offline");
-      const snapshot = await client.manageOwnerMemory({ kind: "proactive-read" });
-      return snapshot.proactive ? { ...snapshot.proactive, memoryEnabled: snapshot.enabled } : null;
-    },
-    dataShape: "value",
-    retry: false,
-    gcTime: 0,
-    staleTimeMs: 0,
-    refetchInterval: 120000,
-  });
-  const current = query.data?.current;
   const memoryOff = query.data?.memoryEnabled === false;
   const { refetch } = query;
   const change = useMutation({
@@ -190,59 +348,48 @@ function FollowUp({
   const review = useCallback(() => mutate("review"), [mutate]);
   const busy = query.isFetching || change.isPending;
   return (
-    <View style={styles.card}>
-      <Text style={styles.title}>{t("leadIdentity.proactive.title")}</Text>
-      {query.error && (
+    <>
+      {query.isPending && <Text style={styles.detail}>{t("common.loading")}</Text>}
+      {(query.error || (!query.isPending && !query.data)) && (
         <Text style={styles.detail}>{t("defaultAssistant.followUpUnavailable")}</Text>
       )}
-      {query.data && !query.data.enabled && (
-        <Text style={styles.detail}>{t("defaultAssistant.followUpSetup")}</Text>
-      )}
       {memoryOff && <Text style={styles.detail}>{t("defaultAssistant.discoveryMemoryOff")}</Text>}
-      {current ? (
+      {query.data && (
         <>
-          <Text style={styles.body}>{current.title}</Text>
-          <Text style={styles.detail}>
-            {t(
-              (
-                {
-                  deadline: "leadIdentity.proactive.deadline",
-                  "public-opportunity": "leadIdentity.proactive.publicWhy",
-                  blocked: "leadIdentity.proactive.blocked",
-                } as const
-              )[current.reason],
-              { date: current.dueDate },
-            )}
-          </Text>
+          <BriefToggle
+            testID="brief-proactive"
+            label={t("leadIdentity.proactive.title")}
+            hint={t("defaultAssistant.briefing.proactiveHint")}
+            value={query.data.enabled}
+            disabled={busy || !!query.error}
+            onChange={toggle}
+          />
+          {query.data.reviewEnabled !== undefined && (
+            <BriefToggle
+              testID="brief-review"
+              label={t("defaultAssistant.briefing.review")}
+              hint={t("defaultAssistant.briefing.reviewHint")}
+              value={query.data.enabled && query.data.reviewEnabled}
+              disabled={
+                busy ||
+                !!query.error ||
+                !query.data.enabled ||
+                (!query.data.reviewEnabled && memoryOff)
+              }
+              onChange={review}
+            />
+          )}
+          {query.data.reviewedAt !== undefined && (
+            <Text style={styles.detail}>
+              {t("defaultAssistant.initiativeAt", {
+                at: new Date(query.data.reviewedAt).toLocaleString(),
+              })}
+            </Text>
+          )}
         </>
-      ) : (
-        <Text style={styles.detail}>
-          {query.data?.enabled
-            ? t("defaultAssistant.clearBrief")
-            : t("leadIdentity.proactive.scope")}
-        </Text>
-      )}
-      {query.data?.reviewEnabled !== undefined && (
-        <ReviewControl
-          busy={busy}
-          enabled={query.data.reviewEnabled}
-          memoryOff={memoryOff}
-          at={query.data.reviewedAt}
-          onPress={review}
-        />
       )}
       {change.error && <Text style={styles.detail}>{t("common.errors.unableToSave")}</Text>}
-      {query.data && (
-        <Button variant="outline" disabled={busy} onPress={toggle}>
-          {t(
-            query.data.enabled ? "leadIdentity.proactive.disable" : "leadIdentity.proactive.enable",
-          )}
-        </Button>
-      )}
-      <Button variant="outline" onPress={onMemory}>
-        {t("leadIdentity.memory.title")} · {t("leadIdentity.proactive.title")}
-      </Button>
-    </View>
+    </>
   );
 }
 export function Teams({ serverId, agentId }: Target) {
@@ -314,12 +461,13 @@ export function Teams({ serverId, agentId }: Target) {
   );
 }
 export function Mail({
+  preferences,
   serverId,
   agentId,
   anchor,
   compact,
   initial,
-}: Target & { anchor: string; compact?: boolean; initial?: boolean }) {
+}: Target & { preferences?: boolean; anchor: string; compact?: boolean; initial?: boolean }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const { data, error, isFetching, refetch } = useFetchQuery({
@@ -357,6 +505,28 @@ export function Mail({
     change.reset();
     void refetch();
   }, [change, refetch]);
+  const { mutate } = change;
+  const urgent = useCallback(() => mutate("urgent"), [mutate]);
+  if (preferences) {
+    if (error || change.error)
+      return (
+        <Text style={styles.detail}>
+          {t(change.error ? "common.errors.unableToSave" : "defaultAssistant.mailError")}
+        </Text>
+      );
+    if (!data?.grant) return null;
+    const { review, ready } = mailState(data.grant, data.stage, data.failed);
+    return (
+      <BriefToggle
+        testID="brief-urgent"
+        label={t("defaultAssistant.briefing.urgent")}
+        hint={t("defaultAssistant.briefing.mailHint")}
+        value={review}
+        disabled={isFetching || change.isPending || (!ready && !review)}
+        onChange={urgent}
+      />
+    );
+  }
   const content = (
     <MailContent
       compact={compact}
@@ -525,6 +695,37 @@ function GrantedMail({
 }
 const styles = StyleSheet.create((theme) => ({
   content: { padding: 16, gap: 12 },
+  group: { paddingTop: 14, borderTopWidth: 1, borderTopColor: theme.colors.border, gap: 10 },
+  footer: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    flexWrap: "wrap",
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
+    paddingTop: 8,
+    gap: 4,
+  },
+  link: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 34,
+    paddingHorizontal: 4,
+    borderRadius: 7,
+    gap: 3,
+    maxWidth: "100%",
+  },
+  hover: { backgroundColor: theme.colors.surfaceSidebarHover },
+  suggestion: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 4 },
+  copy: { flex: 1, gap: 4 },
+  dismiss: {
+    alignItems: "center",
+    justifyContent: "center",
+    width: 32,
+    height: 32,
+    marginTop: -6,
+    borderRadius: 7,
+  },
   card: { padding: 14, gap: 10, borderRadius: 12, backgroundColor: theme.colors.surface2 },
   title: { fontWeight: "600", fontSize: theme.fontSize.base, color: theme.colors.foreground },
   body: { fontSize: theme.fontSize.sm, color: theme.colors.foreground },

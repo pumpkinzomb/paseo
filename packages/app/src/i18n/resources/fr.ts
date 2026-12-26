@@ -4443,6 +4443,13 @@ export const fr: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    rail: {
+      ...en.defaultAssistant.rail,
+      activity: "Activité",
+      ongoing: "En cours",
+      recent: "Travaux récents",
+      finished: "Terminé",
+    },
     coordinator: "Coordinateur",
     coordinatorHint:
       "Créez un coordinateur ou épinglez un responsable existant sur cet appareil. La conversation est hébergée sur un seul hôte et peut inclure des responsables liés sur d’autres hôtes.",

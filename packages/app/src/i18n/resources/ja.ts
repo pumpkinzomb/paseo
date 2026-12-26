@@ -4334,6 +4334,13 @@ export const ja: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    rail: {
+      ...en.defaultAssistant.rail,
+      activity: "アクティビティ",
+      ongoing: "進行中",
+      recent: "最近の作業",
+      finished: "完了",
+    },
     coordinator: "コーディネーター",
     coordinatorHint:
       "この端末に固定するコーディネーターを作成するか、既存のリードを選択します。会話は1台のホストに保存され、他のホストのリードも連携できます。",

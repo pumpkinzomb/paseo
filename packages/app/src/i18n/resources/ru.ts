@@ -4425,6 +4425,13 @@ export const ru: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    rail: {
+      ...en.defaultAssistant.rail,
+      activity: "Активность",
+      ongoing: "В работе",
+      recent: "Недавние задачи",
+      finished: "Завершено",
+    },
     coordinator: "Координатор",
     coordinatorHint:
       "Создайте координатора или закрепите существующего руководителя на этом устройстве. Беседа хранится на одном хосте. Можно подключить руководителей с других хостов.",

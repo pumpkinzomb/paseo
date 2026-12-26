@@ -4358,6 +4358,13 @@ export const ar: TranslationResources = {
   assistantLifecycle: en.assistantLifecycle,
   defaultAssistant: {
     ...en.defaultAssistant,
+    rail: {
+      ...en.defaultAssistant.rail,
+      activity: "النشاط",
+      ongoing: "قيد التنفيذ",
+      recent: "أعمال حديثة",
+      finished: "مكتمل",
+    },
     coordinator: "المنسق",
     coordinatorHint:
       "أنشئ منسقًا أو ثبّت قائدًا موجودًا على هذا الجهاز. تُحفظ المحادثة على مضيف واحد ويمكن ربط قادة من مضيفين آخرين بها.",
