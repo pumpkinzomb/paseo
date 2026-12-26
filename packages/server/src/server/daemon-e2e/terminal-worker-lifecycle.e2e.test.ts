@@ -758,7 +758,7 @@ describe("a worker launched from its own copy", { timeout: 240_000 }, () => {
     const nodePtyDirectory = path.dirname(
       createRequire(import.meta.url).resolve("node-pty/package.json"),
     );
-    const entry = prepareTerminalWorkerRuntime({
+    const entry = await prepareTerminalWorkerRuntime({
       paseoHome: home,
       paseoVersion: "0.0.0-copy",
       bundleDirectory,

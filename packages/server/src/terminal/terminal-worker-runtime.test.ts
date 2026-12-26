@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { isPlatform } from "../test-utils/platform.js";
 import {
   prepareTerminalWorkerRuntime,
+  shouldDrainAppWorker,
   pruneTerminalWorkerRuntimes,
   TerminalWorkerRuntimeError,
 } from "./terminal-worker-runtime.js";
@@ -92,9 +93,9 @@ function restoreWriteAccess(directory: string): void {
 const DELETABLE_AGAIN_AFTER_MS = 300;
 
 describe("terminal worker runtime copy", () => {
-  it("copies the bundle, its shell integration and this platform's node-pty into the home", () => {
+  it("copies the bundle, its shell integration and this platform's node-pty into the home", async () => {
     const home = makeDir("tw-runtime-home-");
-    const entry = prepareTerminalWorkerRuntime({
+    const entry = await prepareTerminalWorkerRuntime({
       paseoHome: home,
       paseoVersion: "1.0.0-beta.1",
       ...makeSources(),
@@ -116,10 +117,10 @@ describe("terminal worker runtime copy", () => {
     }
   });
 
-  it("reuses a finished copy of the same content and makes a new one for a different build", () => {
+  it("reuses a finished copy of the same content and makes a new one for a different build", async () => {
     const home = makeDir("tw-runtime-home-");
     const sources = makeSources();
-    const first = prepareTerminalWorkerRuntime({
+    const first = await prepareTerminalWorkerRuntime({
       paseoHome: home,
       paseoVersion: "1.0.0",
       ...sources,
@@ -127,12 +128,12 @@ describe("terminal worker runtime copy", () => {
     const marker = path.join(terminalWorkerDirectory(home), first.runtime!, "terminal-worker.mjs");
     writeFileSync(marker, "// the running copy\n");
 
-    const again = prepareTerminalWorkerRuntime({
+    const again = await prepareTerminalWorkerRuntime({
       paseoHome: home,
       paseoVersion: "1.0.0",
       ...sources,
     });
-    const rebuilt = prepareTerminalWorkerRuntime({
+    const rebuilt = await prepareTerminalWorkerRuntime({
       paseoHome: home,
       paseoVersion: "1.0.0",
       ...makeSources("export const rebuilt = true;\n"),
@@ -143,10 +144,10 @@ describe("terminal worker runtime copy", () => {
     expect(rebuilt.runtime).not.toBe(first.runtime);
   });
 
-  it("replaces a copy an earlier run left unfinished", () => {
+  it("replaces a copy an earlier run left unfinished", async () => {
     const home = makeDir("tw-runtime-home-");
     const sources = makeSources();
-    const first = prepareTerminalWorkerRuntime({
+    const first = await prepareTerminalWorkerRuntime({
       paseoHome: home,
       paseoVersion: "1.0.0",
       ...sources,
@@ -155,30 +156,30 @@ describe("terminal worker runtime copy", () => {
     rmSync(directory, { recursive: true });
     mkdirSync(directory);
 
-    prepareTerminalWorkerRuntime({ paseoHome: home, paseoVersion: "1.0.0", ...sources });
+    await prepareTerminalWorkerRuntime({ paseoHome: home, paseoVersion: "1.0.0", ...sources });
 
     expect(existsSync(path.join(directory, "terminal-worker.mjs"))).toBe(true);
   });
 
-  it("fails before copying anything when node-pty has no native build for this platform", () => {
+  it("fails before copying anything when node-pty has no native build for this platform", async () => {
     const home = makeDir("tw-runtime-home-");
     const sources = makeSources();
     rmSync(path.join(sources.nodePtyDirectory, "prebuilds"), { recursive: true });
 
-    expect(() =>
+    await expect(
       prepareTerminalWorkerRuntime({ paseoHome: home, paseoVersion: "1.0.0", ...sources }),
-    ).toThrow(TerminalWorkerRuntimeError);
+    ).rejects.toThrow(TerminalWorkerRuntimeError);
     expect(readdirSync(terminalWorkerDirectory(home))).toEqual([]);
   });
 
   it("removes only copies no worker record names", async () => {
     const home = makeDir("tw-runtime-home-");
-    const used = prepareTerminalWorkerRuntime({
+    const used = await prepareTerminalWorkerRuntime({
       paseoHome: home,
       paseoVersion: "1.0.0",
       ...makeSources(),
     });
-    const unused = prepareTerminalWorkerRuntime({
+    const unused = await prepareTerminalWorkerRuntime({
       paseoHome: home,
       paseoVersion: "0.9.0",
       ...makeSources(),
@@ -196,7 +197,7 @@ describe("terminal worker runtime copy", () => {
 
   it("removes nothing while a record cannot be read", async () => {
     const home = makeDir("tw-runtime-home-");
-    const copy = prepareTerminalWorkerRuntime({
+    const copy = await prepareTerminalWorkerRuntime({
       paseoHome: home,
       paseoVersion: "1.0.0",
       ...makeSources(),
@@ -209,7 +210,7 @@ describe("terminal worker runtime copy", () => {
 
   it("allows overlapping prunes of the same unused copy", async () => {
     const home = makeDir("tw-runtime-home-");
-    const copy = prepareTerminalWorkerRuntime({
+    const copy = await prepareTerminalWorkerRuntime({
       paseoHome: home,
       paseoVersion: "1.0.0",
       ...makeSources(),
@@ -232,12 +233,12 @@ describe("terminal worker runtime copy", () => {
     "removes a copy on the next prune after its delete failed partway",
     async () => {
       const home = makeDir("tw-runtime-home-");
-      const used = prepareTerminalWorkerRuntime({
+      const used = await prepareTerminalWorkerRuntime({
         paseoHome: home,
         paseoVersion: "1.0.0",
         ...makeSources(),
       });
-      const unused = prepareTerminalWorkerRuntime({
+      const unused = await prepareTerminalWorkerRuntime({
         paseoHome: home,
         paseoVersion: "0.9.0",
         ...makeSources(),
@@ -280,7 +281,7 @@ describe("terminal worker runtime copy", () => {
     "fails at once on a copy the daemon cannot delete",
     async () => {
       const home = makeDir("tw-runtime-home-");
-      const copy = prepareTerminalWorkerRuntime({
+      const copy = await prepareTerminalWorkerRuntime({
         paseoHome: home,
         paseoVersion: "1.0.0",
         ...makeSources(),
@@ -330,4 +331,40 @@ describe("terminal worker bundle", () => {
     );
     expect(existsSync(path.join(outDir, "shell-integration", "zsh"))).toBe(true);
   });
+});
+
+it.skipIf(process.platform !== "darwin")(
+  "runs from a leased helper after the original macOS app disappears",
+  async () => {
+    const home = makeDir("tw-host-");
+    const sources = makeSources();
+    const app = path.join(makeDir("tw-release-"), "Paseo.app");
+    const frameworks = path.join(app, "Contents", "Frameworks");
+    const desktopHelper = path.join(
+      frameworks,
+      "Example Helper.app",
+      "Contents",
+      "MacOS",
+      "Example Helper",
+    );
+    mkdirSync(path.dirname(desktopHelper), { recursive: true });
+    mkdirSync(path.join(frameworks, "Electron Framework.framework"));
+    writeFileSync(desktopHelper, "#!/bin/sh\necho alive\n", { mode: 0o700 });
+    const input = { paseoHome: home, paseoVersion: "1.0.0", ...sources };
+    const entry = await prepareTerminalWorkerRuntime({ ...input, desktopHelper });
+    expect(shouldDrainAppWorker(entry.runtime, true, true)).toBe(false);
+    expect(entry.runtime).not.toBe((await prepareTerminalWorkerRuntime(input)).runtime);
+    rmSync(app, { recursive: true, force: true });
+    const { execFileSync } = await import("node:child_process");
+    expect(execFileSync(entry.executable!, { encoding: "utf8" }).trim()).toBe("alive");
+    await pruneTerminalWorkerRuntimes(home);
+    expect(existsSync(entry.executable!)).toBe(false);
+  },
+);
+
+it("retires legacy Mac helpers without blocking creation at the two-worker limit", () => {
+  expect(shouldDrainAppWorker("0.22.4-0123456789ab", true, true)).toBe(true);
+  expect(shouldDrainAppWorker(null, true, true)).toBe(true);
+  expect(shouldDrainAppWorker("0.22.4-0123456789ab", false, true)).toBe(false);
+  expect(shouldDrainAppWorker("0.22.4-0123456789ab", true, false)).toBe(false);
 });

@@ -14,7 +14,11 @@ import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { buildAgentStreamRenderModel } from "./model";
-import { createStreamPresentation, isVisibleTaskChatItem } from "./presentation";
+import {
+  coordinatorReplyIds,
+  createStreamPresentation,
+  isVisibleTaskChatItem,
+} from "./presentation";
 import { createReadingAnchor } from "./reading-anchor";
 import { continuesTurn } from "./turn-membership";
 
@@ -1026,6 +1030,20 @@ it("omits known direct child reports from chat without hiding work or mutating t
     };
     return row;
   };
+  const checkIn = { ...received("review", "neko:personal-review", "message"), turnId: "check" };
+  const reply = { ...assistantMessage("offer", 3), turnId: "check" };
+  expect([
+    ...coordinatorReplyIds([checkIn], [{ ...reply, text: " " }, reply, { ...reply, id: "second" }]),
+  ]).toEqual(["offer"]);
+  expect(coordinatorReplyIds([checkIn, { ...reply, turnId: "ordinary" }]).size).toBe(0);
+  expect(isVisibleTaskChatItem(received("check-in", "neko:personal-review", "message"))).toBe(
+    false,
+  );
+  expect(
+    isVisibleTaskChatItem(
+      received("check-permission", "neko:personal-review", "permission-required"),
+    ),
+  ).toBe(true);
   const review = received("host-review", "task-completion-maintenance", "message");
   expect(isVisibleTaskChatItem(review)).toBe(false);
   expect(
@@ -1076,6 +1094,9 @@ it("omits known direct child reports from chat without hiding work or mutating t
     JSON.stringify(["local", "worker"]),
     JSON.stringify(["remote", "remote-worker"]),
   ]);
+  expect(isVisibleTaskChatItem({ ...human, sender: { id: "neko:personal-review" } })).toBe(false);
+  expect(isVisibleTaskChatItem({ ...human, text: "Owner-enabled personal check-in." })).toBe(true);
+  expect(isVisibleTaskChatItem(answer)).toBe(true);
   const legacy = { ...human, sender: { id: "task-completion-maintenance" } };
   expect(
     present({ ...input, tail: [legacy, review, human], head: [review] }).tail.map(

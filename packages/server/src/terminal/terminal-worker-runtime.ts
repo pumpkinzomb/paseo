@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -45,6 +47,7 @@ export interface TerminalWorkerEntry {
   execArgv: string[];
   /** The copy's directory name under terminal-worker/, or null when run from source. */
   runtime: string | null;
+  executable?: string;
 }
 
 function sourceExecArgv(): string[] {
@@ -65,10 +68,10 @@ function sourceExecArgv(): string[] {
  * The entry a daemon launches its worker from: the source file in dev, otherwise a copy of the
  * built bundle in this home, prepared on demand.
  */
-export function resolveTerminalWorkerEntry(input: {
+export async function resolveTerminalWorkerEntry(input: {
   paseoHome: string;
   paseoVersion: string;
-}): TerminalWorkerEntry {
+}): Promise<TerminalWorkerEntry> {
   if (import.meta.url.endsWith(".ts")) {
     return {
       scriptPath: fileURLToPath(new URL("./terminal-worker-process.ts", import.meta.url)),
@@ -89,20 +92,40 @@ export function resolveTerminalWorkerEntry(input: {
     paseoVersion: input.paseoVersion,
     bundleDirectory,
     nodePtyDirectory,
+    desktopHelper:
+      process.platform === "darwin" && process.versions.electron ? process.execPath : undefined,
   });
+}
+
+const standalonePrefix = "mac-worker-";
+
+// Reusing a compatible but app-backed process would keep opening terminals
+// against the displaced app indefinitely. Only migrate when a slot is free.
+export function shouldDrainAppWorker(
+  runtime: string | null | undefined,
+  spareSlot: boolean,
+  desktopMac = process.platform === "darwin" && Boolean(process.versions.electron),
+): boolean {
+  return desktopMac && spareSlot && !runtime?.startsWith(standalonePrefix);
 }
 
 function runtimeName(input: {
   paseoVersion: string;
   bundleDirectory: string;
   nodePtyDirectory: string;
+  desktopHelper?: string;
 }): string {
   const hash = createHash("sha256");
   hash.update(readFileSync(path.join(input.bundleDirectory, TERMINAL_WORKER_BUNDLE_NAME)));
   hash.update(readFileSync(path.join(input.nodePtyDirectory, "package.json")));
   hash.update(`${process.platform}-${process.arch}`);
+  if (input.desktopHelper) {
+    hash.update("standalone-mac-worker-v1");
+    hash.update(process.versions.electron ?? "");
+    hash.update(readFileSync(input.desktopHelper));
+  }
   const version = input.paseoVersion.replace(/[^A-Za-z0-9._-]/g, "_");
-  return `${version}-${hash.digest("hex").slice(0, 12)}`;
+  return `${input.desktopHelper ? standalonePrefix : ""}${version}-${hash.digest("hex").slice(0, 12)}`;
 }
 
 // Plain fs calls on purpose: inside the desktop app the sources live in app.asar, which
@@ -143,21 +166,58 @@ function isCompleteRuntime(directory: string): boolean {
   return existsSync(path.join(directory, RUNTIME_MARKER));
 }
 
+// The macOS launcher forks process.execPath. Keeping it in the installed
+// bundle pins that entire release until the last terminal closes. Clone only
+// the signed helper and its dependencies into the existing leased runtime.
+// The enclosing .app layout is needed for Electron ICU initialization.
+function macWorkerHelper(executable: string) {
+  const bundle = path.resolve(executable, "../../..");
+  const frameworks = path.dirname(bundle);
+  const name = path.basename(executable);
+  if (
+    path.basename(frameworks) !== "Frameworks" ||
+    path.basename(bundle) !== name + ".app" ||
+    executable !== path.join(bundle, "Contents", "MacOS", name)
+  ) {
+    throw new TerminalWorkerRuntimeError("Unexpected macOS terminal helper layout");
+  }
+  const root = path.join("Worker.app", "Contents");
+  return {
+    relative: path.join(root, "Frameworks", path.basename(bundle), "Contents", "MacOS", name),
+    async prepare(temporary: string) {
+      const dest = path.join(temporary, root, "Frameworks");
+      mkdirSync(dest, { recursive: true });
+      for (const dir of ["MacOS", "Resources"]) mkdirSync(path.join(temporary, root, dir));
+      const dependencies = readdirSync(frameworks).filter((f) => f.endsWith(".framework"));
+      if (!dependencies.includes("Electron Framework.framework"))
+        throw new TerminalWorkerRuntimeError("Missing Electron Framework");
+      await promisify(execFile)(
+        "/bin/cp",
+        ["-cR", bundle, ...dependencies.map((d) => path.join(frameworks, d)), dest],
+        { timeout: 15000 },
+      );
+    },
+  };
+}
+
 /**
  * Copies the worker bundle, its shell integration and node-pty into this home, unless a finished
  * copy of the same content is already there. Returns the entry to launch from the copy.
  */
-export function prepareTerminalWorkerRuntime(input: {
+export async function prepareTerminalWorkerRuntime(input: {
   paseoHome: string;
   paseoVersion: string;
   bundleDirectory: string;
   nodePtyDirectory: string;
-}): TerminalWorkerEntry {
+  desktopHelper?: string;
+}): Promise<TerminalWorkerEntry> {
   const root = terminalWorkerDirectory(input.paseoHome);
   ensurePrivateDirectory(root);
   const name = runtimeName(input);
   const directory = path.join(root, name);
+  const helper = input.desktopHelper ? macWorkerHelper(input.desktopHelper) : null;
   const entry = {
+    ...(helper ? { executable: path.join(directory, helper.relative) } : {}),
     scriptPath: path.join(directory, TERMINAL_WORKER_BUNDLE_NAME),
     execArgv: [],
     runtime: name,
@@ -177,6 +237,7 @@ export function prepareTerminalWorkerRuntime(input: {
       path.join(input.bundleDirectory, "shell-integration"),
       path.join(temporary, "shell-integration"),
     );
+    if (helper) await helper.prepare(temporary);
     copyNodePty(input.nodePtyDirectory, path.join(temporary, "node_modules", "node-pty"));
     writeFileSync(
       path.join(temporary, RUNTIME_MARKER),

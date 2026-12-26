@@ -61,6 +61,40 @@ function isRoutineDelegation(data: AgentToolCallItem["payload"]["data"]) {
   return delegationTools.has(leaf);
 }
 
+// Coordinator check-ins and task maintenance are private inputs. Their actionable
+// assistant replies and permission events are independent timeline records.
+function isPrivateReviewSender(id?: string) {
+  return id === "task-completion-maintenance" || id === "neko:personal-review";
+}
+// Match typed sender and turn only. A human follow-up must not inherit the label.
+export function coordinatorReplyIds(tail: readonly StreamItem[], head: readonly StreamItem[] = []) {
+  const pending = new Set<string>();
+  const replies = new Set<string>();
+  for (const items of [tail, head])
+    for (const item of items) {
+      if (item.kind === "user_message") {
+        if (item.sender?.id === "neko:personal-review" && item.turnId) pending.add(item.turnId);
+        else pending.clear();
+      } else if (isAgentToolCallItem(item)) {
+        const message = item.payload.data.agentMessage;
+        if (
+          item.turnId &&
+          message?.event === "message" &&
+          message.sender.id === "neko:personal-review"
+        )
+          pending.add(item.turnId);
+      } else if (
+        item.kind === "assistant_message" &&
+        item.turnId &&
+        pending.has(item.turnId) &&
+        item.text.trim()
+      ) {
+        replies.add(item.id);
+        pending.delete(item.turnId);
+      }
+    }
+  return replies;
+}
 export function isVisibleTaskChatItem(
   item: StreamItem,
   serverId?: string,
@@ -69,15 +103,14 @@ export function isVisibleTaskChatItem(
   if (!isTaskChatItem(item)) return false;
   // Old hosts queued one internal review per workspace. Keep the original audit
   // available, but do not render maintenance as a question from the user.
-  if (item.kind === "user_message" && item.sender?.id === "task-completion-maintenance")
-    return false;
+  if (item.kind === "user_message" && isPrivateReviewSender(item.sender?.id)) return false;
   // Only suppress a typed report from an agent reporting directly to this lead. Completion,
   // permission, and error records are not ordinary report bubbles.
   if (item.kind !== "tool_call" || item.payload.source !== "agent") return true;
   if (isRoutineDelegation(item.payload.data)) return false;
   const message = item.payload.data.agentMessage;
   if (message?.event !== "message") return true;
-  if (message.sender.id === "task-completion-maintenance") return false;
+  if (isPrivateReviewSender(message.sender.id)) return false;
   if (!internalReportSenderKeys) return true;
   return !internalReportSenderKeys.has(
     JSON.stringify([message.sender.serverId ?? serverId, message.sender.id]),

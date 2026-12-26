@@ -87,7 +87,11 @@ import {
   useAgentUserMessageExpansion,
 } from "@/components/user-message/expansion-context";
 import { ToolCallSheetProvider } from "@/components/tool-call-sheet";
-import { createStreamPresentation, isVisibleTaskChatItem } from "./presentation";
+import {
+  coordinatorReplyIds,
+  createStreamPresentation,
+  isVisibleTaskChatItem,
+} from "./presentation";
 import { isGroupableToolCall } from "@/tool-calls/detail-level/grouping";
 import {
   TOOL_CALL_RUN_DETAIL_MAX_HEIGHT,
@@ -1110,6 +1114,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
+    const proactiveReplies = useMemo(
+      () => coordinatorReplyIds(effectiveStreamItems, effectiveStreamHead ?? EMPTY_STREAM_HEAD),
+      [effectiveStreamItems, effectiveStreamHead],
+    );
     const renderAssistantMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "assistant_message" }>) => {
         return (
@@ -1121,6 +1129,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             onOpenWorkspaceFile={handleInlinePathPress}
             toast={toast}
           >
+            {proactiveReplies.has(item.id) ? (
+              <Text style={stylesheet.proactiveLabel}>
+                {t("leadIdentity.proactive.replyLabel")}
+              </Text>
+            ) : null}
             <ChatFindExpansion messageId={getStreamItemMessageId(item)}>
               {(renderFullContent) => (
                 <AssistantMessage
@@ -1143,6 +1156,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         );
       },
       [
+        proactiveReplies,
+        t,
         agentId,
         client,
         workspace,
@@ -2255,6 +2270,11 @@ const stylesheet = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
     paddingVertical: theme.spacing[1],
     paddingLeft: theme.spacing[2],
+  },
+  proactiveLabel: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    marginBottom: theme.spacing[1],
   },
   syncingIndicatorText: {
     color: theme.colors.foregroundMuted,

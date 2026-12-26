@@ -1,3 +1,4 @@
+import { TASK_IN_USE } from "../task-process-consumers.js";
 import { eligibleExcerpt, originalDigest, type Decision } from "./memory-consolidation.js";
 import {
   weeklyState,
@@ -181,6 +182,7 @@ export interface Initiative {
   anchor: string;
   id: string;
   reason: "deadline" | "blocked" | "memory" | "weekly";
+  workspaceId?: string;
   weekly?: WeeklyOffer;
   coaching?: ReturnType<typeof habits>;
   title: string;
@@ -210,7 +212,13 @@ function reviewCandidate(state: State, memory: OwnerMemorySnapshot) {
     !seen.has(cue.id) &&
     !containsCredential(cue.title)
   )
-    return { id: cue.id, title: cue.title, reason: cue.reason, date: cue.dueDate };
+    return {
+      id: cue.id,
+      title: cue.title,
+      reason: cue.reason,
+      date: cue.dueDate,
+      workspaceId: cue.source.kind === "workspace" ? cue.source.workspaceId : undefined,
+    };
   // Dates and ordering can change without new information. Review the set once.
   const entries = memory.entries
     .filter(
@@ -652,7 +660,9 @@ export class ProactiveSuggestions {
         !workspace.projectId ||
         workspace.archivedAt ||
         workspace.workspacePurpose !== "task" ||
-        workspace.taskCompletion?.state !== "blocked"
+        workspace.taskCompletion?.state !== "blocked" ||
+        // Waiting for a file handle to close is a cleanup retry, not a request for the owner.
+        waitingForCleanup(workspace.taskCompletion)
       )
         continue;
       const task = workspace.taskCompletion.task;
@@ -683,4 +693,8 @@ export class ProactiveSuggestions {
 
 function isFreshBlocker(time: number, now: number) {
   return Number.isFinite(time) && time <= now && now - time <= blockerFreshness;
+}
+
+function waitingForCleanup(completion: NonNullable<Workspace["taskCompletion"]>) {
+  return completion.reason === TASK_IN_USE || completion.inventoryPending === true;
 }

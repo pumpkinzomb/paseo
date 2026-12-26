@@ -16,7 +16,10 @@ function formatLimit(selected: number, provider: string, max?: number) {
   const limit = selected || PASEO_COMPACTION_CEILING;
   if (!max) return limit < 100 ? limit + "%" : formatTokenCount(limit);
   const effective = paseoCompactionCeiling(max, selected, provider);
-  return effective !== undefined ? formatTokenCount(effective) : null;
+  if (effective === undefined) return null;
+  // The latest measurement can predate a model change or a larger window on resume.
+  // Keep the actual percentage visible even when the derived token count is stale.
+  return limit < 100 ? `${limit}% (≈${formatTokenCount(effective)})` : formatTokenCount(effective);
 }
 export function SessionCompaction({
   serverId,

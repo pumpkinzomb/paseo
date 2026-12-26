@@ -3093,7 +3093,7 @@ export const en = {
     noData: "No context data",
     accessibilityNoData: "Context window: No context data",
     title: "Context window",
-    used: "{{percentage}}% used",
+    used: "Last reported · {{percentage}}% used",
     tokens: "{{used}} / {{max}} tokens",
     sessionCost: "Session cost {{cost}}",
     accessibility: "Context window {{percentage}}% used",
@@ -4858,6 +4858,7 @@ export const en = {
       less: "Collapse",
     },
     proactive: {
+      replyLabel: "Proactive update",
       title: "Proactive suggestions",
       badge: "One follow-up to consider",
       scope:

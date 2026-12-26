@@ -87,8 +87,10 @@ it("shows the live compaction limit without editing controls on the usage card",
     set();
     renderDetails([], true);
     expect(page.getByRole("button", { name: "50%" }).elements()).toHaveLength(0);
+    await expect.element(page.getByText("Last reported · 40% used")).toBeVisible();
+    await expect.element(page.getByText("Auto-compact · 55% (≈110k)")).toBeVisible();
     act(() => set(50));
-    await expect.element(page.getByText("Auto-compact · 100k")).toBeVisible();
+    await expect.element(page.getByText("Auto-compact · 50% (≈100k)")).toBeVisible();
     expect(page.getByRole("button", { name: "Default" }).elements()).toHaveLength(0);
     expect(save).not.toHaveBeenCalled();
   } finally {

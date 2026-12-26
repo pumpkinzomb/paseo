@@ -3084,7 +3084,7 @@ export const ko: TranslationResources = {
     noData: "컨텍스트 데이터 없음",
     accessibilityNoData: "컨텍스트 창: 컨텍스트 데이터 없음",
     title: "컨텍스트 윈도우",
-    used: "{{percentage}}% 사용됨",
+    used: "마지막 측정 · {{percentage}}% 사용됨",
     tokens: "{{used}} / {{max}} 토큰",
     sessionCost: "세션 비용 {{cost}}",
     accessibility: "컨텍스트 윈도우 {{percentage}}% 사용됨",
@@ -4762,6 +4762,7 @@ export const ko: TranslationResources = {
       less: "접기",
     },
     proactive: {
+      replyLabel: "먼저 챙긴 일",
       title: "먼저 챙길 일",
       badge: "챙길 일 1개",
       scope:

@@ -39,7 +39,7 @@ import {
   TerminalWorkerIncompatibleError,
   type TerminalWorkerPoolMember,
 } from "./terminal-worker-pool.js";
-import { pruneTerminalWorkerRuntimes } from "./terminal-worker-runtime.js";
+import { pruneTerminalWorkerRuntimes, shouldDrainAppWorker } from "./terminal-worker-runtime.js";
 import type {
   TerminalActivityListener,
   TerminalActivityTransitionEvent,
@@ -1043,6 +1043,13 @@ interface LiveWorkerRecord {
   fit: TerminalWorkerProtocolFit;
 }
 
+function canAcceptNewTerminals(entry: LiveWorkerRecord, workerCount: number) {
+  return (
+    entry.fit === "current" &&
+    !shouldDrainAppWorker(entry.record.runtime, workerCount < MAX_TERMINAL_WORKERS)
+  );
+}
+
 /**
  * Connects the daemon to its terminal workers. A worker of this daemon's protocol is adopted
  * (restart, crash, `stop --keep-terminals`); one a protocol older is adopted to drain; anything
@@ -1250,7 +1257,13 @@ export async function startWorkerTerminalManager(
   let current: TerminalWorkerPoolMember | null = null;
   const draining: TerminalWorkerPoolMember[] = [];
   const adoptable = [
-    ...live.filter((entry) => entry.fit === "current"),
+    ...live
+      .filter((entry) => entry.fit === "current")
+      .sort(
+        (a, b) =>
+          Number(shouldDrainAppWorker(a.record.runtime, true)) -
+          Number(shouldDrainAppWorker(b.record.runtime, true)),
+      ),
     ...live.filter((entry) => entry.fit === "previous"),
   ];
   for (const entry of adoptable) {
@@ -1268,7 +1281,7 @@ export async function startWorkerTerminalManager(
       continue;
     }
     const member = await createMember(entry.record, connection);
-    if (entry.fit === "current" && !current) {
+    if (!current && canAcceptNewTerminals(entry, live.length)) {
       logger.info({ pid: entry.record.pid }, "Adopting running terminal worker");
       current = member;
     } else {

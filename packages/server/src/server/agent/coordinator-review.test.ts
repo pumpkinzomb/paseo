@@ -59,6 +59,8 @@ test("follows a coordinator handoff, skips busy turns, and reserves immediately 
     expect(agent).toBe("active");
     expect(opts.idleOnly).toBe(true);
     expect(JSON.stringify(prompt)).toContain("pipeline/auto");
+    expect(JSON.stringify(prompt)).toContain("one short reply");
+    expect(JSON.stringify(prompt)).toContain("no user-visible text");
     await opts.beforeRun();
     await opts.beforeProviderHandoff();
   });

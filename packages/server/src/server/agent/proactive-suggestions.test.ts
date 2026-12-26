@@ -1,3 +1,4 @@
+import { TASK_IN_USE } from "../task-process-consumers.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
@@ -315,6 +316,46 @@ test("an explicit off prevents a concurrent first-run default and persists on re
       enabled: false,
     });
   } finally {
+    await removeTempDir(f.home);
+  }
+});
+
+test("distinguishes actionable closeout from retrying cleanup and clears stale briefing cards", async () => {
+  const review = vi.fn(async (_request: Initiative) => {});
+  const f = await createFixture(review);
+  try {
+    const completion = {
+      state: "blocked",
+      task: { id: "same", updatedAt: new Date(nowDate()).toISOString() },
+    } as NonNullable<PersistedWorkspaceRecord["taskCompletion"]>;
+    f.rows.push({
+      workspaceId: "active",
+      projectId: "project",
+      displayName: "Studio",
+      title: null,
+      workspacePurpose: "task",
+      taskCompletion: completion,
+    });
+    const e = f.engine;
+    await e.toggle(true, 0, auth);
+    await e.configureReview("root", true, (await e.state(auth, true)).revision, auth);
+    await e.check();
+    expect(review).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "blocked", workspaceId: "active" }),
+    );
+    completion.reason = TASK_IN_USE;
+    await e.check();
+    expect((await e.state(auth, true)).current).toBeNull();
+    expect(review).toHaveBeenCalledTimes(1);
+    f.day();
+    completion.reason = undefined;
+    completion.inventoryPending = true;
+    completion.task.id = "second";
+    await e.check();
+    expect((await e.state(auth, true)).current).toBeNull();
+    expect(review).toHaveBeenCalledTimes(1);
+  } finally {
+    await f.engine.close();
     await removeTempDir(f.home);
   }
 });
