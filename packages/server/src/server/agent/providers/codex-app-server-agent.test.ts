@@ -3644,6 +3644,49 @@ describe("Codex app-server provider", () => {
     },
   );
 
+  test.each([
+    ["thread/start", 872000, undefined, true],
+    ["thread/resume", 872000, undefined, true],
+    ["thread/start", 400000, undefined, false],
+    ["thread/resume", 872000, 300000, false],
+    ["thread/start", undefined, undefined, false],
+  ] as const)(
+    "%s expands only a supported native window (max %s, configured %s)",
+    async (method, maximum, configured, expand) => {
+      const home = await mkdtemp(path.join(tmpdir(), "neko-window-"));
+      try {
+        writeFileSync(
+          path.join(home, "models_cache.json"),
+          JSON.stringify({
+            models: [{ slug: "fixture", context_window: 272000, max_context_window: maximum }],
+          }),
+        );
+        const appServer = createFakeCodexAppServer({
+          "config/read": () => ({ config: { model_context_window: configured } }),
+        });
+        const provider = createProviderWithFakeAppServer(appServer, {
+          runtimeSettings: { env: { CODEX_HOME: home } },
+        });
+        const session =
+          method === "thread/start"
+            ? await provider.createSession(createConfig({ model: "fixture" }))
+            : await provider.resumeSession({ sessionId: "saved-thread" }, { model: "fixture" });
+        try {
+          await session.startTurn("test");
+          await appServer.waitForTurnStart();
+          const params = appServer.requests().find((request) => request.method === method)?.params;
+          expect(params).toBeDefined();
+          if (expand) expect(params).toMatchObject({ config: { model_context_window: 600000 } });
+          else expect(params).not.toHaveProperty("config.model_context_window");
+        } finally {
+          await session.close();
+        }
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
   test.each(["thread/start", "thread/resume"] as const)(
     "%s keeps private measurement retries headless without replacing personal-browser settings",
     async (method) => {
@@ -6582,6 +6625,7 @@ describe("Codex app-server provider", () => {
     expect(
       toAgentUsage({
         model_context_window: 200000,
+        total: { input_tokens: 50000, cached_input_tokens: 10000, output_tokens: 20000 },
         last: {
           total_tokens: 50000,
           inputTokens: 30000,
@@ -11708,6 +11752,32 @@ describe("Codex app-server provider", () => {
     ]);
   });
 
+  test("counts multiple Codex requests once after resume and keeps session cache scoped to the last reply", async () => {
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    for (const n of [1, 2, 2]) {
+      await asInternals(session).handleNotification("thread/tokenUsage/updated", {
+        tokenUsage: {
+          total: {
+            inputTokens: 100 + n * 100,
+            cachedInputTokens: 10 + n * 10,
+            outputTokens: 10 + n * 10,
+          },
+          last: { inputTokens: 100, cachedInputTokens: 10, outputTokens: 10 },
+        },
+      });
+    }
+    await asInternals(session).handleNotification("turn/completed", {
+      turn: { status: "completed", error: null },
+    });
+    expect(events.at(-1)).toMatchObject({
+      metrics: [
+        { label: "Tokens", value: "180 ↑ · 20 ↓" },
+        { label: "Cache", value: "10%" },
+      ],
+    });
+  });
   test("emits usage_updated on token usage updates and keeps usage on turn completion", async () => {
     const session = createSession();
     const events: AgentStreamEvent[] = [];
@@ -11716,6 +11786,7 @@ describe("Codex app-server provider", () => {
     await asInternals(session).handleNotification("thread/tokenUsage/updated", {
       tokenUsage: {
         model_context_window: 200000,
+        total: { input_tokens: 50000, cached_input_tokens: 10000, output_tokens: 20000 },
         last: {
           total_tokens: 50000,
           inputTokens: 30000,
@@ -11740,8 +11811,21 @@ describe("Codex app-server provider", () => {
         contextWindowUsedTokens: 50000,
       },
     });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "session_metrics_updated",
+        metrics: [
+          { label: "Tokens", value: "40.0K ↑ · 20.0K ↓" },
+          { label: "Cache (last reply)", value: "17%" },
+        ],
+      }),
+    );
     expect(events.at(-1)).toEqual({
       type: "turn_completed",
+      metrics: [
+        { label: "Tokens", value: "25.0K ↑ · 15.0K ↓" },
+        { label: "Cache", value: "17%" },
+      ],
       provider: "codex",
       turnId: "test-turn",
       usage: {

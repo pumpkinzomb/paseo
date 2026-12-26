@@ -26,6 +26,12 @@ it("uses Claude native session settings without overwriting explicit provider pr
     settings: {},
     extraArgs: undefined,
   };
+  expect(
+    await resolveClaudeCompactionCeiling({ ...input, maxTokens: 1_000_000, threshold: undefined }),
+  ).toBe(512000);
+  expect(
+    await resolveClaudeCompactionCeiling({ ...input, maxTokens: 200000, threshold: undefined }),
+  ).toBeUndefined();
   expect(await resolveClaudeCompactionCeiling(input)).toBe(240000);
   expect(
     await resolveClaudeCompactionCeiling({ ...input, settings: { autoCompactWindow: 70000 } }),

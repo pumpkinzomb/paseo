@@ -103,6 +103,10 @@ export function cacheMetric(tokens: MeasuredTokens, label: string): AgentMetric[
   return [{ label, value: `${percent}%`, ...(tone ? { tone } : {}) }];
 }
 
+export function tokenMetrics(tokens: MeasuredTokens): AgentMetric[] {
+  return [...tokensMetric(tokens), ...cacheMetric(tokens, "Cache")];
+}
+
 export function costMetric(usd: number | null): AgentMetric[] {
   return metric("Cost", usd === null ? null : formatMetricCost(usd));
 }
@@ -145,7 +149,7 @@ export function measuredTurnMetrics(turn: MeasuredTurn): AgentMetric[] {
       ttftTotal === null ? null : ttftTotal / steps.length,
     ),
     ...(steps.length > 1 ? [{ label: "Steps", value: String(steps.length) }] : []),
-    ...(tokens ? [...tokensMetric(tokens), ...cacheMetric(tokens, "Cache")] : []),
+    ...(tokens ? tokenMetrics(tokens) : []),
     ...costMetric(sumAll(steps.map((step) => step.costUsd))),
   ];
 }

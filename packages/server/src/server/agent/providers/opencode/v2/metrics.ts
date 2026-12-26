@@ -6,7 +6,13 @@ import {
   mergeTimeIntervals,
   type TimeInterval,
 } from "../../metrics.js";
-import { cacheMetric, costMetric, type MeasuredTokens, tokensMetric } from "../../turn-metrics.js";
+import {
+  cacheMetric,
+  costMetric,
+  type MeasuredTokens,
+  tokenMetrics,
+  tokensMetric,
+} from "../../turn-metrics.js";
 
 type Step = Extract<SessionMessageInfo, { type: "assistant" }>;
 
@@ -165,10 +171,6 @@ function measured(tokens: TokenUsageInfo): MeasuredTokens {
   };
 }
 
-function tokenMetrics(tokens: TokenUsageInfo, cacheLabel: string): AgentMetric[] {
-  return [...tokensMetric(measured(tokens)), ...cacheMetric(measured(tokens), cacheLabel)];
-}
-
 function turnTokens(steps: readonly Step[]): TokenUsageInfo | null {
   const pick = (read: (tokens: TokenUsageInfo) => number) =>
     sumAll(steps.map((step) => (step.tokens ? read(step.tokens) : null)));
@@ -212,7 +214,7 @@ function turnMetrics(turn: Turn): AgentMetric[] {
       ttftTotal === null ? null : ttftTotal / ttfts.length,
     ),
     ...(turn.steps.length > 1 ? [{ label: "Steps", value: String(turn.steps.length) }] : []),
-    ...(tokens ? tokenMetrics(tokens, "Cache") : []),
+    ...(tokens ? tokenMetrics(measured(tokens)) : []),
     ...costMetric(sumAll(turn.steps.map((step) => step.cost))),
   ];
 }

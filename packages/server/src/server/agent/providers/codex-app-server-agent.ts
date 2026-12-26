@@ -1,3 +1,4 @@
+import { cacheMetric, tokensMetric, tokenMetrics, type MeasuredTokens } from "./turn-metrics.js";
 import { inspectCodex } from "../mcp-restart.js";
 import { macToolPath } from "./mac-tool-path.js";
 import { recordProjectCommand } from "../tools/project-git-review.js";
@@ -1324,20 +1325,83 @@ function filterCodexThreadsByCwd(
   );
 }
 
+const NEKO_CODEX_WINDOW = 600_000;
+
+// Use the catalog of the account actually running this app server. The default
+// window is not the maximum. An absent or unknown capability stays native.
+async function expandableCodexModels(home: string, config: Record<string, unknown> | undefined) {
+  const eligible = new Set<string>();
+  if (
+    !config ||
+    config.model_context_window != null ||
+    (config.model_provider && config.model_provider !== "openai")
+  )
+    return eligible;
+  try {
+    const catalog = JSON.parse(await fs.readFile(path.join(home, "models_cache.json"), "utf8"));
+    if (Array.isArray(catalog?.models))
+      for (const entry of catalog.models) {
+        if (
+          typeof entry?.slug === "string" &&
+          Number.isSafeInteger(entry.context_window) &&
+          entry.context_window > 0 &&
+          entry.context_window < NEKO_CODEX_WINDOW &&
+          Number.isSafeInteger(entry.max_context_window) &&
+          entry.max_context_window >= NEKO_CODEX_WINDOW
+        )
+          eligible.add(entry.slug);
+      }
+  } catch {
+    // The CLI may not have populated its catalog yet.
+  }
+  return eligible;
+}
+
+// Codex includes cache reads in input. Normalize before computing either metric.
+function codexTokens(usage?: AgentUsage): MeasuredTokens | undefined {
+  const input = usage?.inputTokens,
+    read = usage?.cachedInputTokens,
+    output = usage?.outputTokens;
+  if (
+    input === undefined ||
+    read === undefined ||
+    output === undefined ||
+    ![input, read, output].every(Number.isSafeInteger) ||
+    input < read ||
+    read < 0 ||
+    output < 0
+  )
+    return;
+  return { input: input - read, cacheRead: read, cacheWrite: 0, output };
+}
+
+function tokenDifference(
+  total: MeasuredTokens,
+  before: MeasuredTokens,
+): MeasuredTokens | undefined {
+  const input = total.input - before.input,
+    output = total.output - before.output,
+    cacheRead = total.cacheRead - before.cacheRead;
+  if (Math.min(input, output, cacheRead) < 0) return;
+  return { input, output, cacheRead, cacheWrite: 0 };
+}
+
 export function toAgentUsage(tokenUsage: unknown): AgentUsage | undefined {
   const usage = toObjectRecord(tokenUsage);
   if (!usage) return undefined;
   const last = toObjectRecord(usage.last);
+  const output = last?.outputTokens ?? last?.output_tokens;
+  const input = last?.inputTokens ?? last?.input_tokens;
+  const cached = last?.cachedInputTokens ?? last?.cached_input_tokens;
   const contextWindowMaxTokens = firstPositiveFiniteNumber(
     usage.model_context_window,
     usage.modelContextWindow,
   );
   const contextWindowUsedTokens = firstPositiveFiniteNumber(last?.total_tokens, last?.totalTokens);
   return {
-    inputTokens: typeof last?.inputTokens === "number" ? last.inputTokens : undefined,
-    cachedInputTokens:
-      typeof last?.cachedInputTokens === "number" ? last.cachedInputTokens : undefined,
-    outputTokens: typeof last?.outputTokens === "number" ? last.outputTokens : undefined,
+    inputTokens: typeof input === "number" ? input : undefined,
+    cachedInputTokens: typeof cached === "number" ? cached : undefined,
+    outputTokens: typeof output === "number" ? output : undefined,
     ...(contextWindowMaxTokens !== undefined ? { contextWindowMaxTokens } : {}),
     ...(contextWindowUsedTokens !== undefined ? { contextWindowUsedTokens } : {}),
   };
@@ -4361,6 +4425,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   private resolvedWorkspaceWrite: NonNullable<
     CodexProviderOptions["sandbox_workspace_write"]
   > | null = null;
+  private expandableModels = new Set<string>();
   private hasPersonalBrowserStdio = false;
   private configuredDeveloperInstructions: string | undefined;
   private resolvedSandboxPolicy: Record<string, unknown> | null = null;
@@ -4458,6 +4523,8 @@ export class CodexAppServerAgentSession implements AgentSession {
   private warnedUnknownNotificationMethods = new Set<string>();
   private warnedInvalidNotificationPayloads = new Set<string>();
   private warnedIncompleteEditToolCallIds = new Set<string>();
+  private usageBeforeTurn?: MeasuredTokens;
+  private usageTotal?: MeasuredTokens;
   private latestUsage: AgentUsage | undefined;
   private latestPlanResult: {
     callId: string;
@@ -4780,6 +4847,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   }
 
   private async loadResolvedConfig(): Promise<void> {
+    this.expandableModels.clear();
     if (!this.client) return;
     try {
       const response = toObjectRecord(
@@ -4789,6 +4857,8 @@ export class CodexAppServerAgentSession implements AgentSession {
       );
       const config = toObjectRecord(response?.config);
       const browser = toObjectRecord(toObjectRecord(config?.mcp_servers)?.["personal-browser"]);
+      if (!this.deps.customCodexConfig && !this.config.internal)
+        this.expandableModels = await expandableCodexModels(this.codexHome, config);
       this.hasPersonalBrowserStdio =
         typeof browser?.command === "string" && browser.enabled !== false;
       this.resolvedWorkspaceWrite = readSandboxWorkspaceWrite(config?.sandbox_workspace_write);
@@ -7698,6 +7768,16 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
+  private configureContextWindow(innerConfig: Record<string, unknown>): void {
+    if (
+      this.config.model &&
+      this.expandableModels.has(this.config.model) &&
+      innerConfig.model_context_window == null &&
+      !innerConfig.model_provider
+    )
+      innerConfig.model_context_window = NEKO_CODEX_WINDOW;
+  }
+
   private buildCodexInnerConfig(): Record<string, unknown> | null {
     const innerConfig: Record<string, unknown> = {};
     const { service_tier: _tier, plan_mode: _plan, ...codexConfig } = this.providerOptions;
@@ -7746,6 +7826,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         }
       }
     }
+    this.configureContextWindow(innerConfig);
     this.configurePrivateBrowser(innerConfig);
     let configured = applyCodexToolPolicy(innerConfig, this.config.toolPolicy);
     const paseoConfig =
@@ -8715,6 +8796,9 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.getTurnTerminalRecord(parsed.turnId).interruptAccepted = true;
     }
     this.resetTurnTrackingState();
+    this.latestUsage = undefined;
+    this.usageBeforeTurn = undefined;
+    this.usageTotal = undefined;
     this.emitEvent({ type: "turn_started", provider: CODEX_PROVIDER });
   }
 
@@ -8811,9 +8895,17 @@ export class CodexAppServerAgentSession implements AgentSession {
       if (this.planModeEnabled && this.latestPlanResult?.text) {
         this.emitSyntheticPlanApprovalRequest(this.latestPlanResult.text);
       }
+      const { metrics, sessionMetrics } = this.completionMetrics();
+      if (sessionMetrics.length)
+        this.notifySubscribers({
+          type: "session_metrics_updated",
+          provider: CODEX_PROVIDER,
+          metrics: sessionMetrics,
+        });
       this.emitEvent({
         type: "turn_completed",
         provider: CODEX_PROVIDER,
+        ...(metrics.length ? { metrics } : {}),
         usage: this.latestUsage,
       });
     }
@@ -9019,10 +9111,32 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
+  private completionMetrics() {
+    const latest = codexTokens(this.latestUsage);
+    const turn =
+      this.usageTotal && this.usageBeforeTurn
+        ? tokenDifference(this.usageTotal, this.usageBeforeTurn)
+        : undefined;
+    const measured = turn ?? latest;
+    const metrics = measured ? tokenMetrics(measured) : [];
+    if (!turn) for (const metric of metrics) metric.label += " (last request)";
+    const sessionMetrics = [
+      ...(this.usageTotal ? tokensMetric(this.usageTotal) : []),
+      ...(latest ? cacheMetric(latest, "Cache (last reply)") : []),
+    ];
+    return { metrics, sessionMetrics };
+  }
+
   private handleTokenUsageUpdatedNotification(
     parsed: Extract<ParsedCodexNotification, { kind: "token_usage_updated" }>,
   ): void {
+    const first = !this.latestUsage;
     this.latestUsage = toAgentUsage(parsed.tokenUsage);
+    this.usageTotal = codexTokens(toAgentUsage({ last: toObjectRecord(parsed.tokenUsage)?.total }));
+    const latest = codexTokens(this.latestUsage);
+    // A resumed thread may already have usage. Anchor the turn at its first request.
+    if (first && latest && this.usageTotal)
+      this.usageBeforeTurn = tokenDifference(this.usageTotal, latest);
     if (this.latestUsage) {
       this.notifySubscribers({
         type: "usage_updated",
