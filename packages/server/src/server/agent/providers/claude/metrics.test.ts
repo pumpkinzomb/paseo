@@ -49,6 +49,10 @@ describe("Claude result metrics", () => {
         { label: "Steps", value: "3" },
         { label: "Tokens", value: "1.0K ↑ · 600 ↓" },
         { label: "Cache", value: "75%", tone: "ok" },
+        { label: "Total input", value: "4,000" },
+        { label: "Uncached input", value: "1,000" },
+        { label: "Cache read", value: "3,000" },
+        { label: "Output", value: "600" },
         // The first result of a query carries earlier spend too, so its own cost is unknown.
       ],
       session: [
@@ -154,6 +158,10 @@ test("completed Claude turns carry their metrics and update the session's", asyn
       { label: "Steps", value: "3" },
       { label: "Tokens", value: "1.0K ↑ · 600 ↓" },
       { label: "Cache", value: "75%", tone: "ok" },
+      { label: "Total input", value: "4,000" },
+      { label: "Uncached input", value: "1,000" },
+      { label: "Cache read", value: "3,000" },
+      { label: "Output", value: "600" },
       { label: "Cost", value: "$0.040" },
     ]);
     // Session totals follow the turn's outcome.

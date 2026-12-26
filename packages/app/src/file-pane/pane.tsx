@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
-import Download from "lucide-react-native/icons/download";
+import { BinaryPreview } from "./binary-preview";
+import type { ReadRange } from "@/stores/download-stream";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -13,9 +14,9 @@ import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
 import { useFileDownload } from "@/hooks/use-file-download";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
 import { getComponentMountKey } from "@/panels/panel-instance-attributes";
-import { useHostRuntimeConnectionStatus } from "@/runtime/host-runtime";
+import { useHostRuntimeClient, useHostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
-import { formatFileSize } from "@/utils/format-file-size";
+
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
 
 /**
@@ -44,6 +45,20 @@ export function FilePane({
   const target = useMemo(
     () => (path ? resolveFilePreviewReadTarget({ path, workspaceRoot: root }) : null),
     [path, root],
+  );
+  const client = useHostRuntimeClient(serverId);
+  const readRange = useCallback<ReadRange>(
+    async (_, downloadRange) => {
+      if (!target || !client) throw Error("File unavailable");
+      const result = await client.readFileConditional(target.cwd, target.path, {
+        downloadRange,
+        maxBytes: downloadRange.length,
+        timeout: 120000,
+      });
+      if (result.status !== "modified") throw Error("File unavailable");
+      return result;
+    },
+    [client, target],
   );
   const downloadFile = useFileDownload({
     serverId,
@@ -108,14 +123,22 @@ export function FilePane({
       </>
     );
   } else if (!panel) {
-    body = (
-      <>
-        <Text style={styles.mutedText}>{t("panels.file.binaryPreviewUnavailable")}</Text>
-        <Text style={styles.mutedText}>{formatFileSize(snapshot.size)}</Text>
-        <Button variant="outline" leftIcon={Download} onPress={handleDownload}>
-          {t("workspace.fileActions.download")}
-        </Button>
-      </>
+    return (
+      <View style={styles.container} testID="workspace-file-pane">
+        <BinaryPreview
+          key={JSON.stringify([
+            serverId,
+            targetKey,
+            snapshot.revision,
+            snapshot.modifiedAt,
+            snapshot.size,
+          ])}
+          file={handle.file}
+          active={isActive && isAppVisible}
+          readRange={readRange}
+          download={handleDownload}
+        />
+      </View>
     );
   } else {
     const panelMountKey = panel.builtin
@@ -157,11 +180,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   errorText: {
     color: theme.colors.destructive,
-    fontSize: theme.fontSize.base,
-    textAlign: "center",
-  },
-  mutedText: {
-    color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
     textAlign: "center",
   },

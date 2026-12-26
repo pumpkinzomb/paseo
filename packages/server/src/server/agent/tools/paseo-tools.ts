@@ -6746,7 +6746,7 @@ function createToolCatalog(
       {
         title: "Session automatic compaction",
         description:
-          "Read the current session threshold by omitting threshold. Set {percent:50}, {tokens:400000} or {reset:true}. Leads may target unrelated sessions on this host by agentId. Workers may only configure themselves. Provider limits and explicit native preferences still apply.",
+          "Read the current session threshold by omitting threshold. Percent is relative to usable context (95% of raw capacity, already applied by Codex). Set {percent:50}, {tokens:400000} or {reset:true}. Leads may target unrelated sessions on this host by agentId. Workers may only configure themselves. Provider limits and explicit native preferences still apply.",
         inputSchema: z.strictObject({
           agentId: AGENT_ID_INPUT_SCHEMA.optional(),
           threshold: z
@@ -6774,7 +6774,7 @@ function createToolCatalog(
           agentId: id,
           provider: target.provider,
           threshold: describeThreshold(setting),
-          effectiveTokens: paseoCompactionCeiling(max, setting) ?? null,
+          effectiveTokens: paseoCompactionCeiling(max, setting, target.provider) ?? null,
         };
         return {
           content: [{ type: "text", text: JSON.stringify(result) }],

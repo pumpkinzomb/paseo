@@ -3057,7 +3057,11 @@ export class AgentManager {
     const { session, id } = agent;
     const used = agent.lastUsage?.contextWindowUsedTokens;
     const due = () =>
-      reachedPaseoCompactionCeiling(agent.lastUsage, agent.metadata?.[COMPACTION_KEY]);
+      reachedPaseoCompactionCeiling(
+        agent.lastUsage,
+        agent.metadata?.[COMPACTION_KEY],
+        agent.provider,
+      );
     if (!used || !due() || agent.internal || !session.tryHandleOutOfBand) return;
     setImmediate(() => {
       void this.runForegroundMutation(id, async () => {
@@ -3109,7 +3113,11 @@ export class AgentManager {
       (!sessionId ||
         !agent.session.runManagedCompaction ||
         !agent.session.canRunAutomaticCompaction ||
-        !reachedPaseoCompactionCeiling(agent.lastUsage, agent.metadata?.[COMPACTION_KEY]))
+        !reachedPaseoCompactionCeiling(
+          agent.lastUsage,
+          agent.metadata?.[COMPACTION_KEY],
+          agent.provider,
+        ))
     )
       return;
     const request = requested ?? { turnId, session: agent.session, sessionId };
@@ -3138,11 +3146,21 @@ export class AgentManager {
           if (
             used !== null &&
             used < 70 &&
-            !reachedPaseoCompactionCeiling(agent.lastUsage, agent.metadata?.[COMPACTION_KEY])
+            !reachedPaseoCompactionCeiling(
+              agent.lastUsage,
+              agent.metadata?.[COMPACTION_KEY],
+              agent.provider,
+            )
           )
             return;
         } else {
-          if (!reachedPaseoCompactionCeiling(agent.lastUsage, agent.metadata?.[COMPACTION_KEY]))
+          if (
+            !reachedPaseoCompactionCeiling(
+              agent.lastUsage,
+              agent.metadata?.[COMPACTION_KEY],
+              agent.provider,
+            )
+          )
             return;
           const sample = agent.lastUsage?.contextWindowUsedTokens;
           if (
@@ -3159,7 +3177,11 @@ export class AgentManager {
             agent.pendingPermissions.size > 0 ||
             this.cascadeDeletionFences.has(agent.id) ||
             this.conversationMutations.has(agent.id) ||
-            !reachedPaseoCompactionCeiling(agent.lastUsage, agent.metadata?.[COMPACTION_KEY]) ||
+            !reachedPaseoCompactionCeiling(
+              agent.lastUsage,
+              agent.metadata?.[COMPACTION_KEY],
+              agent.provider,
+            ) ||
             sample !== agent.lastUsage?.contextWindowUsedTokens;
           if (
             !(await request.session.canRunAutomaticCompaction?.()) ||

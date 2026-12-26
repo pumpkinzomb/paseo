@@ -5,7 +5,7 @@ import {
   cacheMetric,
   costMetric,
   type MeasuredTokens,
-  tokenMetrics,
+  detailedTokenMetrics,
   tokensMetric,
 } from "../turn-metrics.js";
 
@@ -84,7 +84,7 @@ export class ClaudeResultMeter {
       ...duration("Model time", amount(result.duration_api_ms)),
       ...duration("TTFT", "ttft_ms" in result ? amount(result.ttft_ms) : null),
       ...(steps !== null && steps > 1 ? [{ label: "Steps", value: String(steps) }] : []),
-      ...(tokens ? tokenMetrics(tokens) : []),
+      ...(tokens ? detailedTokenMetrics(tokens) : []),
       ...costMetric(turnCost),
     ];
     if (result.subtype !== "success") return { turn, session: null };

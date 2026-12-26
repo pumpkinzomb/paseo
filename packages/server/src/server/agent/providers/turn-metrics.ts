@@ -107,6 +107,22 @@ export function tokenMetrics(tokens: MeasuredTokens): AgentMetric[] {
   return [...tokensMetric(tokens), ...cacheMetric(tokens, "Cache")];
 }
 
+/** Exact counts in the turn popover. Keep the session summary compact. */
+export function detailedTokenMetrics(tokens: MeasuredTokens): AgentMetric[] {
+  const { input, output, cacheRead, cacheWrite } = tokens;
+  const totalInput = input + cacheRead + cacheWrite;
+  if (totalInput + output === 0) return [];
+  const count = (label: string, n: number) => ({ label, value: n.toLocaleString("en-US") });
+  return [
+    ...tokenMetrics(tokens),
+    count("Total input", totalInput),
+    count("Uncached input", input),
+    count("Cache read", cacheRead),
+    ...(cacheWrite > 0 ? [count("Cache write", cacheWrite)] : []),
+    count("Output", output),
+  ];
+}
+
 export function costMetric(usd: number | null): AgentMetric[] {
   return metric("Cost", usd === null ? null : formatMetricCost(usd));
 }

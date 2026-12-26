@@ -1,4 +1,10 @@
-import { cacheMetric, tokensMetric, tokenMetrics, type MeasuredTokens } from "./turn-metrics.js";
+import { formatMetricDuration } from "./metrics.js";
+import {
+  cacheMetric,
+  tokensMetric,
+  detailedTokenMetrics,
+  type MeasuredTokens,
+} from "./turn-metrics.js";
 import { inspectCodex } from "../mcp-restart.js";
 import { macToolPath } from "./mac-tool-path.js";
 import { recordProjectCommand } from "../tools/project-git-review.js";
@@ -1325,12 +1331,10 @@ function filterCodexThreadsByCwd(
   );
 }
 
-const NEKO_CODEX_WINDOW = 600_000;
-
 // Use the catalog of the account actually running this app server. The default
 // window is not the maximum. An absent or unknown capability stays native.
 async function expandableCodexModels(home: string, config: Record<string, unknown> | undefined) {
-  const eligible = new Set<string>();
+  const eligible = new Map<string, number>();
   if (
     !config ||
     config.model_context_window != null ||
@@ -1345,11 +1349,10 @@ async function expandableCodexModels(home: string, config: Record<string, unknow
           typeof entry?.slug === "string" &&
           Number.isSafeInteger(entry.context_window) &&
           entry.context_window > 0 &&
-          entry.context_window < NEKO_CODEX_WINDOW &&
           Number.isSafeInteger(entry.max_context_window) &&
-          entry.max_context_window >= NEKO_CODEX_WINDOW
+          entry.max_context_window > entry.context_window
         )
-          eligible.add(entry.slug);
+          eligible.set(entry.slug, entry.max_context_window);
       }
   } catch {
     // The CLI may not have populated its catalog yet.
@@ -3216,6 +3219,7 @@ type ParsedCodexNotification =
     }
   | {
       kind: "turn_completed";
+      durationMs?: number;
       status: string;
       errorMessage: string | null;
       errorCode?: string;
@@ -3484,6 +3488,7 @@ const CodexNotificationSchema = z.union([
       ({ params }): ParsedCodexNotification => ({
         kind: "turn_completed",
         status: params.turn.status,
+        durationMs: firstPositiveFiniteNumber(params.turn.durationMs, params.turn.duration_ms),
         errorMessage: params.turn.error?.message ?? null,
         errorCode: codexTurnErrorCode(params.turn.error?.codexErrorInfo),
         threadId: params.threadId ?? null,
@@ -4425,7 +4430,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   private resolvedWorkspaceWrite: NonNullable<
     CodexProviderOptions["sandbox_workspace_write"]
   > | null = null;
-  private expandableModels = new Set<string>();
+  private expandableModels = new Map<string, number>();
   private hasPersonalBrowserStdio = false;
   private configuredDeveloperInstructions: string | undefined;
   private resolvedSandboxPolicy: Record<string, unknown> | null = null;
@@ -7775,7 +7780,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       innerConfig.model_context_window == null &&
       !innerConfig.model_provider
     )
-      innerConfig.model_context_window = NEKO_CODEX_WINDOW;
+      innerConfig.model_context_window = this.expandableModels.get(this.config.model);
   }
 
   private buildCodexInnerConfig(): Record<string, unknown> | null {
@@ -8895,7 +8900,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       if (this.planModeEnabled && this.latestPlanResult?.text) {
         this.emitSyntheticPlanApprovalRequest(this.latestPlanResult.text);
       }
-      const { metrics, sessionMetrics } = this.completionMetrics();
+      const { metrics, sessionMetrics } = this.completionMetrics(parsed.durationMs);
       if (sessionMetrics.length)
         this.notifySubscribers({
           type: "session_metrics_updated",
@@ -9111,15 +9116,24 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
   }
 
-  private completionMetrics() {
+  private completionMetrics(durationMs?: number) {
     const latest = codexTokens(this.latestUsage);
     const turn =
       this.usageTotal && this.usageBeforeTurn
         ? tokenDifference(this.usageTotal, this.usageBeforeTurn)
         : undefined;
     const measured = turn ?? latest;
-    const metrics = measured ? tokenMetrics(measured) : [];
+    const metrics = measured ? detailedTokenMetrics(measured) : [];
     if (!turn) for (const metric of metrics) metric.label += " (last request)";
+    const elapsed = durationMs && formatMetricDuration(durationMs);
+    if (elapsed) metrics.unshift({ label: "Elapsed", value: elapsed });
+    const used = this.latestUsage?.contextWindowUsedTokens;
+    const max = this.latestUsage?.contextWindowMaxTokens;
+    if (used && max)
+      metrics.push({
+        label: "Context",
+        value: used.toLocaleString("en-US") + " / " + max.toLocaleString("en-US"),
+      });
     const sessionMetrics = [
       ...(this.usageTotal ? tokensMetric(this.usageTotal) : []),
       ...(latest ? cacheMetric(latest, "Cache (last reply)") : []),

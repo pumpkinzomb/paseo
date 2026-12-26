@@ -95,3 +95,18 @@ it("shows the live compaction limit without editing controls on the usage card",
     act(() => useSessionStore.setState({ sessions: previous }));
   }
 });
+
+it("keeps token and cache rows together before extra provider fields and preserves zero", async () => {
+  renderDetails([
+    { label: "Cost", value: "$0.50" },
+    { label: "Cache (last reply)", value: "0%" },
+    { label: "Tokens", value: "200 ↑ · 30 ↓" },
+  ]);
+  await expect.element(page.getByText("0%", { exact: true })).toBeVisible();
+  const tokens = page.getByText("Tokens", { exact: true }).element();
+  const cache = page.getByText("Cache (last reply)").element();
+  expect(tokens.getBoundingClientRect().top).toBeLessThan(cache.getBoundingClientRect().top);
+  expect(cache.getBoundingClientRect().top).toBeLessThan(
+    page.getByText("Cost", { exact: true }).element().getBoundingClientRect().top,
+  );
+});

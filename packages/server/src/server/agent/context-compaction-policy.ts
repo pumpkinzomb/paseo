@@ -12,8 +12,9 @@ export function reachedPaseoCompactionCeiling(
     | null
     | undefined,
   value?: unknown,
+  provider?: string,
 ): boolean {
-  const ceiling = paseoCompactionCeiling(usage?.contextWindowMaxTokens, value);
+  const ceiling = paseoCompactionCeiling(usage?.contextWindowMaxTokens, value, provider);
   const used = usage?.contextWindowUsedTokens;
   return (
     ceiling !== undefined && typeof used === "number" && Number.isFinite(used) && used >= ceiling

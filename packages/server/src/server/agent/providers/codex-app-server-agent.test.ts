@@ -3647,7 +3647,8 @@ describe("Codex app-server provider", () => {
   test.each([
     ["thread/start", 872000, undefined, true],
     ["thread/resume", 872000, undefined, true],
-    ["thread/start", 400000, undefined, false],
+    ["thread/start", 400000, undefined, true],
+    ["thread/start", 272000, undefined, false],
     ["thread/resume", 872000, 300000, false],
     ["thread/start", undefined, undefined, false],
   ] as const)(
@@ -3676,7 +3677,7 @@ describe("Codex app-server provider", () => {
           await appServer.waitForTurnStart();
           const params = appServer.requests().find((request) => request.method === method)?.params;
           expect(params).toBeDefined();
-          if (expand) expect(params).toMatchObject({ config: { model_context_window: 600000 } });
+          if (expand) expect(params).toMatchObject({ config: { model_context_window: maximum } });
           else expect(params).not.toHaveProperty("config.model_context_window");
         } finally {
           await session.close();
@@ -11775,6 +11776,10 @@ describe("Codex app-server provider", () => {
       metrics: [
         { label: "Tokens", value: "180 ↑ · 20 ↓" },
         { label: "Cache", value: "10%" },
+        { label: "Total input", value: "200" },
+        { label: "Uncached input", value: "180" },
+        { label: "Cache read", value: "20" },
+        { label: "Output", value: "20" },
       ],
     });
   });
@@ -11796,7 +11801,7 @@ describe("Codex app-server provider", () => {
       },
     });
     await asInternals(session).handleNotification("turn/completed", {
-      turn: { status: "completed", error: null },
+      turn: { status: "completed", error: null, durationMs: 2800 },
     });
 
     expect(events).toContainEqual({
@@ -11823,8 +11828,14 @@ describe("Codex app-server provider", () => {
     expect(events.at(-1)).toEqual({
       type: "turn_completed",
       metrics: [
+        { label: "Elapsed", value: "2.8s" },
         { label: "Tokens", value: "25.0K ↑ · 15.0K ↓" },
         { label: "Cache", value: "17%" },
+        { label: "Total input", value: "30,000" },
+        { label: "Uncached input", value: "25,000" },
+        { label: "Cache read", value: "5,000" },
+        { label: "Output", value: "15,000" },
+        { label: "Context", value: "50,000 / 200,000" },
       ],
       provider: "codex",
       turnId: "test-turn",

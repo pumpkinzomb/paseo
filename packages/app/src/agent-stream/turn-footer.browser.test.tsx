@@ -231,6 +231,9 @@ describe("turn stats", () => {
     await expect.element(card).toBeVisible();
     await expect.element(card.getByText("Model")).toBeVisible();
     await expect.element(card.getByText("opus")).toBeVisible();
+    await expect.element(card.getByText("Tokens")).toBeVisible();
+    await expect.element(card.getByText("Cache hit")).toBeVisible();
+    expect(card.getByText("—").elements()).toHaveLength(2);
     await expect.element(card.getByText("$0.42")).toBeVisible();
   });
 

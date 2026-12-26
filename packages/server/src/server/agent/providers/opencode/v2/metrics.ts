@@ -10,7 +10,7 @@ import {
   cacheMetric,
   costMetric,
   type MeasuredTokens,
-  tokenMetrics,
+  detailedTokenMetrics,
   tokensMetric,
 } from "../../turn-metrics.js";
 
@@ -214,7 +214,7 @@ function turnMetrics(turn: Turn): AgentMetric[] {
       ttftTotal === null ? null : ttftTotal / ttfts.length,
     ),
     ...(turn.steps.length > 1 ? [{ label: "Steps", value: String(turn.steps.length) }] : []),
-    ...(tokens ? tokenMetrics(measured(tokens)) : []),
+    ...(tokens ? detailedTokenMetrics(measured(tokens)) : []),
     ...costMetric(sumAll(turn.steps.map((step) => step.cost))),
   ];
 }

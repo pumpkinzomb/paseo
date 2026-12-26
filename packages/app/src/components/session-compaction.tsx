@@ -12,10 +12,10 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { formatTokenCount } from "./context-window-meter.utils";
 
-function formatLimit(selected: number, max?: number) {
+function formatLimit(selected: number, provider: string, max?: number) {
   const limit = selected || PASEO_COMPACTION_CEILING;
   if (!max) return limit < 100 ? limit + "%" : formatTokenCount(limit);
-  const effective = paseoCompactionCeiling(max, selected);
+  const effective = paseoCompactionCeiling(max, selected, provider);
   return effective !== undefined ? formatTokenCount(effective) : null;
 }
 export function SessionCompaction({
@@ -57,14 +57,14 @@ export function SessionCompaction({
     return null;
 
   const max = reportedMax ?? agent.lastUsage?.contextWindowMaxTokens ?? undefined;
-  const label = formatLimit(selected, max) ?? t("contextWindow.nativeLimit");
+  const label = formatLimit(selected, agent.provider, max) ?? t("contextWindow.nativeLimit");
   const heading = (
     <Text style={styles.detail}>
       {t("contextWindow.autoCompact")} · {label}
     </Text>
   );
   if (!editable) return heading;
-  const options = [0, 50, 70, 128000, 256000, 400000, PASEO_COMPACTION_CEILING];
+  const options = [0, 50, 70, 128000, 256000, 400000, 512000];
   if (!options.includes(selected)) options.push(selected);
   return (
     <View style={styles.summary}>
@@ -73,7 +73,7 @@ export function SessionCompaction({
         {options
           .filter((n) => n < 100 || !max || n < max || n === selected)
           .map((n) => {
-            let title = t("contextWindow.defaultLimit");
+            let title = t("contextWindow.defaultLimit") + " · " + PASEO_COMPACTION_CEILING + "%";
             if (n) title = n < 100 ? n + "%" : formatTokenCount(n);
             return (
               <LimitChoice

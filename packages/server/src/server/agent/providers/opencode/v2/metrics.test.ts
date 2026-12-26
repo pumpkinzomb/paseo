@@ -95,6 +95,11 @@ describe("OpenCode v2 turn metrics", () => {
       { label: "TTFT", value: "0.5s" },
       { label: "Tokens", value: "2.0K ↑ · 1.0K ↓" },
       { label: "Cache", value: "60%", tone: "ok" },
+      { label: "Total input", value: "10,000" },
+      { label: "Uncached input", value: "2,000" },
+      { label: "Cache read", value: "6,000" },
+      { label: "Cache write", value: "2,000" },
+      { label: "Output", value: "1,000" },
       { label: "Cost", value: "$0.012" },
     ]);
   });
