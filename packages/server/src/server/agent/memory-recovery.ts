@@ -1,4 +1,5 @@
-import { eligibleExcerpt, originalDigest } from "./memory-consolidation.js";
+import { decisionExcerpt, eligibleExcerpt, originalDigest } from "./memory-consolidation.js";
+import { observeTopics, topicTerms, topicWindow } from "./memory-topics.js";
 import { memoryConcept } from "./memory-recall.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
@@ -13,6 +14,8 @@ export const episodeSchema = reference.extend({
 });
 export type Episode = z.infer<typeof episodeSchema>;
 export const recoverySchema = z.object({
+  extractionVersion: z.number().optional(),
+  topicRows: topicWindow.optional(),
   patterns: z
     .object({
       fingerprint: z.string(),
@@ -41,7 +44,15 @@ export const recoverySchema = z.object({
 export type Recovery = z.infer<typeof recoverySchema>;
 export type Extract = (text: string) => (Pick<Signal, "text" | "variant"> & { key: string })[];
 export function initialRecovery(after: number): Recovery {
-  return { after, examined: 0, eligible: 0, saved: 0, cursors: [], groups: [] };
+  return {
+    extractionVersion: 2,
+    after,
+    examined: 0,
+    eligible: 0,
+    saved: 0,
+    cursors: [],
+    groups: [],
+  };
 }
 function signals(text: string, extract: Extract) {
   if (
@@ -63,8 +74,19 @@ export function collect(state: Recovery, row: HistoryRow, extract: Extract) {
   if (!row.id || !(row.at > state.after)) return;
   const episode = experience({ agentId: row.agent, messageId: row.id, at: row.at, text: row.text });
   if (episode) state.episodes = [...(state.episodes ?? []), episode].slice(-256);
-  const items = signals(row.text, extract);
-  if (!items.length) return;
+  const items = signals(decisionExcerpt(row.text) ?? row.text, extract);
+  if (!items.length) {
+    const terms = topicTerms(row.text);
+    if (terms.length) {
+      const observed = observeTopics(state.topicRows ?? [], terms, row.text, {
+        agentId: row.agent,
+        messageId: row.id,
+        at: row.at,
+      });
+      if (observed) state.topicRows = observed.rows;
+    }
+    return;
+  }
   state.eligible++;
   for (const item of items) {
     let group = state.groups.find((g) => g.key === item.key);
@@ -86,7 +108,7 @@ export function verifiedSignals(
 ): Signal[] {
   return rows
     .flatMap(({ text, ...ref }) =>
-      signals(text, extract)
+      signals(decisionExcerpt(text) ?? text, extract)
         .filter((s) => s.key === group.key && digest(s.variant) === group.variant)
         .map((s) => Object.assign({}, ref, s)),
     )
@@ -116,21 +138,26 @@ function anchors(text: string) {
   return [...terms].slice(0, 12);
 }
 export function experience(item: { text: string; agentId: string; messageId: string; at: number }) {
-  const { text, agentId, messageId, at } = item;
+  const { agentId, messageId, at } = item;
+  const text =
+    eligibleExcerpt(item.text) && !/[?？]/u.test(item.text)
+      ? item.text
+      : decisionExcerpt(item.text);
+  if (!text) return;
   if (
     !eligibleExcerpt(text) ||
     text.length < 16 ||
     /[?？]|비번|연락처|주소|주민|카드|저장하지|개인정보|전화번호|이번만|오늘만|don't remember|private|secret/iu.test(
       text,
     ) ||
-    !/(?:때문|그래서|으니까|니까|하기로|결정|의도|기본적|평소|항상|더 좋아|편해|스타일|좋겠|좋겟|좋을듯|낫겠|선호|중요|실패|문제였|앞으로|방식으로|하자[.! ]*$|because|decided|instead|prefer|failed|so that)/iu.test(
+    !/(?:때문|그래서|으니까|니까|하기로|결정|의도|기본적|평소|항상|더\s*좋아|편해|스타일|좋을\s*(?:것|거)?\s*같아|좋겠|좋겟|좋을듯|낫겠|선호|중요|실패|문제였|앞으로|방식으로|하자[.! ]*$|because|decided|instead|prefer|failed|so that)/iu.test(
       text,
     )
   )
     return;
   const terms = anchors(text);
   if (terms.length < 2) return;
-  return { agentId, messageId, at, terms, originalDigest: originalDigest(item) };
+  return { agentId, messageId, at, terms, originalDigest: originalDigest({ ...item, text }) };
 }
 export function relatedEpisodes(query: string, episodes: Episode[]) {
   const keys = new Set(anchors(query));

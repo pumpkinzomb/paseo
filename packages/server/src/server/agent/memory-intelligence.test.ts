@@ -1,5 +1,5 @@
 import { timelineSchema } from "./timeline/index.js";
-import { ConversationConsolidator } from "./memory-consolidation.js";
+import { decisionExcerpt, ConversationConsolidator } from "./memory-consolidation.js";
 import {
   ProjectRetrospectiveStore,
   type RetrospectiveSnapshot,
@@ -1027,4 +1027,63 @@ test("an in-flight ranking job cannot hide a later reversal", async () => {
       snapshot,
     ),
   ).rejects.toThrow("Insufficient semantic support");
+});
+
+test("extracts a stated decision from a long question, never the question, reversal or secret", async () => {
+  const decision = "나는 여행 계획은 기차 이동을 선호해.";
+  const long = "배경 설명이 길어지는 상황이야. ".repeat(20) + decision + " 다른 일정도 가능할까?";
+  expect(decisionExcerpt(long)).toBe(decision);
+  expect(decisionExcerpt("여행할 때는 기차 이동이 더 편해 어떻게 생각해?")).toBe(
+    "여행할 때는 기차 이동이 더 편해",
+  );
+  expect(decisionExcerpt("그녀는 여행할 때 기차 이동을 선호해. 너는 어때?")).toBeUndefined();
+  expect(decisionExcerpt("기차가 더 편해? 버스가 더 편해?")).toBeUndefined();
+  expect(decisionExcerpt("나는 기차를 선호해?")).toBeUndefined();
+  expect(decisionExcerpt(long + " 하지만 이제는 버스가 좋아.")).toBeUndefined();
+  expect(decisionExcerpt(long + " password=secret123")).toBeUndefined();
+  expect(decisionExcerpt(long + " 저장하지 마")).toBeUndefined();
+  const { db, memory, restart, accept } = await fixture();
+  seedHistory(db, "a", 1, [long]);
+  await memory.recoverHistory(["a"], accept);
+  const restored = restart();
+  const query = "여행 계획 기차 이동";
+  expect((await restored.recallExperience(query, ["a"], await restored.read()))?.text).toBe(
+    decision,
+  );
+  db.write((sql) => sql.run("UPDATE timeline_rows SET retired_by=2 WHERE scope_id=1"));
+  expect(await restored.recallExperience(query, ["a"], await restored.read())).toBeUndefined();
+});
+test("qualified preferences survive questions in live capture and confirmed history", async () => {
+  const { db, memory, capture, accept } = await fixture();
+  const pair = [
+    "나는 깔끔한 UI를 선호해. 어떤 게 나을까?",
+    "나는 미니멀 디자인을 선호해. 추천해 줄래?",
+  ];
+  for (const m of pair) await capture(m, "a");
+  await memory.consolidateCandidates("conversation", accept, "a");
+  expect((await memory.read()).entries.map((n) => n.key)).toEqual(["Interface style"]);
+  seedHistory(db, "b", 2, pair);
+  const room = memory.forConversation("b");
+  await room.recoverHistory(["b"], accept);
+  expect((await room.read()).entries.map((n) => n.key)).toEqual(["Interface style"]);
+});
+test("recovers recurring subjects without another prompt, never restores deleted subjects", async () => {
+  const { db, memory, accept, restart } = await fixture();
+  seedHistory(db, "a", 1, [
+    "기차여행을 어디로 갈까?",
+    "기차여행은 언제 가면 좋을까?",
+    "기차여행에서 무엇을 챙길까?",
+  ]);
+  db.write((sql) =>
+    sql.run(
+      "UPDATE timeline_rows SET row=json_set(row,'$.timestamp',?) WHERE seq_start=1",
+      new Date(Date.now() - 3 * 86400000).toISOString(),
+    ),
+  );
+  await memory.recoverHistory(["a"], accept);
+  expect((await memory.read()).entries.map((n) => n.key)).toEqual(["Topic · 기차여행"]);
+  await memory.apply({ kind: "remove", key: "Topic · 기차여행" }, accept);
+  const next = restart();
+  await next.recoverHistory(["a"], accept);
+  expect((await next.read()).entries).toEqual([]);
 });

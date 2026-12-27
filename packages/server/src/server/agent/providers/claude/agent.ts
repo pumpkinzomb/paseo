@@ -2758,8 +2758,34 @@ class ClaudeContextUsageState {
   private completedResultTurns = 0;
   private observedOpus55BeyondLegacyWindow = false;
 
-  constructor(initialContextWindowMaxTokens?: number) {
-    this.contextWindowMaxTokens = initialContextWindowMaxTokens;
+  // Usage telemetry and SDK launch settings share one model-bound capacity.
+  constructor(
+    private selectedModel?: string | null,
+    measured?: number,
+  ) {
+    this.contextWindowMaxTokens = measured ?? getClaudeContextWindowMaxTokens(selectedModel);
+  }
+
+  get capacity() {
+    return this.contextWindowMaxTokens;
+  }
+
+  selectModel(model: string | null | undefined) {
+    if (this.selectedModel === model) return;
+    this.selectedModel = model;
+    this.setInitialContextWindowMaxTokens(getClaudeContextWindowMaxTokens(model));
+  }
+
+  seedRuntime(model: string) {
+    if (
+      this.selectedModel &&
+      model !== this.selectedModel &&
+      getClaudeContextWindowMaxTokens(this.selectedModel)
+    )
+      return;
+    if (model === this.selectedModel && this.capacity) return;
+    const limit = getClaudeContextWindowMaxTokens(model);
+    if (limit) this.setInitialContextWindowMaxTokens(limit);
   }
 
   beginTurn(): void {
@@ -3123,9 +3149,7 @@ class ClaudeAgentSession implements AgentSession {
     this.independentUltracode = options.independentUltracode;
     this.resolveMcpServersLaunchVersion = options.resolveMcpServersLaunchVersion;
     this.rewindSdk = options.rewindSdk ?? realClaudeRewindSdk;
-    this.contextUsage = new ClaudeContextUsageState(
-      getClaudeContextWindowMaxTokens(this.config.model),
-    );
+    this.contextUsage = new ClaudeContextUsageState(config.model, config.resumedContextWindow);
     const handle = options.handle;
 
     if (handle) {
@@ -3618,6 +3642,7 @@ class ClaudeAgentSession implements AgentSession {
       throw normalizeClaudeSdkError(error);
     }
     this.temporaryModel = null;
+
     this.config.model = normalizedModelId ?? undefined;
     this.reconcileThinkingOptionForModel(normalizedModelId);
     const ultracode = this.resolveUltracodeSetting();
@@ -3642,9 +3667,9 @@ class ClaudeAgentSession implements AgentSession {
       }
       this.cachedRuntimeInfo = null;
     }
-    this.contextUsage.setInitialContextWindowMaxTokens(
-      getClaudeContextWindowMaxTokens(this.config.model),
-    );
+    const before = this.contextUsage.capacity;
+    this.contextUsage.selectModel(this.config.model);
+    if (this.contextUsage.capacity !== before) this.queryRestartNeeded = true;
     this.lastOptionsModel = normalizedModelId ?? this.lastOptionsModel;
     this.lastRuntimeModel = null;
     this.cachedRuntimeInfo = null;
@@ -5235,7 +5260,7 @@ class ClaudeAgentSession implements AgentSession {
       ? undefined
       : await resolveClaudeCompactionCeiling({
           threshold: this.config.compactionThreshold,
-          maxTokens: getClaudeContextWindowMaxTokens(this.config.model),
+          maxTokens: this.contextUsage.capacity,
           env: this.harnessEnvironment,
           cwd: this.config.cwd,
           loadFilesystemSettings:
@@ -7049,12 +7074,8 @@ class ClaudeAgentSession implements AgentSession {
     this.observePermissionMode(message.permissionMode);
     this.persistence = null;
     if (message.model) {
-      const runtimeContextWindowMaxTokens = getClaudeContextWindowMaxTokens(message.model);
-      // Seed usage before the first result, including settings-resolved aliases.
-      // A repeated init for the same model must retain the SDK's reported limit.
-      if (message.model !== this.lastRuntimeModel && runtimeContextWindowMaxTokens !== undefined) {
-        this.contextUsage.setInitialContextWindowMaxTokens(runtimeContextWindowMaxTokens);
-      }
+      if (message.model !== this.lastRuntimeModel && !this.temporaryModel)
+        this.contextUsage.seedRuntime(message.model);
       const normalizedRuntimeModel = normalizeClaudeRuntimeModelId(message.model);
       this.logger.debug(
         { runtimeModel: message.model, normalizedRuntimeModel },
@@ -7131,7 +7152,14 @@ class ClaudeAgentSession implements AgentSession {
   }
 
   private convertUsage(message: SDKResultMessage): AgentUsage | undefined {
-    return this.contextUsage.buildResultUsage(message, this.lastRuntimeModel ?? this.config.model);
+    const model = this.lastRuntimeModel ?? this.config.model;
+    const before = this.contextUsage.capacity;
+    const usage = this.contextUsage.buildResultUsage(
+      message,
+      this.temporaryModel ? this.config.model : model,
+    );
+    if (before !== this.contextUsage.capacity) this.queryRestartNeeded = true;
+    return usage;
   }
 
   private handlePermissionRequest: CanUseTool = async (

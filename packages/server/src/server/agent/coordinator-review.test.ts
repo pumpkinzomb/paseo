@@ -40,6 +40,7 @@ test("follows a coordinator handoff, skips busy turns, and reserves immediately 
     } as unknown as Deps["agentManager"],
     agentStorage: {
       get: async (id: string) => ({
+        lastActivityAt: new Date().toISOString(),
         cwd: "/home/test/assistant/" + "a".repeat(24),
         labels: { "paseo.role": "assistant", "neko.coordinator": String(id === "root") },
       }),

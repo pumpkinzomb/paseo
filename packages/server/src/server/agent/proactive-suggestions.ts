@@ -1,3 +1,4 @@
+import type { Hit } from "./linked-memory.js";
 import { TASK_IN_USE } from "../task-process-consumers.js";
 import { eligibleExcerpt, originalDigest, type Decision } from "./memory-consolidation.js";
 import {
@@ -25,6 +26,7 @@ import type { PersistedWorkspaceRecord } from "../workspace-registry.js";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const CUE_LIMIT = 20;
+const TOPIC_DEDUP_WINDOW = 7 * DAY;
 const WINDOW = 3 * DAY;
 const blockerFreshness = 3 * DAY;
 const cueSchema = z
@@ -44,7 +46,16 @@ const persisted = z
     cues: z.array(cueSchema).max(CUE_LIMIT),
     dismissed: z.array(z.object({ id: z.string(), at: z.number() })).max(96),
     offered: z.array(z.object({ id: z.string(), at: z.number() })).max(96),
-    nextOfferAt: z.number(),
+    nextOfferAt: z.number().optional(), // Legacy files only.
+    memoryChecks: z
+      .array(z.object({ id: z.string().length(32), at: z.number() }))
+      .max(512)
+      .optional(),
+    notices: z
+      .array(z.object({ id: z.string().length(32), at: z.number() }))
+      .max(192)
+      .optional(),
+    starts: z.array(z.number()).max(3).optional(),
     weekly: weeklyState.optional(),
     reviewAnchor: z.string().min(1).max(200).optional(),
     reviewedAt: z.number().optional(),
@@ -70,7 +81,7 @@ const blank = (): State => ({
   cues: [],
   dismissed: [],
   offered: [],
-  nextOfferAt: 0,
+
   current: null,
 });
 const fingerprint = (...parts: string[]) =>
@@ -188,22 +199,28 @@ export interface Initiative {
   title: string;
   date?: string;
   memory: OwnerMemorySnapshot;
+  topics?: Array<{
+    key: string;
+    text: string;
+    updatedAt: string;
+    lead?: string;
+    alsoSeenIn?: string[];
+    aging?: boolean;
+  }>;
+  topicIds?: string[];
+  publish?: (text: string) => Promise<string>;
   current: () => Promise<boolean>;
   reserve: (agentId?: string) => Promise<void>;
 }
-function eligible(state: State, now: number) {
-  const hour = new Date(now).getHours();
-  return (
-    !!state.reviewAnchor &&
-    state.enabled &&
-    hour >= 8 &&
-    hour < 20 &&
-    (state.reviewedAt === undefined ||
-      (now - state.reviewedAt >= 12 * HOUR &&
-        new Date(state.reviewedAt).toDateString() !== new Date(now).toDateString()))
-  );
+function eligible(state: State) {
+  return state.enabled && !!state.reviewAnchor;
 }
-function reviewCandidate(state: State, memory: OwnerMemorySnapshot) {
+function reviewCandidate(
+  state: State,
+  memory: OwnerMemorySnapshot,
+  references: Hit[],
+  now: number,
+) {
   const seen = new Set(state.reviewed);
   const cue = state.current;
   if (
@@ -219,29 +236,101 @@ function reviewCandidate(state: State, memory: OwnerMemorySnapshot) {
       date: cue.dueDate,
       workspaceId: cue.source.kind === "workspace" ? cue.source.workspaceId : undefined,
     };
-  // Dates and ordering can change without new information. Review the set once.
-  const entries = memory.entries
-    .filter(
-      (entry) =>
-        safe(entry.text) &&
-        !containsCredential(entry.text) &&
-        !containsCredential(entry.key) &&
-        !recognizeOwnerCue(entry.text, Date.parse(entry.updatedAt)) &&
-        !/^(?:default reply language|reply (?:structure|length|tone)|name|style|이름|호칭|말투)$/iu.test(
-          entry.key.trim(),
-        ),
-    )
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  const first = entries[0];
-  if (first) {
-    const id = fingerprint(
-      "memory",
-      ...Array.from(new Set(entries.map((e) => e.text.normalize("NFKC").trim()))).sort(),
-    );
-    if (!seen.has(id))
-      return { id, title: first.text, reason: "memory" as const, date: first.updatedAt };
+  // Linked deadlines stay in the private review path, never in the passive card store.
+  const resolved = new Set(state.dismissed.map((d) => d.id));
+  for (const ref of references.toSorted(
+    (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+  )) {
+    const parsed = recognizeOwnerCue(ref.text, Date.parse(ref.updatedAt));
+    if (!parsed) continue;
+    const id = fingerprint("topic", parsed.topic);
+    if (resolved.has(id) || seen.has(id)) continue;
+    resolved.add(id);
+    if (parsed.kind === "pending" && dayInUserRange(parsed.due, now))
+      return {
+        id,
+        reason: "deadline" as const,
+        title: parsed.title,
+        date: dateLabel(parsed.due),
+      };
   }
-  return undefined;
+  return memoryCandidate(state, memory, references, now);
+}
+function memoryCandidate(
+  state: State,
+  memory: OwnerMemorySnapshot,
+  references: Hit[],
+  now: number,
+) {
+  // Deduplicate individual topics, not an entire notebook. New evidence is
+  // eligible immediately. Revisit unchanged interests as the outside world changes.
+  const checked = new Set(
+    state.memoryChecks?.filter((c) => now - c.at < TOPIC_DEDUP_WINDOW).map((c) => c.id),
+  );
+  const notes: Array<{ key: string; text: string; updatedAt: string; reference?: Hit }> = [
+    ...memory.entries,
+    ...references.map((reference) => ({
+      key: reference.key,
+      text: reference.text,
+      updatedAt: reference.updatedAt,
+      reference,
+    })),
+  ];
+  let evidenceSize = 0;
+  const topics = new Map<string, (typeof notes)[number]>();
+  const sources = new Map<string, Set<string>>();
+  for (const note of notes.sort(
+    (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.text.localeCompare(b.text),
+  )) {
+    if (
+      !safe(note.text) ||
+      !safe(note.key) ||
+      containsCredential(note.text) ||
+      containsCredential(note.key) ||
+      recognizeOwnerCue(note.text, Date.parse(note.updatedAt)) ||
+      /^(?:default reply language|reply (?:structure|length|tone)|name|style|이름|호칭|말투)$/iu.test(
+        note.key.trim(),
+      )
+    )
+      continue;
+    const topic = fingerprint(
+      "interest",
+      state.reviewAnchor!,
+      note.text.normalize("NFKC").trim().toLowerCase().replace(/\s+/gu, " "),
+    );
+    if (checked.has(topic)) continue;
+    if (note.reference?.lead && !containsCredential(note.reference.lead)) {
+      const group = sources.get(topic) ?? new Set<string>();
+      group.add(note.reference.lead);
+      sources.set(topic, group);
+    }
+    if (topics.has(topic) || topics.size >= 32 || evidenceSize >= 6000) continue;
+    topics.set(topic, note);
+    evidenceSize += note.text.length + note.key.length;
+    // Batch a backlog into a single synthesis, bounded by evidence size.
+  }
+  const selected = [...topics.values()];
+  const first = selected[0];
+  if (!first) return undefined;
+  const topicIds = [...topics.keys()];
+  const evidence = selected.map(({ key, text, updatedAt, reference }, i) => ({
+    alsoSeenIn: [...(sources.get(topicIds[i]) ?? [])]
+      .filter((name) => name !== reference?.lead)
+      .slice(0, 2),
+    key,
+    text,
+    updatedAt,
+    lead: reference?.lead,
+    aging: reference?.aging,
+  }));
+  return {
+    id: fingerprint("memory", ...topicIds, JSON.stringify(evidence), String(state.reviewedAt ?? 0)),
+    title: first.text,
+    reason: "memory" as const,
+    date: first.updatedAt,
+    topics: evidence,
+    topicIds,
+  };
 }
 /** Passive suggestions stay local. A separate opt-in enables a bounded coordinator turn. */
 export class ProactiveSuggestions {
@@ -255,6 +344,7 @@ export class ProactiveSuggestions {
     private readonly deps: {
       home: string;
       memory: () => Promise<OwnerMemorySnapshot>;
+      references?: () => Promise<Hit[]>;
       workspaces: () => Promise<Workspace[]>;
       readFacts?: ReadFacts;
       review?: (request: Initiative) => Promise<void>;
@@ -269,7 +359,7 @@ export class ProactiveSuggestions {
     this.cached ??= (async () => {
       try {
         const stat = await lstat(this.file);
-        if (!stat.isFile() || stat.nlink !== 1 || stat.size > 80_000)
+        if (!stat.isFile() || stat.nlink !== 1 || stat.size > 128_000)
           throw Error("Invalid suggestion store");
         // Legacy public suggestions used a fixed catalog. Do not carry them into
         // personal discovery or transfer their opt-in to a different service.
@@ -445,8 +535,13 @@ export class ProactiveSuggestions {
       return { saved: decideWeek(w, pending.offer, input, this.now()) };
     });
   }
-  private candidate(state: State, memory: OwnerMemorySnapshot) {
-    const ordinary = reviewCandidate(state, memory);
+  private async candidate(state: State, memory: OwnerMemorySnapshot) {
+    const ordinary = reviewCandidate(
+      state,
+      memory,
+      (await this.deps.references?.()) ?? [],
+      this.now(),
+    );
     if (ordinary?.reason === "deadline") return ordinary;
     const w = state.weekly;
     const offer =
@@ -457,6 +552,7 @@ export class ProactiveSuggestions {
       return {
         reason: "weekly" as const,
         title: "Weekly review",
+        date: undefined,
         weekly: offer,
         id: fingerprint(
           "weekly",
@@ -467,49 +563,93 @@ export class ProactiveSuggestions {
       };
     return ordinary;
   }
+  // A real scheduler tick is 30 minutes apart. Detect runaway restarts even
+  // when each dispatch drains a different set of notes. Never delay deadlines.
+  private recentStarts(state: State) {
+    const now = this.now();
+    return (state.starts ?? []).filter((at) => at <= now && now - at < 60_000);
+  }
+  private async publish(anchor: string, text: string) {
+    return this.write(async (live) => {
+      if (!live.enabled || live.reviewAnchor !== anchor || !(await this.deps.memory()).enabled)
+        return "";
+      const at = this.now();
+      const recent = (live.notices ?? []).filter((row) => at - row.at < TOPIC_DEDUP_WINDOW);
+      const seen = new Set(recent.map((row) => row.id));
+      const fresh: string[] = [];
+      for (const paragraph of text.trim().split(/\n\s*\n/u)) {
+        const body = paragraph.trim();
+        if (!body || body === "NO_UPDATE") continue;
+        const normalized = body
+          .normalize("NFKC")
+          .toLowerCase()
+          .replace(/[*_\x60~]/gu, "")
+          .replace(/\s+/gu, " ")
+          .replace(/[.!。！]+$/gu, "")
+          .trim();
+        if (!normalized) continue;
+        const id = fingerprint("notice", anchor, normalized);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        recent.push({ id, at });
+        fresh.push(body);
+      }
+      if (fresh.length) live.notices = recent.slice(-192);
+      return fresh.join("\n\n");
+    });
+  }
+  async reviewsFor(anchor: string) {
+    const state = await this.read();
+    return !this.stopped && state.enabled && state.reviewAnchor === anchor;
+  }
   private reviewing = false;
   private async considerReview() {
     const state = await this.read();
     const anchor = state.reviewAnchor;
-    if (
-      this.reviewing ||
-      !anchor ||
-      !this.deps.review ||
-      !eligible(state, this.now()) ||
-      this.stopped
-    )
-      return;
+    if (this.reviewing || !anchor || !this.deps.review || !eligible(state) || this.stopped) return;
     if (this.pendingWeek && this.now() - this.pendingWeek.at > 15 * 60000)
       this.pendingWeek = undefined;
     this.reviewing = true;
     try {
       const memory = await this.deps.memory();
       if (!memory.enabled) return;
-      const item = this.candidate(state, memory);
-      if (!item) return;
+      const item = await this.candidate(state, memory);
+      if (!item || (item.reason === "memory" && this.recentStarts(state).length >= 3)) return;
       const valid = async (live: State) => {
         const latest = await this.deps.memory();
-        return (
-          !this.stopped &&
-          live.reviewAnchor === anchor &&
-          live.revision === state.revision &&
-          latest.enabled &&
-          latest.revision === memory.revision &&
-          eligible(live, this.now()) &&
-          this.candidate(live, latest)?.id === item.id
-        );
+        if (
+          this.stopped ||
+          live.reviewAnchor !== anchor ||
+          live.revision !== state.revision ||
+          !latest.enabled ||
+          latest.revision !== memory.revision ||
+          !eligible(live)
+        )
+          return false;
+        const next = await this.candidate(live, latest);
+        return next?.id === item.id && next.title === item.title && next.date === item.date;
       };
       await this.deps.review({
         ...item,
         anchor,
         memory,
+        publish: async (text) => (item.reason === "weekly" ? "" : this.publish(anchor, text)),
         current: async () => valid(await this.read()),
         coaching: await this.coaching(anchor, memory.recoveryAfter),
         reserve: async (agentId) => {
           const at = this.now();
           await this.write(async (live) => {
             if (!(await valid(live))) throw Error("Coordinator review changed");
-            live.reviewedAt = at;
+            if (item.reason === "memory") {
+              live.starts = [...this.recentStarts(live), at];
+              const recent = (live.memoryChecks ?? []).filter(
+                (c) => at - c.at < TOPIC_DEDUP_WINDOW,
+              );
+              live.memoryChecks = [...recent, ...item.topicIds.map((id) => ({ id, at }))].slice(
+                -512,
+              );
+            }
+            if (item.reason !== "weekly") live.reviewedAt = at;
             if (item.reason === "weekly" && live.weekly) {
               live.weekly.since = at;
               live.weekly.refs = [];
@@ -517,7 +657,8 @@ export class ProactiveSuggestions {
                 (r) => !r.trial || at - r.since < 14 * DAY,
               );
             }
-            live.reviewed = [...(live.reviewed ?? []), item.id].slice(-96);
+            if (item.reason === "deadline" || item.reason === "blocked")
+              live.reviewed = [...(live.reviewed ?? []), item.id].slice(-96);
           });
           if (item.reason === "weekly" && agentId)
             this.pendingWeek = { agentId, anchor, at, offer: item.weekly };
@@ -607,14 +748,18 @@ export class ProactiveSuggestions {
           state.revision++;
         }
       }
-      if (state.nextOfferAt > now) return;
+      delete state.nextOfferAt;
       const seen = new Set([...state.dismissed, ...state.offered].map(({ id }) => id));
       const best = candidates.filter(({ item }) => !seen.has(item.id)).sort(order)[0];
       const visibleRank = candidates.find(({ item }) => item.id === state.current?.id)?.rank;
-      if (best && (visibleRank === undefined || best.rank + 3 * HOUR < visibleRank)) {
+      if (
+        best &&
+        (visibleRank === undefined ||
+          best.rank < visibleRank ||
+          (state.current && state.reviewed?.includes(state.current.id)))
+      ) {
         state.current = best.item;
         this.remember(state.offered, best.item.id);
-        state.nextOfferAt = now + DAY;
         state.revision++;
       }
     });

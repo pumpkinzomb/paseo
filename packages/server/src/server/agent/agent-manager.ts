@@ -109,7 +109,11 @@ import {
   type AgentToolResult,
 } from "@getpaseo/plugin/server";
 import { WorkspaceTaskFinalizationGate } from "../workspace-task-finalization-gate.js";
-import { captureStoredSessionContext, readStoredSessionContext } from "./stored-session-context.js";
+import {
+  captureStoredSessionContext,
+  readStoredSessionContext,
+  resumeContextConfig,
+} from "./stored-session-context.js";
 import { planNativeSessionDeletion } from "./native-session-deletion.js";
 import {
   assertNativeTaskCascadeOwned,
@@ -3822,7 +3826,12 @@ export class AgentManager {
     });
     let replacementHandle: AgentPersistenceHandle | undefined;
     const session = await client
-      .resumeSession(handle, providerLaunchConfig, launchContext, currentResumeOptions)
+      .resumeSession(
+        handle,
+        resumeContextConfig(providerLaunchConfig, handle, record),
+        launchContext,
+        currentResumeOptions,
+      )
       .catch(async (error: unknown) => {
         // Cursor can issue a native session ID before it has saved anything to resume.
         // Only replace the missing runtime of a proven-empty, app-owned Lead.
@@ -4842,7 +4851,11 @@ export class AgentManager {
         own: storedConfig.providerOptions,
       });
       session = handle
-        ? await client.resumeSession(handle, providerLaunchConfig, launchContext)
+        ? await client.resumeSession(
+            handle,
+            resumeContextConfig(providerLaunchConfig, handle, existing),
+            launchContext,
+          )
         : await client.createSession(providerLaunchConfig, launchContext);
       await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
       this.assertVoiceSpeakSupportIfRequired(session, providerLaunchConfig, launchContext, options);
@@ -7826,6 +7839,7 @@ export class AgentManager {
         this.clearPendingSubmittedPrompt(options);
         throw new Error(`Agent ${agentId} run was canceled before its turn started`);
       }
+      this.beginReviewOutput(agent, result.turnId, promptStart);
       return { turnId: result.turnId, effectivePrompt, providerPromptText };
     } catch (error) {
       return settleStartError(error);
@@ -8749,6 +8763,7 @@ export class AgentManager {
       });
       if (admission.status === "accepted") {
         if (!isNotificationOnlyPrompt(prompt)) {
+          this.reviewOutputs.delete(agent);
           this.runs.markHasRealWork(agent.id);
         }
         await this.recordAcceptedSteer(
@@ -8801,6 +8816,7 @@ export class AgentManager {
     };
     const recordSteer = async (providerMessageId: string | undefined) => {
       if (!isNotificationOnlyPrompt(prompt)) {
+        this.reviewOutputs.delete(agent);
         this.runs.markHasRealWork(agent.id);
       }
       await this.recordAcceptedSteer(
@@ -12470,6 +12486,78 @@ export class AgentManager {
     );
   }
 
+  // Only internal check-ins have this callback. A real steer immediately
+  // returns the turn to ordinary conversation streaming.
+  private readonly reviewOutputs = new WeakMap<
+    ActiveManagedAgent,
+    { turnId: string; publish: (text: string) => Promise<string>; text: string; messageId?: string }
+  >();
+  private readonly silentReviews = new Set<string>();
+  isSilentReview(agentId: string, turnId: string) {
+    return this.silentReviews.has(JSON.stringify([agentId, turnId]));
+  }
+
+  private beginReviewOutput(
+    agent: ActiveManagedAgent,
+    turnId: string,
+    promptStart?: ForegroundPromptStart,
+  ) {
+    this.reviewOutputs.delete(agent);
+    if (promptStart?.reviewPublication)
+      this.reviewOutputs.set(agent, {
+        turnId,
+        publish: promptStart.reviewPublication,
+        text: "",
+      });
+  }
+  private bufferReviewOutput(
+    agent: ActiveManagedAgent,
+    eventTurnId: string | undefined,
+    event: AgentStreamEvent,
+  ) {
+    const review = this.reviewOutputs.get(agent);
+    if (review && review.turnId === eventTurnId && event.type === "timeline") {
+      if (event.item.type === "assistant_message") {
+        const separator = review.text && review.messageId !== event.item.messageId ? "\n\n" : "";
+        review.text = (review.text + separator + event.item.text).slice(-65536);
+        review.messageId = event.item.messageId;
+        return true;
+      }
+      // Commentary before research is not a finding.
+      if (event.item.type === "tool_call" && event.item.status === "running") review.text = "";
+    }
+    return false;
+  }
+  private async finishReviewOutput(
+    agent: ActiveManagedAgent,
+    eventTurnId: string | undefined,
+    event: AgentStreamEvent,
+    options?: HandleStreamEventOptions,
+  ) {
+    const review = this.reviewOutputs.get(agent);
+    if (review && review.turnId === eventTurnId && isTurnTerminalEvent(event)) {
+      this.reviewOutputs.delete(agent);
+      if (event.type === "turn_completed") {
+        const text = await review.publish(review.text).catch(() => {
+          this.logger.warn({ agentId: agent.id }, "Could not verify coordinator finding");
+          return "";
+        });
+        if (text) {
+          await this.recordAndDispatchTimelineItem(
+            agent.id,
+            { type: "assistant_message", text },
+            event.provider,
+            eventTurnId,
+            { delivery: options?.delivery },
+          );
+        } else {
+          this.silentReviews.add(JSON.stringify([agent.id, eventTurnId]));
+          if (this.silentReviews.size > 128)
+            this.silentReviews.delete(this.silentReviews.values().next().value!);
+        }
+      }
+    }
+  }
   private async handleStreamEvent(
     agent: ActiveManagedAgent,
     event: AgentStreamEvent,
@@ -12494,6 +12582,7 @@ export class AgentManager {
       if (streamEventRecordsActivity({ event, lifecycle: agent.lifecycle })) {
         this.touchUpdatedAt(agent);
       }
+      if (this.bufferReviewOutput(agent, eventTurnId, event)) return false;
       if (this.agentStreamCoalescer.handle(agent.id, event)) {
         this.traceCoalescerBuffered(agent, event, eventTurnId);
         return false;
@@ -12501,6 +12590,7 @@ export class AgentManager {
       this.agentStreamCoalescer.flushFor(agent.id);
       // A flushed chunk is committed and published before this event, e.g. a terminal status.
       await this.timeline.settled({ agentId: agent.id });
+      await this.finishReviewOutput(agent, eventTurnId, event, options);
     }
 
     let terminalDisposition: ActiveTurnTerminalDisposition = "untracked";
@@ -13572,6 +13662,7 @@ export class AgentManager {
       return;
     }
 
+    if (finishedTurnId && this.isSilentReview(agent.id, finishedTurnId)) return;
     const finished = previousStatus === "running" && currentStatus === "idle";
     if (agent.attention.requiresAttention) {
       // The unread finish stays the same; the notifier knows whether the user was told about it.

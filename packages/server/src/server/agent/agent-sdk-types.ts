@@ -806,6 +806,8 @@ export class RewindAppliedError extends Error {
 }
 
 export interface AgentSessionConfig {
+  /** Launch only. Restored from usage for the same provider, thread and model. */
+  resumedContextWindow?: number;
   /** Host-selected reviewer only. Does not change sandbox access. */
   projectAutoReview?: boolean;
   compactionThreshold?: number;

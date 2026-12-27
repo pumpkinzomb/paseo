@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AgentUsage } from "./agent-sdk-types.js";
+import type { AgentUsage, AgentSessionConfig, AgentPersistenceHandle } from "./agent-sdk-types.js";
 
 export const StoredSessionContextSchema = z.object({
   provider: z.string().min(1),
@@ -11,11 +11,11 @@ export const StoredSessionContextSchema = z.object({
 
 type StoredSessionContext = z.infer<typeof StoredSessionContextSchema>;
 
-type SessionContextBinding = {
+interface SessionContextBinding {
   provider: string;
   sessionId: string;
   model: string | null;
-};
+}
 
 export function captureStoredSessionContext(
   usage: AgentUsage | undefined,
@@ -68,4 +68,38 @@ export function mergeSessionUsage(
   if (validMax) next.contextWindowMaxTokens = max;
   if (validUsed) next.contextWindowUsedTokens = used;
   return next;
+}
+
+/** Both daemon resume and in-process refresh must validate the same binding.
+ * The measured capacity is launch-only and never a persisted model override. */
+export function resumeContextConfig(
+  config: AgentSessionConfig,
+  handle: AgentPersistenceHandle,
+  source?: {
+    lastSessionContext?: StoredSessionContext;
+    lastUsage?: AgentUsage;
+    config?: { model?: string | null } | null;
+    persistence?: AgentPersistenceHandle | null;
+  } | null,
+): AgentSessionConfig {
+  if (handle.provider !== "claude") return config;
+  const binding = {
+    provider: handle.provider,
+    sessionId: handle.sessionId,
+    model: config.model ?? null,
+  };
+  const snapshot =
+    source?.lastSessionContext ??
+    captureStoredSessionContext(
+      source?.lastUsage,
+      source?.persistence
+        ? {
+            provider: source.persistence.provider,
+            sessionId: source.persistence.sessionId,
+            model: source.config?.model ?? null,
+          }
+        : null,
+    );
+  const resumedContextWindow = readStoredSessionContext(snapshot, binding)?.contextWindowMaxTokens;
+  return { ...config, resumedContextWindow: resumedContextWindow ?? undefined };
 }

@@ -4927,7 +4927,7 @@ export const ko: TranslationResources = {
     followUpUnavailable: "먼저 챙길 일을 불러오지 못했어요.",
     followUpDirect: "이 기기의 개인 브리핑은 소유자 계정으로 직접 연결해야 볼 수 있어요.",
     initiativeHint:
-      "일주일마다 대화 피드백을 검토해 일하는 방식을 조정해요. 새로 챙길 마감, 막힌 일, 기억이 있으면 코디네이터가 먼저 검토해요. 호스트 시간 8~20시 사이 하루 최대 한 번 검토해요. 검토와 필요시 별도 검색 도우미 사용에 모델 사용량이 들어요. 먼저 챙길 일을 끄면 함께 멈춰요.",
+      "코디네이터가 마감과 막힌 일, 기억을 켠 리드 대화의 관심사를 살펴보고 필요하면 공개 자료를 조사해요. 매주 대화 피드백도 반영해요. 검토와 조사에는 모델 사용량이 들어요. 먼저 챙길 일을 끄면 함께 멈춰요.",
     initiativeOn: "코디네이터가 먼저 검토하기",
     initiativeOff: "코디네이터 검토 중지",
     initiativeAt: "마지막 검토 요청 {{at}}",
@@ -5030,7 +5030,7 @@ export const ko: TranslationResources = {
     briefing: {
       settings: "브리핑 설정",
       review: "자동 검토와 주간 회고",
-      reviewHint: "하루 최대 한 번 검토하고 매주 피드백을 반영해요. 모델 사용량이 발생해요.",
+      reviewHint: "마감과 대화별 기억을 살펴보고 매주 피드백을 반영해요. 모델 사용량이 발생해요.",
       proactiveHint: "다가오는 마감과 막힌 일을 알려줘요.",
       sources: "일정과 메일",
       overview: "요약에 메일과 프로젝트 포함",

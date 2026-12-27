@@ -38,3 +38,20 @@ it("uses Claude native session settings without overwriting explicit provider pr
     await resolveClaudeCompactionCeiling({ ...input, settings: { autoCompactWindow: 70000 } }),
   ).toBeUndefined();
 });
+
+import { resumeContextConfig } from "./stored-session-context.js";
+it("binds the same window on resume and refresh without leaking it across threads or models", () => {
+  const config = { provider: "claude", model: "claude-opus-4-8", cwd: "/tmp" };
+  const handle = { provider: "claude", sessionId: "a" };
+  const lastUsage = { contextWindowUsedTokens: 71999, contextWindowMaxTokens: 1000000 };
+  const saved = { lastSessionContext: { ...handle, ...lastUsage, model: config.model } };
+  for (const source of [saved, { lastUsage, persistence: handle, config }]) {
+    expect(resumeContextConfig(config, handle, source).resumedContextWindow).toBe(1000000);
+    expect(
+      resumeContextConfig(config, { ...handle, sessionId: "b" }, source).resumedContextWindow,
+    ).toBeUndefined();
+    expect(
+      resumeContextConfig({ ...config, model: "other" }, handle, source).resumedContextWindow,
+    ).toBeUndefined();
+  }
+});

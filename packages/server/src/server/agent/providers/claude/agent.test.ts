@@ -748,6 +748,34 @@ describe("ClaudeAgentSession features", () => {
     return { queryFactory, queryMock, launches };
   }
 
+  test.each([
+    [1_000_000, 522500],
+    [200_000, 104500],
+    [undefined, 104500],
+  ] as const)(
+    "uses session capacity %s for Opus compaction at SDK launch",
+    async (capacity, ceiling) => {
+      const mock = createStreamingQueryMock();
+      const session = await new ClaudeAgentClient({
+        logger,
+        queryFactory: mock.queryFactory,
+        resolveBinary: async () => "/test/claude/bin",
+      }).createSession({
+        provider: "claude",
+        cwd: process.cwd(),
+        model: "claude-opus-4-8",
+        resumedContextWindow: capacity,
+        compactionThreshold: 55,
+      });
+      try {
+        await session.startTurn("first");
+        expect(mock.launches[0]?.options.settings).toMatchObject({ autoCompactWindow: ceiling });
+      } finally {
+        await session.close();
+      }
+    },
+  );
+
   function createStreamingQueryMock() {
     const mock = createQueryMock();
     const messages: SDKMessage[] = [];

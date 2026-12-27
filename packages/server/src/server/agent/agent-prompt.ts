@@ -55,6 +55,7 @@ export interface StartAgentRunOptions {
   /** Revalidate the wake before handing off to the provider, including on stale retries. */
   beforeRun?: () => void | Promise<void>;
   /** Put a durable receipt immediately before the provider/command can receive the input. */
+  reviewPublication?: (text: string) => Promise<string>;
   beforeProviderHandoff?: () => Promise<void>;
   markProviderHandoff?: () => void;
   clearProviderHandoff?: () => void;
@@ -311,6 +312,7 @@ async function dispatchAgentRun(
     options?.beforeProviderHandoff,
     options?.markProviderHandoff,
     options?.clearProviderHandoff,
+    options?.reviewPublication,
   );
   try {
     return await startAgentRunWithPluginRecovery(

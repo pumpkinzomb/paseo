@@ -36,6 +36,7 @@ import {
 import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { ensureAgentLoaded, loadAgentHistory } from "./agent/agent-loading.js";
 import { writeUploadedImage } from "./file-upload/index.js";
+import { reviewReferences, recoverLeadHistory } from "./agent/linked-memory.js";
 import { defaultAssistantSelection } from "./default-assistant/index.js";
 import {
   inspectDelegatedWorkspaceFiles,
@@ -1363,6 +1364,14 @@ export class VoiceAssistantWebSocketServer {
       }),
       home: paseoHome,
       memory: () => this.ownerMemory.read(),
+      references: () =>
+        reviewReferences({
+          home: paseoHome,
+          memory: this.ownerMemory,
+          storage: agentStorage,
+          selection: defaultAssistantSelection(agentManager, paseoHome),
+          current: () => this.connectionLifecycle === "accepting",
+        }),
       workspaces: () => this.workspaceRegistry.listAll(),
       warn: () => this.logger.warn("Could not update proactive recommendations"),
     });
@@ -1931,8 +1940,32 @@ export class VoiceAssistantWebSocketServer {
 
   private startMemoryCompactionReview(): void {
     if (this.unsubscribeMemoryCompaction) return;
+    const recover = (only?: string) => {
+      void recoverLeadHistory(
+        {
+          home: this.paseoHome,
+          memory: this.ownerMemory,
+          storage: this.agentStorage,
+          selection: defaultAssistantSelection(this.agentManager, this.paseoHome),
+          coordinatorEnabled: (anchor) => this.proactiveSuggestions.reviewsFor(anchor),
+          current: () => this.connectionLifecycle === "accepting",
+        },
+        only,
+      ).catch(() => this.logger.warn("Could not recover lead memory"));
+    };
+    recover();
     this.unsubscribeMemoryCompaction = this.agentManager.subscribe(
       (change) => {
+        if (
+          change.type === "agent_stream" &&
+          change.event.type === "timeline" &&
+          change.event.item.type === "user_message" &&
+          change.event.item.confirmedPlainUserText &&
+          !change.event.item.source
+        ) {
+          recover(change.agentId);
+          return;
+        }
         if (
           change.type !== "agent_stream" ||
           change.event.type !== "timeline" ||

@@ -5023,7 +5023,7 @@ export const en = {
     followUpUnavailable: "Could not load follow-ups.",
     followUpDirect: "Connect directly as the owner to view this device’s personal briefing.",
     initiativeHint:
-      "Weekly reviews adapt work habits from conversation feedback. The coordinator can check deadlines, blockers and memories and research public information. Runs once at most between 8 am and 8 pm each day on the host. Reviews and optional research helpers use model quota. Turning off follow-ups stops reviews too.",
+      "The coordinator reviews deadlines, blockers and interests from leads with memory enabled. It can research public sources and adapts weekly to feedback. Reviews and research use model quota. Turning off follow-ups stops reviews too.",
     initiativeOn: "Enable coordinator reviews",
     initiativeOff: "Stop coordinator reviews",
     initiativeAt: "Last review requested {{at}}",
@@ -5126,7 +5126,8 @@ export const en = {
     briefing: {
       settings: "Briefing settings",
       review: "Automatic review and weekly reflection",
-      reviewHint: "Review up to once a day and apply feedback weekly. Uses model quota.",
+      reviewHint:
+        "Review deadlines and conversation memories and apply feedback weekly. Uses model quota.",
       proactiveHint: "Get suggestions about upcoming deadlines and blocked work.",
       sources: "Calendar and mail",
       overview: "Include mail and projects in the summary",

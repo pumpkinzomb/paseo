@@ -62,6 +62,43 @@ function eligible(agent: Awaited<ReturnType<AgentStorage["get"]>>) {
     managementRecord(agent)
   );
 }
+// Startup and accepted plain turns use the same active logical room. No
+// remote session gains access to the owner's memory management endpoints.
+export async function recoverLeadHistory(
+  ctx: LocalSearch & {
+    selection: Pick<DefaultAssistantSelection, "memoryAnchors" | "inspectConversationAgentIds">;
+    coordinatorEnabled?: (anchor: string) => Promise<boolean>;
+  },
+  only?: string,
+) {
+  if (!ctx.current() || !(await ctx.memory.read()).enabled) return;
+  const agents = only ? [await ctx.storage.get(only)] : await ctx.storage.listActive();
+  const anchors = await ctx.selection.memoryAnchors();
+  const failures: unknown[] = [];
+  for (const agent of agents) {
+    if (!agent || !eligible(agent)) continue;
+    try {
+      const anchor = anchors.has(agent.id) ? anchors.get(agent.id) : agent.id;
+      if (!anchor || !ctx.current()) continue;
+      const root = anchor === agent.id ? agent : await ctx.storage.get(anchor);
+      if (!root) continue;
+      const personal = root.labels["neko.coordinator"] === "true";
+      if (
+        personal
+          ? !(await ctx.coordinatorEnabled?.(anchor))
+          : agent.labels["neko.coordinator"] === "true"
+      )
+        continue;
+      const ids = await ctx.selection.inspectConversationAgentIds(agent.id);
+      if (ids[0] !== anchor || !ids.includes(agent.id)) continue;
+      const store = personal ? ctx.memory : ctx.memory.forConversation(anchor);
+      await store.recoverHistory(ids, ctx.current);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, "Lead memory recovery incomplete");
+}
 async function collect(ctx: LocalSearch, withOwner: boolean) {
   const { memory, selection, storage } = ctx;
   const [records, anchors] = await Promise.all([storage.listActive(), selection.memoryAnchors()]);
@@ -92,9 +129,36 @@ async function collect(ctx: LocalSearch, withOwner: boolean) {
   }
   return { items, rooms };
 }
+// Keep proactive evidence local and scoped like normal linked recall. Do not copy
+// a lead's notes into the owner's store or treat them as global preferences.
+export async function reviewReferences(ctx: LocalSearch): Promise<Hit[]> {
+  if (!ctx.current() || !(await ctx.memory.read()).enabled) return [];
+  const { items } = await collect(ctx, false);
+  if (!ctx.current() || !(await ctx.memory.read()).enabled) return [];
+  return items.map(({ lead, entry, store }) => ({
+    host: "",
+    lead,
+    key: entry.key,
+    text: entry.text,
+    updatedAt: entry.updatedAt,
+    score: Date.parse(entry.updatedAt),
+    aging: store.isAging(entry),
+  }));
+}
+
 async function ranked(memory: OwnerMemory, items: Candidate[], search: MemoryLookup) {
   const query = search.query;
-  if (search.automatic) items = items.filter((c) => !c.entry.key.startsWith("Topic · "));
+  // Subject notes are weak evidence. Require a direct topic match, never
+  // a match on the generic template, lead name or embedding alone.
+  if (search.automatic)
+    items = items.filter(
+      (c) =>
+        !c.entry.key.startsWith("Topic · ") ||
+        rankMemory(query, [c], (x) => ({
+          text: x.entry.key.slice("Topic · ".length),
+          updated: Date.parse(x.entry.updatedAt),
+        }))[0]?.relevant,
+    );
   items.sort(
     (a, b) =>
       b.entry.updatedAt.localeCompare(a.entry.updatedAt) ||

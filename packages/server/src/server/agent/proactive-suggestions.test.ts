@@ -266,16 +266,23 @@ test("background review is opt-in and deduplicates old memories across restarts 
     f.setMemory(interests("오래된 필름 카메라가 좋아", "새 관찰을 좋아해"));
     await next.check();
     expect(review).toHaveBeenCalledTimes(1);
-    f.advance(11);
+    f.advance(11); // 21:00: new information is eligible even late at night.
     f.setMemory(interests("새로 이사를 준비하고 있어"));
     await next.check();
-    expect(review).toHaveBeenCalledTimes(1);
+    expect(review).toHaveBeenCalledTimes(2);
     f.advance(13);
     await next.check();
     expect(review).toHaveBeenCalledTimes(2);
     f.setMemory(interests("마라톤 준비를 시작했어"));
     await next.check();
-    expect(review).toHaveBeenCalledTimes(2);
+    expect(review).toHaveBeenCalledTimes(3);
+    f.setMemory(interests("다음 여행은 기차로 갈래"));
+    await next.check();
+    expect(review).toHaveBeenCalledTimes(4);
+    f.advance(7 * 24);
+    await next.check();
+    expect(review).toHaveBeenCalledTimes(5);
+    await next.close();
   } finally {
     await removeTempDir(f.home);
   }
@@ -356,6 +363,75 @@ test("distinguishes actionable closeout from retrying cleanup and clears stale b
     expect(review).toHaveBeenCalledTimes(1);
   } finally {
     await f.engine.close();
+    await removeTempDir(f.home);
+  }
+});
+
+test("a legacy offer timer and a silent review do not block a second commitment", async () => {
+  const reviews: string[] = [];
+  const f = await createFixture(async (req) => {
+    await req.reserve();
+    reviews.push(req.title);
+  });
+  try {
+    await writeFile(
+      join(f.home, "proactive-suggestions-v1.json"),
+      JSON.stringify({
+        enabled: true,
+        revision: 1,
+        reviewAnchor: "root",
+        cues: [],
+        dismissed: [],
+        offered: [],
+        current: null,
+        nextOfferAt: tomorrow,
+        reviewedAt: nowDate(),
+      }),
+    );
+    f.advance(13);
+    for (const title of ["내일까지 여행 숙소 예약해야 해", "내일까지 사진 전시 신청해야 해"]) {
+      await f.engine.note(title, { agentId: "root" }, auth);
+      await f.engine.check();
+    }
+    expect(reviews).toEqual(["내일까지 여행 숙소 예약해야 해", "내일까지 사진 전시 신청해야 해"]);
+  } finally {
+    await f.engine.close();
+    await removeTempDir(f.home);
+  }
+});
+
+test("batches notes and suppresses repeat findings and restart bursts without losing new evidence", async () => {
+  const requests: Initiative[] = [];
+  const f = await createFixture(async (req) => {
+    await req.reserve();
+    requests.push(req);
+  });
+  try {
+    await f.engine.configureReview("root", true, 0, auth);
+    f.setMemory(interests(...Array.from({ length: 30 }, (_, i) => "여행 후보 지역 " + i)));
+    await f.engine.check();
+    expect(requests[0]?.topics).toHaveLength(30);
+    const send = requests[0]!.publish!;
+    expect(await send("열차 14시 출발.\n\n열차 14시 출발!")).toBe("열차 14시 출발.");
+    expect(await send("NO_UPDATE")).toBe("");
+    await f.engine.close();
+    const next = f.make();
+    for (let i = 0; i < 8; i++) {
+      f.setMemory(interests("다음에 갈 산 " + i));
+      await next.check();
+    }
+    expect(requests).toHaveLength(3);
+    expect(await requests[1]!.publish!("**열차** 14시 출발!")).toBe("");
+    expect(await requests[2]!.publish!("열차 14시 출발.\n\n열차 15시 출발.")).toBe(
+      "열차 15시 출발.",
+    );
+    f.advance(0.5);
+    await next.check();
+    expect(requests).toHaveLength(4);
+    await next.toggle(false, (await next.state(auth, true)).revision, auth);
+    expect(await requests[3]!.publish!("새 소식")).toBe("");
+    await next.close();
+  } finally {
     await removeTempDir(f.home);
   }
 });

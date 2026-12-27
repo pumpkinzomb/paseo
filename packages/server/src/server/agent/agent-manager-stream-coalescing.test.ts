@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import pino, { type Logger } from "pino";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
+import { ForegroundPromptStart } from "./agent-run-state.js";
 import { AgentManager, type AgentManagerEvent } from "./agent-manager.js";
 import { AGENT_STREAM_COALESCE_DEFAULT_WINDOW_MS } from "./agent-stream-coalescer.js";
 import { limitAgentTimelineItemContent } from "./agent-timeline-content.js";
@@ -1624,6 +1625,44 @@ describe("target coalesced behavior", () => {
     }
   });
 
+  test.each(["combined", ""])(
+    "check-in only publishes the consolidated result (%s)",
+    async (result) => {
+      const harness = createHarness();
+      try {
+        const { agentId, session } = await createManagedSession(harness);
+        const publish = vi.fn(async (_text: string) => result);
+        const start = new ForegroundPromptStart(
+          agentId,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          publish,
+        );
+        const stream = harness.manager.streamAgent(agentId, "review", undefined, start);
+        const first = stream.next();
+        await harness.manager.waitForAgentRunStart(agentId);
+        session.pushEvent(assistant("hello ", "codex", "turn-1"));
+        session.pushEvent(assistant("world", "codex", "turn-1"));
+        session.pushEvent(terminalEvent("turn_completed", "turn-1"));
+        await first;
+        for await (const event of stream)
+          expect(event).not.toMatchObject({ item: { text: "world" } });
+        expect(publish).toHaveBeenCalledWith("hello world");
+        expect(getTimelineItems(await harness.manager.getTimelineRows(agentId))).toEqual(
+          result ? [{ type: "assistant_message", text: result }] : [],
+        );
+        if (!result)
+          expect(harness.manager.getAgent(agentId)?.attention.requiresAttention).toBe(false);
+        expect(harness.manager.isSilentReview(agentId, "turn-1")).toBe(!result);
+        expect(harness.manager.isSilentReview(agentId, "turn-2")).toBe(false);
+      } finally {
+        harness.cleanup();
+      }
+    },
+  );
   test("foreground stream yields coalesced timeline events before terminal events", async () => {
     vi.useFakeTimers();
     const harness = createHarness();

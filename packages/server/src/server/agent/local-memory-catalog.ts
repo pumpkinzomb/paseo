@@ -1,4 +1,4 @@
-import { originalDigest } from "./memory-consolidation.js";
+import { decisionExcerpt, originalDigest } from "./memory-consolidation.js";
 import { containsCredential, credentialLabel } from "./memory-facts.js";
 import {
   ledgerMigration,
@@ -99,7 +99,7 @@ export class LocalMemoryCatalog {
         `SELECT seq_start seq,json_extract(row,'$.timestamp') timestamp,client_message_id id,
         CASE WHEN json_extract(row,'$.item.confirmedPlainUserText')=1
         AND json_extract(row,'$.item.source') IS NULL
-        AND length(json_extract(row,'$.item.text')) BETWEEN 2 AND 240
+        AND length(json_extract(row,'$.item.text')) BETWEEN 2 AND 4096
         THEN json_extract(row,'$.item.text') END text
         FROM timeline_rows INDEXED BY timeline_rows_type WHERE scope_id=? AND retired_by IS NULL
         AND item_type='user_message' AND seq_start>? ORDER BY seq_start LIMIT 64`,
@@ -268,7 +268,12 @@ export class LocalMemoryCatalog {
           )
             return [];
           const item = { agentId, messageId, at, text: row.text };
-          if (proof ? originalDigest(item) !== proof : row.confirmed !== 1) return [];
+          if (proof && originalDigest(item) !== proof) {
+            const excerpt = decisionExcerpt(item.text);
+            if (!excerpt || originalDigest({ ...item, text: excerpt }) !== proof) return [];
+            return [{ ...item, text: excerpt }];
+          }
+          if (!proof && row.confirmed !== 1) return [];
           return [item];
         })
         .sort((a, b) => a.at - b.at),

@@ -523,6 +523,7 @@ export class ForegroundPromptStart {
     readonly beforeProviderHandoff?: () => Promise<void>,
     readonly markProviderHandoff?: () => void,
     readonly clearProviderHandoff?: () => void,
+    readonly reviewPublication?: (text: string) => Promise<string>,
   ) {
     this.started = new Promise<void>((resolve, reject) => {
       this.resolveStarted = resolve;
