@@ -46,6 +46,12 @@ queue starts a separate macOS login-session job. A successful queue response
 only means that job was registered; finish the requesting turn and check
 the job's JSONL status for the exact installed revision.
 
+External deployment runners should use `queue-and-wait TOKEN PLAN_SHA256`.
+It waits on the job status file. During the exchange, even a read-only
+`daemon status` invocation can load the installed app and block registration.
+Wait for the exact completion receipt before invoking the bundled CLI.
+A timeout leaves the job running. Inspect its status before recovery.
+
 The job waits for active turns, pending approvals and workspace terminals
 before requesting normal app quit. A remaining terminal is a preflight
 blocker, not something to leave running through `--keep-terminals` or close

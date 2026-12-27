@@ -416,6 +416,7 @@ const BUILTIN_APPROVAL_MATRIX = {
     "browser_logs",
     "browser_navigate",
     "browser_new_tab",
+    "browser_read_page",
     "browser_reload",
     "browser_resize",
     "browser_screenshot",

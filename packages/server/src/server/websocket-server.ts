@@ -3235,6 +3235,7 @@ export class VoiceAssistantWebSocketServer {
         projectWorkspaceEdit: process.platform === "darwin",
         projectWorkspaceCommand: process.platform === "darwin",
         managedWorkspaceOperations: true,
+        workspaceFilePages: true,
         managedWorkspaceReads: true,
         managedTaskObservation: true,
         managedWorkspaceWrites: process.platform === "darwin",

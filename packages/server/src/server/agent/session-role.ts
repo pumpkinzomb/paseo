@@ -14,6 +14,7 @@ export const toolPolicies = {
   speak: "scoped",
   browser_list_hosts: "scoped",
   browser_list_tabs: "scoped",
+  browser_read_page: "scoped",
   browser_new_tab: "scoped",
   browser_snapshot: "scoped",
   browser_click: "scoped",

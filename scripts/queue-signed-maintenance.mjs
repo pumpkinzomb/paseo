@@ -155,7 +155,26 @@ export async function assertPublishedMain(revision, repository, runGit = exec) {
     throw Error("Publish the verified candidate on local and remote main before deployment");
 }
 
-async function queue(token, digest) {
+// The bundled CLI maps the very runtime being exchanged. Until the native
+// job finishes, observe only complete records in its private status file.
+export async function waitForQueuedResult(readStatus, revision, pause = wait, timeoutMs = 1800000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const lines = (await readStatus()).split("\n").slice(0, -1);
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (event.state === "failed") throw Error(event.message || "Maintenance failed");
+      if (event.state !== "complete") continue;
+      if (event.revision !== revision) throw Error("Unexpected installed revision");
+      return event;
+    }
+    await pause(1000);
+  }
+  throw Error("Installation still unconfirmed. Inspect the queued job without retrying Apply.");
+}
+
+async function queue(token, digest, observe) {
   const { root, home, plan } = await exactPlan(token, digest);
   await assertPublishedMain(
     plan.candidate.revision,
@@ -201,6 +220,9 @@ async function queue(token, digest) {
     { timeout: 15000 },
   );
   report({ state: "queued", statusFile: stdout });
+  if (observe) {
+    report(await waitForQueuedResult(() => fs.readFile(stdout, "utf8"), plan.candidate.revision));
+  }
 }
 
 // launchctl submit can restart a failed process. Claim each job once before
@@ -363,9 +385,9 @@ async function run(token, digest) {
 if (process.argv[1] && path.resolve(process.argv[1]) === source) {
   try {
     const [mode, token, digest] = process.argv.slice(2);
-    if (process.argv.length !== 5 || !["queue", "run"].includes(mode))
-      throw Error("Usage: queue-signed-maintenance.mjs queue TOKEN PLAN_SHA256");
-    if (mode === "queue") await queue(token, digest);
+    if (process.argv.length !== 5 || !["queue", "queue-and-wait", "run"].includes(mode))
+      throw Error("Usage: queue-signed-maintenance.mjs queue|queue-and-wait TOKEN PLAN_SHA256");
+    if (mode !== "run") await queue(token, digest, mode === "queue-and-wait");
     else {
       validateArguments(token, digest);
       const job = path.join(

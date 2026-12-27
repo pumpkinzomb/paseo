@@ -387,7 +387,9 @@ async function executeWorkspaceCommand(
         cleanup();
         resolve({
           output: withGitHint(
-            Buffer.concat(output).toString("utf8"),
+            new TextDecoder("utf-8", { ignoreBOM: true }).decode(Buffer.concat(output), {
+              stream: truncated,
+            }),
             managed && exitCode !== 0,
             socket,
           ),

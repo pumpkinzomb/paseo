@@ -3,11 +3,18 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { PaseoToolDefinition } from "./tools/types.js";
 
 const WIRE_BYTES = 12 * 1024;
-const CHUNK_BYTES = 7 * 1024;
+// The same escaped JSON fragment travels in text and structuredContent.
+// Reserve 1 KiB for both headers, tool name and continuation metadata.
+const CHUNK_BYTES = (WIRE_BYTES - 1024) / 2;
 const ENTRY_BYTES = 512 * 1024;
 const CACHE_BYTES = 4 * 1024 * 1024;
 const ENTRY_COUNT = 32;
-const MAX_AGE_MS = 2 * 60 * 1000;
+const IDLE_MS = 2 * 60 * 1000;
+const MAX_AGE_MS = 10 * 60 * 1000;
+
+export function fitsInlineRead(result: unknown): boolean {
+  return Buffer.byteLength(JSON.stringify(result)) <= WIRE_BYTES;
+}
 export const INLINE_PAGE_TOOL = "read_paseo_result_page";
 
 interface Entry {
@@ -16,6 +23,8 @@ interface Entry {
   chunks: string[];
   bytes: number;
   expiresAt: number;
+  deadline: number;
+  highestPage: number;
 }
 
 export function isInlineOrchestrationRead(tool: PaseoToolDefinition | undefined): boolean {
@@ -70,7 +79,7 @@ export class McpInlineReadPages {
 
   format(caller: string, sourceTool: string, result: CallToolResult): CallToolResult {
     if (result.isError || result.content.some(({ type }) => type !== "text")) return result;
-    if (Buffer.byteLength(JSON.stringify(result)) <= WIRE_BYTES) return result;
+    if (fitsInlineRead(result)) return result;
     const json = JSON.stringify(result.structuredContent ?? result.content);
     const payloadBytes = Buffer.byteLength(json);
     if (payloadBytes > ENTRY_BYTES) {
@@ -88,12 +97,15 @@ export class McpInlineReadPages {
       if (oldest === undefined) break;
       this.remove(oldest);
     }
+    const now = this.now();
     this.entries.set(resultId, {
       caller,
       sourceTool,
       chunks,
       bytes,
-      expiresAt: this.now() + MAX_AGE_MS,
+      expiresAt: now + IDLE_MS,
+      deadline: now + MAX_AGE_MS,
+      highestPage: 1,
     });
     this.bytes += bytes;
     return this.read(caller, resultId, 1, () => true);
@@ -113,6 +125,14 @@ export class McpInlineReadPages {
         "Read page unavailable. Repeat the original read tool with narrower filters.",
       );
     }
+    // Keep progressing readers ahead of abandoned results when the cache fills.
+    // Replays and rejected requests cannot prolong a snapshot.
+    if (page > entry.highestPage) {
+      entry.highestPage = page;
+      entry.expiresAt = Math.min(entry.deadline, this.now() + IDLE_MS);
+      this.entries.delete(resultId);
+      this.entries.set(resultId, entry);
+    }
     const nextPage = page < entry.chunks.length ? page + 1 : undefined;
     const header =
       nextPage === undefined
@@ -128,6 +148,7 @@ export class McpInlineReadPages {
       structuredContent: {
         resultId,
         sourceTool: entry.sourceTool,
+        body: chunk,
         page,
         pageCount: entry.chunks.length,
         ...(nextPage === undefined ? {} : { nextPage }),

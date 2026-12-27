@@ -192,6 +192,7 @@ import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js
 import type { FirstAgentContext } from "../../messages.js";
 import { everyMsToFiveFieldCron } from "@getpaseo/protocol/schedule/cadence";
 import { expandUserPath, isSameOrDescendantPath, resolvePathFromBase } from "../../path-utils.js";
+import { requestTerminalReveal } from "../../../terminal/reveal.js";
 import type { TerminalManager } from "../../../terminal/terminal-manager.js";
 import { encodeTerminalKeyInput } from "@getpaseo/protocol/terminal-key-input";
 import { TerminalInputModeTracker } from "@getpaseo/protocol/terminal-input-mode";
@@ -2842,7 +2843,7 @@ function createToolCatalog(
     "run_reviewed_workspace_command",
     {
       title: "Run a workspace command or manage files on this Mac or a connected Mac",
-      description: `Supply exactly one command or fileAction. To target a registered workspace include projectId and workspaceId together. Add serverId for a connected Mac. Builds and tests share the destination host budget. For explicitly urgent work, prefix a command with NEKO_RUN_NOW=1 to skip the brief queue. Commands accept ${workspaceLimits.commandBytes / 1024} KiB UTF-8. Prefer fileAction create or replace for whole files up to ${workspaceLimits.fileBytes / 1024} KiB UTF-8 in one call. Do not embed file contents in commands. Commands default to ${workspaceLimits.normalMs / 1000} seconds or ${workspaceLimits.heavyMs / 60000} minutes for recognized builds, tests and other heavy work. Optional timeoutMs up to ${workspaceLimits.maximumMs}. Check timedOut and truncated before continuing. Live leads and coordinators run shell commands with the target user's normal terminal file, process and network access. Project-only grants and structured file operations retain workspace boundaries. Other sessions run offline with an isolated home. Check exitCode and inspect the destination before retrying uncertain work. File actions use relative paths: list, read, create, replace, copy, delete or deleteDirectory. For explicitly targeted replace, copy and delete pass expectedSha256 from a fresh read. Use deleteDirectory with recursive true only to remove a requested directory and its contents. For a local owner-selected project include projectTaskId.`,
+      description: `Supply exactly one command or fileAction. To target a registered workspace include projectId and workspaceId together. Add serverId for a connected Mac. Builds and tests share the destination host budget. For explicitly urgent work, prefix a command with NEKO_RUN_NOW=1 to skip the brief queue. Commands accept ${workspaceLimits.commandBytes / 1024} KiB UTF-8. Prefer fileAction create or replace for whole files up to ${workspaceLimits.fileBytes / 1024} KiB UTF-8 in one call. Do not embed file contents in commands. Commands default to ${workspaceLimits.normalMs / 1000} seconds or ${workspaceLimits.heavyMs / 60000} minutes for recognized builds, tests and other heavy work. Optional timeoutMs up to ${workspaceLimits.maximumMs}. Check timedOut and truncated before continuing. Live leads and coordinators run shell commands with the target user's normal terminal file, process and network access. Project-only grants and structured file operations retain workspace boundaries. Other sessions run offline with an isolated home. Check exitCode and inspect the destination before retrying uncertain work. File actions use relative paths: list, read, create, patch, replace, copy, delete or deleteDirectory. In a registered workspace read UTF-8 up to ${workspaceLimits.readBytes / 1048576} MiB using optional 1-based inclusive startLine/endLine and Unicode startColumn. Resume with nextStartLine and nextStartColumn (omit null), keeping endLine and passing expectedSha256 from the first page. List uses zero-based offset; resume with nextOffset. For patch pass the file hash as expectedSha256 plus fileAction path, unique exact before and after (each up to ${workspaceLimits.snippetBytes / 1024} KiB). Edits require files up to ${workspaceLimits.fileBytes / 1024} KiB. For explicitly targeted replace, copy and delete pass expectedSha256 from a fresh read. Use deleteDirectory with recursive true only to remove a requested directory and its contents. For a local owner-selected project include projectTaskId.`,
       inputSchema: z.strictObject({
         command: workspaceCommand.optional(),
         timeoutMs: workspaceTimeout.optional(),
@@ -2870,12 +2871,30 @@ function createToolCatalog(
       },
       context,
     ) => {
+      const write = fileAction?.action !== "read" && fileAction?.action !== "list";
       if (fileAction && timeoutMs !== undefined)
         throw new PaseoToolInputError("Use timeoutMs only with command.");
       if ((command === undefined) === (fileAction === undefined))
         throw new PaseoToolInputError("Provide exactly one of fileAction or command.");
       const current = await access.current();
       if (!current) throw new PaseoToolInputError("An active registered project is required.");
+      // Never reinterpret paths relative to a different folder or an owner-selected task.
+      const currentDirectory = () => {
+        return !serverId &&
+          !projectId &&
+          !workspaceId &&
+          !projectTaskId &&
+          (!write || fileAction?.action === "patch" || expectedSha256) &&
+          current.agent.cwd === current.source.cwd &&
+          !current.agent.session?.currentReviewedOwnerProjectEdit?.()
+          ? current.agent.cwd
+          : undefined;
+      };
+      const implicitCwd = currentDirectory();
+      if (implicitCwd) {
+        projectId = current.source.projectId;
+        workspaceId = current.agent.workspaceId;
+      }
       if (serverId || projectId || workspaceId || expectedSha256) {
         const { agent } = current;
         const { session, workspaceId: origin, id, cwd } = agent;
@@ -2891,13 +2910,14 @@ function createToolCatalog(
           );
         const runTarget = async () => {
           const remote = Boolean(serverId && serverId !== options.serverId);
-          const write = fileAction?.action !== "read" && fileAction?.action !== "list";
+
           if (write && !remote && workspaceId !== origin && !(await canManageSessions()))
             throw new PaseoToolInputError(
               "A live Lead or coordinator is required for cross-workspace writes.",
             );
           const input = {
             serverId: serverId ?? options.serverId ?? "self",
+            implicitCwd,
             projectId,
             workspaceId,
             fileAction,
@@ -2952,7 +2972,7 @@ function createToolCatalog(
         return withCommandProgress(context.notifyProgress, runTarget);
       }
       const runLocal = async () => {
-        if (!canEditWorkspace(current.agent))
+        if (write && !canEditWorkspace(current.agent))
           throw new PaseoToolInputError("Switch to an editing mode first.");
         const { agent: lead, source: target } = current;
         const readScope = () => {
@@ -2994,7 +3014,7 @@ function createToolCatalog(
               latest?.id === lead.id &&
               latest.workspaceId === lead.workspaceId &&
               latest.cwd === lead.cwd &&
-              canEditWorkspace(latest) &&
+              (!write || canEditWorkspace(latest)) &&
               (commandScope
                 ? commandScope === readScope() && commandScope.isCurrentOwner()
                 : !readScope()) &&
@@ -8011,6 +8031,7 @@ function createToolCatalog(
     },
   );
 
+  const canDisplayTerminal = () => Boolean(callerAgentId && access.bound);
   const terminalDestination = {
     serverId: z.string().trim().min(1).optional(),
     workspaceId: z.string().trim().min(1).optional(),
@@ -8079,7 +8100,7 @@ function createToolCatalog(
     {
       title: "Create terminal",
       description:
-        "For a connected host pass serverId and workspaceId together. Create a terminal session for a working directory.",
+        "Create a terminal in the background. When the user needs to see or type in it, set showBeside:true to request the right panel in the current workspace. To reveal an existing terminal pass existingTerminalId with showBeside:true. revealRequested means sent to a subscribed workspace, not confirmed visible. Never recreate a terminal to retry showing it. For remote creation pass serverId and workspaceId together without reveal options.",
       inputSchema: {
         ...terminalDestination,
         cwd: z
@@ -8087,10 +8108,20 @@ function createToolCatalog(
           .optional()
           .describe("Optional working directory. Defaults to your current working directory."),
         name: z.string().optional().describe("Optional terminal name."),
+        showBeside: z.boolean().optional(),
+        existingTerminalId: z.string().trim().min(1).optional(),
       },
-      outputSchema: TerminalSummarySchema.shape,
+      outputSchema: { ...TerminalSummarySchema.shape, revealRequested: z.boolean().optional() },
     },
-    async ({ serverId, workspaceId, cwd, name }, context) => {
+    async ({ serverId, workspaceId, cwd, name, showBeside, existingTerminalId }, context) => {
+      if (existingTerminalId && (!showBeside || cwd !== undefined || name !== undefined))
+        throw new PaseoToolInputError(
+          "Use existingTerminalId with showBeside:true and omit cwd and name.",
+        );
+      if (showBeside && (serverId || workspaceId || !canDisplayTerminal()))
+        throw new PaseoToolInputError(
+          "Request display from the agent in the terminal's own workspace.",
+        );
       if (serverId || workspaceId) {
         if (cwd !== undefined)
           throw new PaseoToolInputError(
@@ -8126,12 +8157,16 @@ function createToolCatalog(
       const resolvedCwd = resolveScopedCwd(cwd, { required: true });
       const localId = await resolveTerminalWorkspaceId(resolvedCwd);
 
-      const terminal = await terminalManager.createTerminal({
-        origin: { source: "agent" },
-        cwd: resolvedCwd,
-        workspaceId: localId,
-        ...(name?.trim() ? { name: name.trim() } : {}),
-      });
+      const terminal = existingTerminalId
+        ? terminalManager.getTerminal(existingTerminalId)
+        : await terminalManager.createTerminal({
+            origin: { source: "agent" },
+            cwd: resolvedCwd,
+            workspaceId: localId,
+            ...(name?.trim() ? { name: name.trim() } : {}),
+          });
+      if (!terminal || (existingTerminalId && terminal.workspaceId !== localId))
+        throw new PaseoToolInputError("Terminal not in the caller workspace.");
 
       return {
         content: [],
@@ -8139,6 +8174,11 @@ function createToolCatalog(
           id: terminal.id,
           name: terminal.name,
           cwd: terminal.cwd,
+          ...(showBeside
+            ? {
+                revealRequested: await requestTerminalReveal(terminalManager, localId, terminal.id),
+              }
+            : {}),
         }),
       };
     },

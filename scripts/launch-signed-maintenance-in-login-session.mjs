@@ -75,7 +75,11 @@ export function completedLoginSessionOutput(text, digest, revision) {
   for (const line of frames) {
     const event = JSON.parse(line);
     if (event?.operation === "waiting-for-user-normal-shutdown") continue;
-    if (event?.ok === false) throw Error("Native maintenance reported failure; inspect the journal, do not retry Apply");
+    if (event?.ok === false) {
+      const conflict = /^Error: Maintenance waits for (?:mapped )?app\/runtime consumers? [0-9,]+$/.test(event.error);
+      const reason = conflict ? event.error : "Native maintenance reported failure";
+      throw Error(reason + ". Inspect the journal, do not retry Apply");
+    }
     return verifyLoginSessionApplyResult(event, digest, revision);
   }
   return null;

@@ -8,6 +8,7 @@ import {
   runSubmittedOnce,
   assertPublishedMain,
   finishQueuedMaintenance,
+  waitForQueuedResult,
   updateBlocker,
 } from "./queue-signed-maintenance.mjs";
 
@@ -138,4 +139,15 @@ test("refreshes the installed app last even when the candidate was already unreg
       fail === "" ? [] : [fail === "-u" ? "unregister-candidate" : "register-installed"],
     );
   }
+});
+
+test("observe a job without invoking the installed CLI during exchange", async () => {
+  const frame = JSON.stringify(ready);
+  const snapshots = ["", '{"state":"waiting"}\n', frame, frame + "\n"];
+  const result = await waitForQueuedResult(async () => snapshots.shift(), "exact", async () => {});
+  assert.deepEqual(result, ready);
+  assert.equal(snapshots.length, 0);
+  await assert.rejects(waitForQueuedResult(async () => frame + "\n", "other"), /revision/);
+  await assert.rejects(waitForQueuedResult(async () => '{"state":"failed"}\n', "exact"), /failed/);
+  await assert.rejects(waitForQueuedResult(async () => "", "exact", undefined, 0), /unconfirmed/);
 });

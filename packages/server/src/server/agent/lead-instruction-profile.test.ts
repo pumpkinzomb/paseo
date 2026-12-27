@@ -212,7 +212,11 @@ describe("lead instruction profile", () => {
 it("upgrades only the known generated delegation instructions on resume", () => {
   const labels = { "paseo.role": "assistant" };
   const current = DEFAULT_ASSISTANT_PROMPT.slice(DEFAULT_ASSISTANT_IDENTITY.length).trimStart();
-  const previous = current
+  const priorNeko = current.replace(
+    "Prefer browser_read_page for one-off public research when available. ",
+    "",
+  );
+  const previous = priorNeko
     .replace("provider and Neko Agent history", "native/Paseo history")
     .replace("Neko Agent’s create_agent", "Paseo create_agent")
     .replaceAll("Neko Agent", "Paseo");
@@ -226,6 +230,7 @@ it("upgrades only the known generated delegation instructions on resume", () => 
       },
       labels,
     );
+  expect(resume(priorNeko).systemPrompt).toBe(resume(current).systemPrompt);
   const updated = resume(previous);
   expect(updated.systemPrompt).toBe(resume(current).systemPrompt);
   expect(updated.systemPrompt?.endsWith(reviewed)).toBe(true);

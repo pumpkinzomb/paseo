@@ -4372,6 +4372,7 @@ export const ar: TranslationResources = {
     coordinatorHint:
       "أنشئ منسقًا أو ثبّت قائدًا موجودًا على هذا الجهاز. تُحفظ المحادثة على مضيف واحد ويمكن ربط قادة من مضيفين آخرين بها.",
     openCoordinatorChat: "الدردشة مع {{name}}",
+    coordinatorUnread: "{{name}}, الرسائل غير المقروءة {{total}}",
     coordinatorName: "اسم المنسق",
     existingLead: "اختيار قائد حالي",
     title: "الوكيل الرئيسي",

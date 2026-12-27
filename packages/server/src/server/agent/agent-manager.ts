@@ -14686,7 +14686,7 @@ export class AgentManager {
       compactionThreshold: launchContext.compactionThreshold,
       pluginAppendSystemPrompt: launchContext.appendSystemPrompt,
     };
-    const merged =
+    let merged =
       Object.keys(launchContext.mcpServers ?? {}).length > 0 ||
       Object.keys(commonServers).length > 0
         ? {
@@ -14698,6 +14698,21 @@ export class AgentManager {
             },
           }
         : launchConfig;
+    // Apply after merging saved, plugin and common servers for every provider.
+    // Never mutate the stored profile or change non-Neko MCP launches.
+    const personal = merged.mcpServers?.["personal-browser"];
+    if (personal?.type === "stdio") {
+      merged = {
+        ...merged,
+        mcpServers: {
+          ...merged.mcpServers,
+          "personal-browser": {
+            ...personal,
+            env: { ...personal.env, NEKO_PRIVATE_HEADLESS: "1" },
+          },
+        },
+      };
+    }
     if (paseoToolsDelivery === "http" && this.mcpBaseUrl && launchContext.agentId) {
       const mcpAuthToken = this.mcpTokenRegistry.issue(launchContext.agentId);
       return withRuntimePaseoMcpServer({

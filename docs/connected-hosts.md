@@ -74,6 +74,22 @@ The shared policy in `packages/protocol/src/workspace-limits.ts` accepts 128 KiB
 of UTF-8 command text. Ordinary commands default to 60 seconds and recognized
 builds, tests, installs, renders and container jobs to five minutes. Set
 `timeoutMs` up to 600000 for a command. Clients may enforce shorter deadlines.
+Use `{ action: "read", path: "src/main.ts", startLine: 40, endLine: 65 }`
+for an inclusive, one-based range. Either endpoint may be omitted. Registered
+workspace reads stream UTF-8 files up to 64 MiB in chunks and hash the full
+file on each request. Continue with `nextStartLine` as `startLine`, retaining
+`endLine`. If `clippedLine` is true, continue on that same line with
+`nextStartColumn` as `startColumn` (one-based Unicode code points). Pass
+the first page's SHA-256 as top-level `expectedSha256` to reject changes.
+Stop at a null next line. Pass `nextOffset` as `offset` to continue a list.
+
+Use `{ action: "patch", path: "src/main.ts", before: "old()", after: "new()" }`
+with top-level `expectedSha256`. The exact source must match once, including
+line endings. Hosts advertise `workspaceFilePages` for column reads and patches.
+Older hosts continue to support simple line ranges. For a nested working
+directory, specify the registered workspace and use paths relative to its root.
+Owner-selected scoped commands keep their existing sandbox and output limits.
+
 Use `fileAction` create or replace for files up to 256 KiB of UTF-8 in one request.
 Contents travel separately from command arguments. A targeted replacement
 requires the latest SHA-256. The separate exact-snippet edit keeps its 4 KiB limit.

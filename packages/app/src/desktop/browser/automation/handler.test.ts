@@ -500,6 +500,30 @@ describe("mountBrowserAutomationHandler", () => {
     }
   });
 
+  test("reveals an existing terminal on the right without duplicating it or opening a browser", async () => {
+    const { revealTerminalBeside } = await import("@/workspace-tabs/reveal-terminal");
+    const workspaceKey = buildWorkspaceTabPersistenceKey({
+      serverId: "server-1",
+      workspaceId: "wks_workspace_a",
+    })!;
+    const layout = useWorkspaceLayoutStore.getState();
+    layout.openTab({ workspaceKey, target: { kind: "draft", draftId: "chat" }, intent: "reveal" });
+    layout.openTab({
+      workspaceKey,
+      target: { kind: "terminal", terminalId: "t1" },
+      intent: "reveal",
+    });
+    expect(revealTerminalBeside("server-1", "wrong", "t1")).toBe(false);
+    for (const id of ["t1", "t1", "t2"])
+      expect(revealTerminalBeside("server-1", "wks_workspace_a", id)).toBe(true);
+    const terminals = layout
+      .getWorkspaceTabs(workspaceKey)
+      .filter((t) => t.target.kind === "terminal");
+    expect(terminals).toHaveLength(2);
+    for (const tab of terminals)
+      expect(layout.getTabDestination(workspaceKey, tab.tabId)).toMatchObject({ host: "explorer" });
+  });
+
   test("browser_new_tab creates a workspace browser tab without stealing focus", async () => {
     const browser = new BrowserAutomationHandlerHarness();
     const workspaceKey = buildWorkspaceTabPersistenceKey({

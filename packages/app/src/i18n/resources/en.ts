@@ -5190,6 +5190,7 @@ export const en = {
     coordinatorHint:
       "Choose an existing coordinator to continue the same conversation and memory, or create a separate one on a host.",
     openCoordinatorChat: "Chat with {{name}}",
+    coordinatorUnread: "{{name}}, Unread messages: {{total}}",
     coordinatorName: "Coordinator name",
     existingLead: "Choose an existing lead",
     managedLoginRequired:

@@ -13,7 +13,7 @@ interface Sample {
   swapOutMiBps: number | null;
   freeDiskGiB: number | null;
 }
-type Kind = "build" | "test" | "dependencies" | "container" | "render";
+type Kind = "build" | "test" | "dependencies" | "container" | "render" | "research";
 const unknown: Sample = {
   cpuPercent: null,
   memoryPressure: null,
@@ -245,7 +245,7 @@ export class HostWorkload {
           this.delayed++;
           signal?.addEventListener("abort", abort, { once: true });
           // The connected command RPC has 45s total, including a 30s child process.
-          timer = setTimeout(() => ticket.start(true), this.waitMs);
+          if (kind !== "research") timer = setTimeout(() => ticket.start(true), this.waitMs);
         }
       },
     );

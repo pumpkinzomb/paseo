@@ -86,7 +86,7 @@ export function createPaseoMcpServer(
       {
         title: "Read next inline result page",
         description:
-          "Continue an oversized Neko Agent read for this agent. Use the resultId and nextPage returned by the tool. No filesystem access.",
+          "Continue an oversized Neko Agent read for this agent. Use resultId and nextPage. Concatenate structuredContent.body fragments in page order without separators to reconstruct the JSON. Text contains the same fragment after the header. No filesystem access.",
         inputSchema: schema as StandardSchemaWithJSON,
       },
       async (args: unknown) => {

@@ -111,6 +111,28 @@ async function connectedLead(coordinator = false) {
   return { a, b, mcp, serverId, remote, destination, lead };
 }
 
+test("lead requests a right panel for the same terminal without a subscribed view", async () => {
+  const { mcp } = await connectedLead();
+  const create = (args: Record<string, unknown>) =>
+    mcp.callTool({ name: "create_terminal", arguments: args });
+  const created = await create({ name: "beside", showBeside: true });
+  expect(created.structuredContent, JSON.stringify(created)).toMatchObject({
+    id: expect.any(String),
+    revealRequested: false,
+  });
+  const id = created.structuredContent!.id;
+  try {
+    const reused = await create({ existingTerminalId: id, showBeside: true });
+    expect(reused.structuredContent, JSON.stringify(reused)).toMatchObject({
+      id,
+      revealRequested: false,
+    });
+    expect((await create({ existingTerminalId: "missing", showBeside: true })).isError).toBe(true);
+  } finally {
+    await mcp.callTool({ name: "kill_terminal", arguments: { terminalId: id } });
+  }
+});
+
 test("an unrelated lead operates a real terminal only in the selected connected workspace", async () => {
   const { a, b, mcp, remote, serverId, lead } = await connectedLead();
   const target = { serverId, workspaceId: remote.id };

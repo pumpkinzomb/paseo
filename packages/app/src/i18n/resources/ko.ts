@@ -5092,6 +5092,7 @@ export const ko: TranslationResources = {
     coordinatorHint:
       "같은 대화와 기억을 이어가려면 기존 코디네이터를 선택하세요. 따로 쓰려면 원하는 호스트에서 새로 만드세요.",
     openCoordinatorChat: "{{name}}와 대화하기",
+    coordinatorUnread: "{{name}}, 읽지 않은 메시지 {{total}}개",
     coordinatorName: "코디네이터 이름",
     existingLead: "기존 리드 선택",
     managedLoginRequired:

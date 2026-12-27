@@ -607,7 +607,7 @@ test.skipIf(process.platform !== "darwin")(
         workspaceId: "dest",
         ...input,
       });
-    const action = (fileAction: Record<string, string>, expectedSha256?: string) =>
+    const action = (fileAction: Record<string, string | number>, expectedSha256?: string) =>
       invoke({ fileAction, ...(expectedSha256 ? { expectedSha256 } : {}) });
     for (const [provider, mode] of [
       ["claude", "default"],
@@ -619,7 +619,11 @@ test.skipIf(process.platform !== "darwin")(
       agent.currentModeId = mode;
       const path = provider + ".ts";
       const file = join(root, "dest", path);
-      await action({ action: "create", path, text: "one" });
+      await action({ action: "create", path, text: "one\r\ntwo\r\nthree" });
+      expect(
+        (await action({ action: "read", path: "./" + path, startLine: 2, endLine: 2 }))
+          .structuredContent,
+      ).toMatchObject({ result: { text: "two", startLine: 2, nextStartLine: null } });
       const read = async () =>
         (
           (await action({ action: "read", path })).structuredContent as {
@@ -650,9 +654,39 @@ test.skipIf(process.platform !== "darwin")(
     expect((await invoke({ command })).structuredContent).toMatchObject({ exitCode: 0 });
     grants.dest = true;
     agent.provider = "codex";
+    await writeFile(join(agent.cwd, "local.txt"), "one\ntwo\nthree");
+    const local = (fileAction: Record<string, unknown>) =>
+      catalog.executeTool("run_reviewed_workspace_command", { fileAction });
+    const localPage = (await local({ action: "read", path: "local.txt" })).structuredContent as {
+      result: { sha256: string };
+    };
+    const localPatch = () =>
+      catalog.executeTool("run_reviewed_workspace_command", {
+        fileAction: { action: "patch", path: "local.txt", before: "three", after: "done" },
+        expectedSha256: localPage.result.sha256,
+      });
+    await localPatch();
+    expect(await readFile(join(agent.cwd, "local.txt"), "utf8")).toBe("one\ntwo\ndone");
+    agent.currentModeId = "read-only";
+    expect(
+      (await local({ action: "read", path: "local.txt", startLine: 2, endLine: 2 }))
+        .structuredContent,
+    ).toMatchObject({ exitCode: 0, output: "two\n" });
+    expect((await local({ action: "list", path: "./" })).structuredContent).toMatchObject({
+      exitCode: 0,
+      output: "local.txt\n",
+    });
+    await expect(local({ action: "delete", path: "local.txt" })).rejects.toThrow();
+    await expect(
+      action({ action: "read", path: "codex.ts.copy", startLine: 3, endLine: 2 }),
+    ).rejects.toThrow();
     for (const mode of ["plan", "read-only", "ask"]) {
       agent.currentModeId = mode;
       await expect(invoke({ command })).rejects.toThrow();
+      expect(
+        (await action({ action: "read", path: "codex.ts.copy", endLine: 1 })).structuredContent,
+      ).toMatchObject({ result: { text: "two" } });
+      await expect(action({ action: "create", path: "no.txt", text: "no" })).rejects.toThrow();
     }
     agent.currentModeId = "auto-review";
     agent.session = { currentReviewedOwnerProjectEdit: () => ({}) };
@@ -703,7 +737,23 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
   const fetchAgent = vi.fn(async () => ({ agent: remote }));
   const listProviderModels = vi.fn(async () => ({ models: [{ id: "new" }] }));
   const respondToPermissionAndWait = vi.fn(async () => undefined);
+  const inspectLinkedWorkspaceFiles = vi.fn(async () => ({
+    ...target,
+    result: {
+      kind: "read",
+      relativePath: "file",
+      text: "legacy",
+      startLine: 2,
+      clippedLine: false,
+      nextStartLine: null,
+      sha256: "a".repeat(64),
+    },
+  }));
+  const editLinkedWorkspaceFile = vi.fn();
   const client = {
+    inspectLinkedWorkspaceFiles,
+    editLinkedWorkspaceFile,
+
     respondToPermissionAndWait,
     switchAgentProvider,
     fetchAgent,
@@ -753,6 +803,28 @@ test("protected remote writes follow the live coordinator, Lead and worker roles
     managedSession: true,
     command: "pwd",
   });
+  const legacy = (fileAction: Record<string, unknown>) =>
+    catalog.executeTool("run_reviewed_workspace_command", {
+      ...target,
+      serverId: "mini",
+      fileAction,
+      expectedSha256: "a".repeat(64),
+    });
+  expect(
+    (await legacy({ action: "read", path: "file", startLine: 2 })).structuredContent,
+  ).toMatchObject({ result: { text: "legacy" } });
+  expect(inspectLinkedWorkspaceFiles).toHaveBeenCalledWith({
+    ...target,
+    query: { kind: "read", relativePath: "file", startLine: 2 },
+  });
+  await expect(legacy({ action: "read", path: "file", startColumn: 3 })).rejects.toThrow(
+    /Update the connected host/,
+  );
+  await expect(
+    legacy({ action: "patch", path: "file", before: "old", after: "new" }),
+  ).rejects.toThrow(/Update the connected host/);
+  expect(inspectLinkedWorkspaceFiles).toHaveBeenCalledTimes(1);
+  expect(editLinkedWorkspaceFile).not.toHaveBeenCalled();
   const handoff = (tool: string) =>
     catalog.executeTool(tool, {
       serverId: "mini",

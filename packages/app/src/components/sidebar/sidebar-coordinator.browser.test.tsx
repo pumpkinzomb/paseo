@@ -1,3 +1,4 @@
+import { noteReply, useCoordinatorInbox } from "@/default-assistant/coordinator-unread";
 import React, { type ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -1014,4 +1015,19 @@ it("allows pairing a missing host without creating a local duplicate", async () 
   expect(add).toHaveBeenCalledOnce();
   expect(state.saved).toBeNull();
   expect(state.updateAgent).not.toHaveBeenCalled();
+});
+
+it("shows unread replies beside the name independently of briefing issues", async () => {
+  const room = JSON.parse(pin);
+  noteReply(room, "second", "one");
+  noteReply(room, "second", "two");
+  try {
+    mount();
+    const badge = await screen.findByTestId("coordinator-unread");
+    expect(badge.textContent).toBe("2");
+    expect(screen.getByTestId("sidebar-coordinator").contains(badge)).toBe(true);
+    expect(screen.getByTestId("coordinator-brief-button").contains(badge)).toBe(false);
+  } finally {
+    useCoordinatorInbox.setState({ rooms: {} });
+  }
 });

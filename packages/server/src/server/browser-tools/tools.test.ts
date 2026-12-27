@@ -1,3 +1,4 @@
+import { readPublicPage } from "./public-page.js";
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
 import type { BrowserToolsExecuteInput } from "./broker.js";
@@ -624,6 +625,7 @@ describe("registerBrowserTools", () => {
     expect(harness.toolNames()).toEqual([
       "browser_list_hosts",
       "browser_list_tabs",
+      "browser_read_page",
       "browser_new_tab",
       "browser_snapshot",
       "browser_click",
@@ -755,6 +757,7 @@ describe("registerBrowserTools", () => {
 
     expect(harness.broker.calls).toEqual([
       {
+        agentBrowserIsolation: true,
         agentId: "agent-1",
         cwd: "/repo",
         workspaceId: "wks_workspace_a",
@@ -954,10 +957,10 @@ describe("registerBrowserTools", () => {
       true,
     ]);
   });
-  test("keeps the workspace default for clients without agent preference and isolates explicit agent tabs", async () => {
+  test("defaults new agent tabs to hidden even without a profile preference", async () => {
     const h = new BrowserToolHarness();
     await h.execute("browser_new_tab", { url: "https://example.com" });
-    expect(h.broker.calls[0]?.agentBrowserIsolation).toBeUndefined();
+    expect(h.broker.calls[0]?.agentBrowserIsolation).toBe(true);
     await h.execute("browser_new_tab", { url: "https://example.com", profile: "agent" });
     expect(h.broker.calls[1]?.agentBrowserIsolation).toBe(true);
     const denied = await h.execute("browser_snapshot", {
@@ -1318,4 +1321,76 @@ describe("registerBrowserTools", () => {
       });
     }
   });
+});
+
+describe("background public reading", () => {
+  const scope = { agentId: "agent-1", workspaceId: "wks_workspace_a" };
+  const url = "https://1.1.1.1/";
+  test("returns bounded text without opening a browser", async () => {
+    const broker = new FakeBrowserBroker();
+    const page = await readPublicPage(url, { ...scope, broker }, async () => "한".repeat(12500));
+    expect(page).toEqual({ engine: "obscura", text: "한".repeat(12000), truncated: true });
+    expect(broker.calls).toEqual([]);
+  });
+  test.each([
+    "http://127.1",
+    "http://[::1]",
+    "http://192.168.1.1",
+    "http://169.254.169.254",
+    "https://example.local",
+    "https://user:pass@1.1.1.1",
+    "https://1.1.1.1/?token=secret",
+  ])("rejects %s before either engine", async (input) => {
+    const harness = new BrowserToolHarness(undefined, "agent-1", true);
+    expect((await harness.execute("browser_read_page", { url: input })).isError).toBe(true);
+    expect(harness.broker.calls).toEqual([]);
+  });
+  test("never retries a denial or cancellation in another browser", async () => {
+    const broker = new FakeBrowserBroker();
+    const c = new AbortController();
+    await expect(
+      readPublicPage(url, { ...scope, broker }, async () => {
+        throw new Error("denied");
+      }),
+    ).rejects.toThrow("denied");
+    await expect(
+      readPublicPage(url, { ...scope, broker, signal: c.signal }, async () => {
+        c.abort();
+        return "";
+      }),
+    ).rejects.toThrow();
+    expect(broker.calls).toEqual([]);
+  });
+  test("does not inspect or close shared tabs", async () => {
+    const broker = new FakeBrowserBroker(newTabPayload());
+    await expect(readPublicPage(url, { ...scope, broker }, async () => undefined)).rejects.toThrow(
+      "isolated",
+    );
+    expect(broker.calls).toHaveLength(1);
+  });
+  test.each([true, false])(
+    "closes only its isolated fallback tab even if snapshot fails (success=%s)",
+    async (success) => {
+      const browserId = "agent-browser-" + BROWSER_ID;
+      const calls: BrowserToolsExecuteInput[] = [];
+      const broker = {
+        async execute(input: BrowserToolsExecuteInput): Promise<BrowserToolsResponsePayload> {
+          calls.push(input);
+          if (input.command.command === "close_tab")
+            return { requestId: "close", ok: true, result: { command: "close_tab", browserId } };
+          if (input.command.command === "snapshot" && !success) throw new Error("snapshot failed");
+          const result = input.command.command === "new_tab" ? newTabPayload() : snapshotPayload();
+          if (result.result.command === "new_tab" || result.result.command === "snapshot")
+            result.result.browserId = browserId;
+          return result;
+        },
+      };
+      const page = readPublicPage(url, { ...scope, broker }, async () => "");
+      if (success) await expect(page).resolves.toMatchObject({ engine: "chromium" });
+      else await expect(page).rejects.toThrow("snapshot failed");
+      expect(calls.map((c) => c.command.command)).toEqual(["new_tab", "snapshot", "close_tab"]);
+      for (const c of calls) expect(c).toMatchObject({ ...scope, agentBrowserIsolation: true });
+      expect(calls[2]?.command.args).toEqual({ browserId });
+    },
+  );
 });

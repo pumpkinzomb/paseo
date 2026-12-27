@@ -1,3 +1,9 @@
+import {
+  noteReply,
+  markCoordinatorRead,
+  useCoordinatorInbox,
+  unreadCount,
+} from "@/default-assistant/coordinator-unread";
 import { QueryClient } from "@tanstack/react-query";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -451,4 +457,54 @@ describe("desktop coordinator replies", () => {
     ).toBe(false);
     expect(recorder.sent).toHaveLength(0);
   });
+});
+
+it("counts actual unseen coordinator turns even with banners muted, across a handoff", () => {
+  useCoordinatorInbox.setState({ rooms: {} });
+  const room = { serverId: "home", agentId: "anchor" };
+  const params = {
+    ...makeAgentAttentionParams("finished"),
+    replyTurnId: "one",
+    shouldNotify: false,
+  };
+  const active = params.agentId;
+  const recorder = createNotificationRecorder();
+  const input = {
+    serverId: room.serverId,
+    params,
+    session: undefined,
+    isActivelyVisible: false,
+    coordinator: {
+      name: "Nova",
+      anchor: room.agentId,
+      agentId: active,
+      enabled: false,
+      onUnread: (id: string) => noteReply(room, active, id),
+    },
+    preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+    attentionNotified: new Map<string, number>(),
+    sendNotification: recorder.sendNotification,
+  };
+  const count = () => unreadCount(useCoordinatorInbox.getState(), room);
+  deliverAgentAttentionOsNotification({ ...input, params: { ...params, replyTurnId: undefined } });
+  expect(count()).toBe(0);
+  deliverAgentAttentionOsNotification(input);
+  deliverAgentAttentionOsNotification(input);
+  deliverAgentAttentionOsNotification({ ...input, params: { ...params, replyTurnId: "two" } });
+  expect(count()).toBe(2);
+  expect(recorder.sent).toEqual([]);
+  markCoordinatorRead("other", active);
+  markCoordinatorRead("home", "another-agent");
+  expect(count()).toBe(2);
+  markCoordinatorRead("home", active);
+  expect(count()).toBe(0);
+  deliverAgentAttentionOsNotification(input);
+  expect(count()).toBe(0);
+  deliverAgentAttentionOsNotification({
+    ...input,
+    isActivelyVisible: true,
+    session: { focusedAgentId: "anchor" } as import("@/stores/session-store").SessionState,
+    params: { ...params, replyTurnId: "three" },
+  });
+  expect(count()).toBe(0);
 });

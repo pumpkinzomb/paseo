@@ -1190,6 +1190,14 @@ describe("browser MCP tools", () => {
         name: "list_agents",
         arguments: {},
       });
+      const isolated = await client.callTool({
+        name: "browser_new_tab",
+        arguments: { url: "https://example.test/" },
+      });
+      expect(isolated.structuredContent).toMatchObject({
+        ok: false,
+        error: { code: "browser_unsupported" },
+      });
 
       expect(broker.calls).toEqual([
         {
@@ -9154,6 +9162,55 @@ describe("provider MCP tools", () => {
         },
       ],
     });
+  });
+
+  it("reassembles paged model results through MCP using structuredContent alone", async () => {
+    const { agentManager, agentStorage } = createTestDeps();
+    const stub = createProviderSnapshotManagerStub();
+    const models = Array.from({ length: 160 }, (_, i) => ({
+      provider: "codex" as const,
+      id: "model-" + i,
+      label: "테스트 🐈".repeat(8),
+    }));
+    stub.listRegisteredProviderIds.mockReturnValue(["codex"]);
+    stub.listModels.mockResolvedValue(models);
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: stub.manager,
+      callerAgentId: "agent-1",
+      agentCallerBound: true,
+      logger,
+    });
+    const client = await connectInMemoryMcpClient(server);
+    try {
+      let response = await client.callTool({
+        name: "list_models",
+        arguments: { provider: "codex" },
+      });
+      let json = "";
+      for (let i = 1; i <= 30; i++) {
+        expect(response.isError).not.toBe(true);
+        const page = response.structuredContent as Record<string, unknown>;
+        expect(page.page).toBe(i);
+        expect(page.sourceTool).toBe("list_models");
+        expect(typeof page.body).toBe("string");
+        json += page.body;
+        if (!page.nextPage) {
+          expect(i).toBeGreaterThan(2);
+          break;
+        }
+        response = await client.callTool({
+          name: "read_paseo_result_page",
+          arguments: { resultId: page.resultId, page: page.nextPage },
+        });
+      }
+      expect(JSON.parse(json)).toEqual({ provider: "codex", models });
+      expect(stub.listModels).toHaveBeenCalledTimes(1);
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 
   it("rejects disabled providers without fetching models", async () => {

@@ -4360,6 +4360,7 @@ export const ptBR: TranslationResources = {
     coordinatorHint:
       "Crie um coordenador ou fixe um líder existente neste dispositivo. A conversa fica em um host e pode incluir líderes vinculados de outros hosts.",
     openCoordinatorChat: "Conversar com {{name}}",
+    coordinatorUnread: "{{name}}, Mensagens não lidas: {{total}}",
     coordinatorName: "Nome do coordenador",
     existingLead: "Escolher líder existente",
     title: "Agente principal",

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const workspaceLimits = {
   commandBytes: 128 * 1024,
+  readBytes: 64 * 1024 * 1024,
   fileBytes: 256 * 1024,
   snippetBytes: 4096,
   pathBytes: 512,

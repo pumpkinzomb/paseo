@@ -1,3 +1,4 @@
+import { revealTerminalBeside } from "@/workspace-tabs/reveal-terminal";
 import { checkoutDiffSnapshot, type CheckoutDiffSnapshot } from "@/git/diff-snapshot";
 import type { DiffState } from "@getpaseo/client";
 import type { OwnedSubscription } from "@getpaseo/client";
@@ -500,6 +501,16 @@ function applyTerminalsChanged(input: {
       terminals: matchingTerminals,
       requestId: current?.requestId ?? `terminals-changed-${Date.now()}`,
     }));
+    const { revealBesideId, workspaceId, requestId } = input.message.payload;
+    if (
+      !requestId &&
+      route.workspaceId &&
+      (workspaceId === undefined || workspaceId === route.workspaceId) &&
+      revealBesideId &&
+      matchingTerminals.some((t) => t.id === revealBesideId)
+    ) {
+      revealTerminalBeside(input.serverId, route.workspaceId, revealBesideId);
+    }
   }
 }
 

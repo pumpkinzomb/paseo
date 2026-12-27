@@ -13,7 +13,7 @@ import type { ProjectRegistry, WorkspaceRegistry } from "../../workspace-registr
 
 type Query = z.output<typeof DelegatedWorkspaceFilesQuerySchema>;
 type Result = z.output<typeof DelegatedWorkspaceFilesResultSchema>;
-const maxTextBytes = workspaceLimits.fileBytes;
+
 const maxDirectoryEntries = workspaceLimits.directoryEntries;
 // Bound the encoded MCP reply as well as the disk read.
 const maxReplyBytes = workspaceLimits.pageEncodedBytes;
@@ -43,11 +43,57 @@ async function pathChain(root: string, parts: string[]) {
   return { path, identity, info: identity.at(-1)! };
 }
 
+// Keep at most one page plus lookahead. Hash the entire file so a cursor or an
+// edit can never silently continue against another revision.
+function pageWindow(startLine: number, startColumn: number) {
+  let skipLines = startLine - 1;
+  let skipChars = startColumn - 1;
+  let text = "";
+  const capacity = maxReplyBytes * 2 + 4;
+  return {
+    append(chunk: string) {
+      if (text.length >= capacity) return;
+      let index = 0;
+      while (skipLines) {
+        const next = chunk.indexOf("\n", index);
+        if (next === -1) return;
+        index = next + 1;
+        skipLines--;
+      }
+      while (skipChars && index < chunk.length) {
+        if (chunk[index] === "\n" || chunk[index] === "\r")
+          throw Error("The column exceeds the line length.");
+        index += chunk.codePointAt(index)! > 0xffff ? 2 : 1;
+        skipChars--;
+      }
+      text += chunk.slice(index, index + capacity - text.length);
+    },
+    result() {
+      if (skipChars) throw Error("The column exceeds the line length.");
+      return text;
+    },
+  };
+}
+
+function decodeChunk(decoder: TextDecoder, chunk?: Uint8Array) {
+  try {
+    const text = decoder.decode(chunk, { stream: chunk !== undefined });
+    if (!containsBinaryControls(text)) return text;
+  } catch {
+    // Invalid or incomplete UTF-8.
+  }
+  throw Error("Only UTF-8 text files are readable.");
+}
+
 async function readText(
   path: string,
   info: FileStat,
   assertStable: () => Promise<void>,
+  query: Extract<Query, { kind: "read" }>,
+  signal: AbortSignal,
 ): Promise<{ text: string; sha256: string }> {
+  const maxTextBytes =
+    query.startColumn === undefined ? workspaceLimits.fileBytes : workspaceLimits.readBytes;
   if (!info.isFile() || info.nlink !== 1 || info.size > maxTextBytes)
     throw Error(`Only regular text files up to ${maxTextBytes / 1024} KiB are readable.`);
   if (!constants.O_NOFOLLOW || !constants.O_NONBLOCK)
@@ -58,13 +104,26 @@ async function readText(
     if (!same(info, before) || !before.isFile() || before.nlink !== 1 || before.size > maxTextBytes)
       throw Error("The file changed during inspection.");
     await assertStable();
-    const bytes = Buffer.alloc(before.size + 1);
+    const bytes = Buffer.alloc(Math.min(before.size + 1, 64 * 1024));
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const hash = createHash("sha256");
+    const window = pageWindow(query.startLine, query.startColumn ?? 1);
     let length = 0;
-    while (length < bytes.length) {
-      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+    while (length <= before.size) {
+      signal.throwIfAborted();
+      const { bytesRead } = await file.read(
+        bytes,
+        0,
+        Math.min(bytes.length, before.size + 1 - length),
+        null,
+      );
       if (!bytesRead) break;
+      const chunk = bytes.subarray(0, bytesRead);
+      hash.update(chunk);
+      window.append(decodeChunk(decoder, chunk));
       length += bytesRead;
     }
+    window.append(decodeChunk(decoder));
     const after = await file.stat();
     if (
       !same(before, after) ||
@@ -75,14 +134,7 @@ async function readText(
       after.ctimeMs !== before.ctimeMs
     )
       throw Error("The file changed during inspection.");
-    let text: string;
-    try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
-    } catch {
-      throw Error("Only UTF-8 text files are readable.");
-    }
-    if (containsBinaryControls(text)) throw Error("Only UTF-8 text files are readable.");
-    return { text, sha256: createHash("sha256").update(bytes.subarray(0, length)).digest("hex") };
+    return { text: window.result(), sha256: hash.digest("hex") };
   } finally {
     await file.close();
   }
@@ -94,16 +146,15 @@ function textPage(
   startLine: number,
 ): Result {
   const lines = text.split(/\r?\n/u);
-  const start = startLine - 1;
-  let end = start;
+  let end = 0;
   let clippedLine = false;
   let excerpt = "";
   let size = 0;
-  while (end < lines.length && end < start + workspaceLimits.pageLines) {
+  while (end < lines.length && end < workspaceLimits.pageLines) {
     const line = lines[end]!;
-    const length = encodedBytes(line) + (end === start ? 0 : 2);
+    const length = encodedBytes(line) + (end === 0 ? 0 : 2);
     if (size + length > maxReplyBytes) {
-      if (end !== start) break;
+      if (end !== 0) break;
       // Never split a UTF-8 code point; continue at the next line.
       for (const char of line) {
         const cost = encodedBytes(char);
@@ -115,7 +166,7 @@ function textPage(
       end++;
       break;
     }
-    excerpt += (end === start ? "" : "\n") + line;
+    excerpt += (end === 0 ? "" : "\n") + line;
     size += length;
     end++;
   }
@@ -125,7 +176,7 @@ function textPage(
     startLine,
     text: excerpt,
     sha256,
-    nextStartLine: end < lines.length ? end + 1 : null,
+    nextStartLine: end < lines.length ? startLine + end : null,
     clippedLine,
   };
 }
@@ -241,7 +292,7 @@ export async function inspectDelegatedWorkspaceFiles(
     let result: Result;
     if (query.kind === "read") {
       result = textPage(
-        await readText(chain.path, chain.info, assertStable),
+        await readText(chain.path, chain.info, assertStable, query, deps.signal),
         relativePath,
         query.startLine,
       );

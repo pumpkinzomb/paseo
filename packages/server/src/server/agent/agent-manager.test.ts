@@ -5143,6 +5143,7 @@ test("common MCP wins by name at launch without replacing other or saved servers
   const workdir = mkdtempSync(join(tmpdir(), "agent-common-mcp-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
   const savedServers = {
+    "personal-browser": { type: "stdio", command: "node", env: { CUSTOM: "preserved" } },
     shared: { type: "stdio", command: "agent-local" },
     local: { type: "stdio", command: "agent-only" },
   } as const;
@@ -5192,7 +5193,13 @@ test("common MCP wins by name at launch without replacing other or saved servers
         ...savedServers,
         pluginOnly: { type: "stdio", command: "plugin-only" },
         ...commonMcpServers,
+        "personal-browser": {
+          type: "stdio",
+          command: "node",
+          env: { CUSTOM: "preserved", NEKO_PRIVATE_HEADLESS: "1" },
+        },
       });
+      expect(savedServers["personal-browser"].env).toEqual({ CUSTOM: "preserved" });
       expect(agent.config.mcpServers).toEqual(savedServers);
       expect((await storage.get(agent.id))?.config?.mcpServers).toEqual(savedServers);
     }

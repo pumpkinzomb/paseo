@@ -115,7 +115,14 @@ interface AttentionInput {
     timestamp: string;
     notification?: AgentAttentionNotificationPayload;
   };
-  coordinator?: { agentId: string; name: string; enabled: boolean };
+  coordinator?: {
+    agentId: string;
+    name: string;
+    enabled: boolean;
+    anchor?: string;
+    desktop?: boolean;
+    onUnread?: (turn: string) => boolean;
+  };
   appState?: string;
   isActivelyVisible?: boolean;
   session: SessionState | undefined;
@@ -159,19 +166,33 @@ function resolveAttention(input: AttentionInput) {
   });
 }
 
-export function deliverAgentAttentionOsNotification(input: AttentionInput): boolean {
-  const coordinator =
-    input.params.reason === "finished" && input.coordinator?.agentId === input.params.agentId
-      ? input.coordinator
-      : undefined;
+function recordUnseenReply(input: AttentionInput, coordinator: AttentionInput["coordinator"]) {
   const attentionFocusedAgentId = input.session?.focusedAgentId ?? null;
   const isActivelyVisible =
     input.isActivelyVisible ?? getIsAppActivelyVisible(input.appState ?? "active");
-  const isAwayFromAgent = !isActivelyVisible || attentionFocusedAgentId !== input.params.agentId;
-  if (!isAwayFromAgent) {
-    return false;
-  }
+  const isAwayFromAgent =
+    !isActivelyVisible ||
+    (attentionFocusedAgentId !== input.params.agentId &&
+      (!coordinator?.anchor || attentionFocusedAgentId !== coordinator.anchor));
+  if (!isAwayFromAgent) return false;
 
+  if (
+    coordinator &&
+    input.params.replyTurnId &&
+    input.params.notification?.data.workspaceId &&
+    coordinator.onUnread?.(input.params.replyTurnId) === false
+  )
+    return false;
+  return true;
+}
+
+export function deliverAgentAttentionOsNotification(input: AttentionInput): boolean {
+  let coordinator =
+    input.params.reason === "finished" && input.coordinator?.agentId === input.params.agentId
+      ? input.coordinator
+      : undefined;
+  if (!recordUnseenReply(input, coordinator)) return false;
+  if (coordinator?.desktop === false) coordinator = undefined;
   if (!shouldDeliverReply(input, coordinator)) return false;
   const notification = resolveAttention(input);
   if (!notification) return false;

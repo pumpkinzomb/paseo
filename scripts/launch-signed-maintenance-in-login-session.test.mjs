@@ -49,3 +49,9 @@ test("matches the native raw-byte digest and rejects a trailing newline", () => 
   assert.throws(() => verifyReviewedMaintenanceBytes(bytes + "\n", hash(bytes)), /bytes do not match/);
   assert.throws(() => verifyReviewedMaintenanceBytes(bytes + "\n", hash(bytes + "\n")), /canonical/);
 });
+
+test("surface runtime contention without echoing arbitrary native error details", () => {
+  const failure = (error) => completedLoginSessionOutput(JSON.stringify({ ok: false, error }) + "\n");
+  assert.throws(() => failure("Error: Maintenance waits for mapped app/runtime consumers 321,654"), /321,654/);
+  assert.throws(() => failure("secret"), /Native maintenance reported failure/);
+});

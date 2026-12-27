@@ -1,6 +1,7 @@
 import type { DiffState, OwnedSubscription, SubscriptionObserver } from "@getpaseo/client";
 import { QueryClient, QueryObserver, skipToken } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as terminalPanel from "@/workspace-tabs/reveal-terminal";
 import type { MutableDaemonConfig, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { deriveCheckoutDiffResult, type CheckoutDiffSnapshot } from "@/git/diff-snapshot";
 import { shareCheckoutDiff } from "@/git/diff-sharing";
@@ -953,6 +954,27 @@ describe("server data push router", () => {
       terminals: [{ id: "terminal-a", name: "Main", workspaceId }],
       requestId: expect.stringMatching(/^terminals-changed-/),
     });
+
+    const reveal = vi.spyOn(terminalPanel, "revealTerminalBeside").mockReturnValue(true);
+    try {
+      for (const revealBesideId of ["terminal-b", "terminal-a"]) {
+        fake.emit({
+          type: "terminals_changed",
+          payload: {
+            cwd,
+            revealBesideId,
+            terminals: [
+              { id: "terminal-a", name: "Main", workspaceId },
+              { id: "terminal-b", name: "Sibling", workspaceId: "workspace-b" },
+            ],
+          },
+        });
+      }
+      expect(reveal).toHaveBeenCalledTimes(1);
+      expect(reveal).toHaveBeenCalledWith(serverId, workspaceId, "terminal-a");
+    } finally {
+      reveal.mockRestore();
+    }
 
     unsubscribePlainCheckoutDiffObserver();
     unsubscribePlainTerminalObserver();

@@ -2,7 +2,7 @@ import { regressionReceipt } from "./regression-receipt.mjs";
 import { withBuildScratch } from "./build-scratch.mjs";
 import { spawnSync } from "node:child_process";
 import { availableParallelism, loadavg } from "node:os";
-import { statSync, mkdirSync, symlinkSync } from "node:fs";
+import { existsSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,8 +147,16 @@ if (process.platform === "darwin") {
         if (actual.status === 0 && system.status === 0 && actual.stdout === system.stdout) {
           const bin = join(dir, "bin");
           mkdirSync(bin, { mode: 0o700 });
-          symlinkSync(binary, join(bin, "git"));
-          env.PATH = bin + ":" + env.PATH;
+          // Apple Git locates templates relative to argv[0]. A symlink into
+          // scratch breaks git init and silently omits .git/info/exclude.
+          writeFileSync(join(bin, "git"), "#!/bin/sh\nexec '" + binary.replaceAll("'", "'\\''") + "' \"$@\"\n", {mode: 0o700, flag: "wx"});
+          const sample = join(dir, "git-template-check");
+          const init = probe(join(bin, "git"), ["init", "--quiet", sample]);
+          if (init.status === 0 && existsSync(join(sample, ".git/info/exclude"))) {
+            env.PATH = bin + ":" + env.PATH;
+          } else {
+            console.warn("Git template probe failed. Keeping the system Git launcher.");
+          }
         }
       }
     }
@@ -197,6 +205,8 @@ function runTests() {
       "--test",
       fileURLToPath(new URL("./managed-dependency-package.test.mjs", import.meta.url)),
       fileURLToPath(new URL("./regression-receipt.test.mjs", import.meta.url)),
+      fileURLToPath(new URL("./queue-signed-maintenance.test.mjs", import.meta.url)),
+      fileURLToPath(new URL("./launch-signed-maintenance-in-login-session.test.mjs", import.meta.url)),
     ],
     { env, stdio: "inherit" },
   );

@@ -9,7 +9,12 @@ import { observeOpenWorkspaceAgentIds } from "@/stores/workspace-layout-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useClientActivity } from "@/hooks/use-client-activity";
-import { useAppVisible } from "@/hooks/use-app-visible";
+import {
+  markCoordinatorRead,
+  noteReply,
+  useCoordinatorInbox,
+} from "@/default-assistant/coordinator-unread";
+import { useAppActivelyVisible, useAppVisible } from "@/hooks/use-app-visible";
 import { startPushNotifications } from "@/push-notifications";
 import {
   createSetAgentInitializing,
@@ -173,6 +178,12 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const audioOutputBuffersRef = useRef<Map<string, BufferedAudioChunk[]>>(new Map());
   const activeAudioGroupsRef = useRef<Set<string>>(new Set());
   const isAppVisible = useAppVisible();
+  const activelyVisible = useAppActivelyVisible();
+  useEffect(() => {
+    if (!activelyVisible || !focusedAgentId) return;
+    const conversation = getCoordinatorConversation(queryClient, serverId, focusedAgentId);
+    markCoordinatorRead(serverId, focusedAgentId, conversation?.segments[0]?.agentId);
+  }, [activelyVisible, focusedAgentId, serverId, queryClient]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
@@ -191,7 +202,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   // Client activity tracking (heartbeat, push token registration)
   useClientActivity({
     client,
-    focusedAgentId,
+    // A visible Electron window behind another application is not being read.
+    focusedAgentId: getIsElectron() && !activelyVisible ? null : focusedAgentId,
     focusedTerminalId,
   });
   useEffect(
@@ -208,38 +220,36 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       replyTurnId?: string;
       notification?: AgentAttentionNotificationPayload;
     }) => {
+      const session = useSessionStore.getState().sessions[serverId];
       const pin =
-        getIsElectron() && params.reason === "finished"
-          ? queryClient.getQueryData<Pin | null>([coordinatorPinKey])
+        params.reason === "finished"
+          ? (queryClient.getQueryData<Pin | null>([coordinatorPinKey]) ??
+            useCoordinatorInbox.getState().shared)
           : null;
       const current =
         pin?.serverId === serverId
-          ? (queryClient.getQueryData<AssistantConversation>([
-              "assistantLogicalConversation",
-              serverId,
-              pin.agentId,
-            ]) ??
-            queryClient.getQueryData<AssistantConversation>([
-              "coordinator-brief",
-              serverId,
-              pin.agentId,
-            ]))
-          : null;
+          ? getCoordinatorConversation(queryClient, serverId, pin.agentId)
+          : undefined;
+      const active = current?.activeAgentId ?? pin?.agentId;
+      const coordinator =
+        pin && pin.serverId === serverId && !current?.archivedAt && active === params.agentId
+          ? {
+              agentId: params.agentId,
+              name: session?.agents.get(pin.agentId)?.title?.trim() || pin.name,
+              desktop: getIsElectron(),
+              enabled:
+                queryClient.getQueryData<AppSettings>(APP_SETTINGS_QUERY_KEY)
+                  ?.coordinatorReplies !== false,
+              anchor: pin.agentId,
+              onUnread: (turn: string) => noteReply(pin, params.agentId, turn),
+            }
+          : undefined;
       deliverAgentAttentionOsNotification({
-        coordinator:
-          pin && pin.serverId === serverId && !current?.archivedAt
-            ? {
-                agentId: current?.activeAgentId ?? pin.agentId,
-                name: pin.name,
-                enabled:
-                  queryClient.getQueryData<AppSettings>(APP_SETTINGS_QUERY_KEY)
-                    ?.coordinatorReplies !== false,
-              }
-            : undefined,
+        coordinator,
         serverId,
         params,
         appState: appStateRef.current,
-        session: useSessionStore.getState().sessions[serverId],
+        session,
         attentionNotified: attentionNotifiedRef.current,
         preferences: getCurrentNotificationPreferences(queryClient),
         sendNotification: sendOsNotification,
@@ -452,7 +462,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     const unsubAgentAttention = onFeed("agent_attention_required", (message) => {
       if (message.type !== "agent_attention_required") return;
       const notification = message.payload;
-      if (notification.shouldNotify || (getIsElectron() && notification.replyTurnId)) {
+      if (notification.shouldNotify || notification.replyTurnId) {
         notifyAgentAttention(notification);
       }
     });
@@ -797,4 +807,15 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   );
 
   return children;
+}
+
+function getCoordinatorConversation(
+  cache: ReturnType<typeof useQueryClient>,
+  server: string,
+  agent: string,
+) {
+  return (
+    cache.getQueryData<AssistantConversation>(["assistantLogicalConversation", server, agent]) ??
+    cache.getQueryData<AssistantConversation>(["coordinator-brief", server, agent])
+  );
 }

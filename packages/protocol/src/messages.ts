@@ -2834,6 +2834,10 @@ export const LinkedWorkspaceEditRequestSchema = z.strictObject({
   projectId: delegatedOperationAtom,
   workspaceId: delegatedOperationAtom,
   query: z.discriminatedUnion("action", [
+    DelegatedWorkspaceEditQuerySchema.omit({ relativePath: true }).extend({
+      action: z.literal("patch"),
+      path: DelegatedWorkspaceEditQuerySchema.shape.relativePath,
+    }),
     z.strictObject({
       action: z.literal("create"),
       path: z.string().min(1).max(workspaceLimits.pathBytes),
@@ -2865,7 +2869,7 @@ export const LinkedWorkspaceEditResponseSchema = z.strictObject({
     projectId: delegatedOperationAtom,
     workspaceId: delegatedOperationAtom,
     result: z.strictObject({
-      action: z.enum(["create", "replace", "copy", "delete"]),
+      action: z.enum(["create", "replace", "copy", "delete", "patch"]),
       path: z.string(),
       sha256: z.string().regex(/^[a-f0-9]{64}$/),
     }),
@@ -2884,8 +2888,14 @@ export const DelegatedWorkspaceFilesQuerySchema = z.discriminatedUnion("kind", [
       .number()
       .int()
       .min(1)
-      .max(workspaceLimits.fileBytes + 1)
+      .max(workspaceLimits.readBytes + 1)
       .default(1),
+    startColumn: z
+      .number()
+      .int()
+      .min(1)
+      .max(workspaceLimits.readBytes + 1)
+      .optional(),
   }),
 ]);
 export const DelegatedWorkspaceFilesResultSchema = z.discriminatedUnion("kind", [
@@ -6629,6 +6639,7 @@ export const ServerInfoStatusPayloadSchema = z
         roleIndependentWorkspaceRead: z.boolean().optional(),
         projectWorkspaceEdit: z.boolean().optional(),
         projectWorkspaceCommand: z.boolean().optional(),
+        workspaceFilePages: z.boolean().optional(),
         managedWorkspaceReads: z.boolean().optional(),
         managedTaskObservation: z.boolean().optional(),
         managedWorkspaceWrites: z.boolean().optional(),
@@ -10081,6 +10092,7 @@ export const ListTerminalsResponseSchema = z.object({
 export const TerminalsChangedSchema = z.object({
   type: z.literal("terminals_changed"),
   payload: z.object({
+    revealBesideId: z.string().min(1).optional(),
     subscriptionId: z.string().optional(),
     requestId: z.string().optional(),
     workspaceId: z.string().optional(),

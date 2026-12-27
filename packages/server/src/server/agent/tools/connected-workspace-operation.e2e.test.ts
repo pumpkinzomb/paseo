@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHostClient } from "@getpaseo/client/node";
 import { execFileSync } from "node:child_process";
@@ -188,7 +188,11 @@ PY`;
       expect((await command(workerMcp)).isError).toBe(true);
       expect(await readFile(join(repo, "check.txt"), "utf8")).toBe("edited");
       expect((await command(bound)).structuredContent).toMatchObject({ exitCode: 0 });
-      const file = (client: Client, fileAction: Record<string, string>, expectedSha256?: string) =>
+      const file = (
+        client: Client,
+        fileAction: Record<string, string | number>,
+        expectedSha256?: string,
+      ) =>
         client.callTool({
           name: "run_reviewed_workspace_command",
           arguments: { ...ids, fileAction, expectedSha256 },
@@ -200,6 +204,73 @@ PY`;
       expect(await readFile(join(repo, largeFile.path), "utf8")).toBe(long);
       const digest = (largeCreated.structuredContent as { result: { sha256: string } }).result
         .sha256;
+      const range = { action: "read", path: "./large.txt", startLine: 151, endLine: 151 };
+      expect((await file(bound, range)).structuredContent).toMatchObject({
+        result: {
+          startLine: 151,
+          text: long.split("\n")[150],
+          sha256: digest,
+          nextStartLine: null,
+        },
+      });
+      expect((await file(bound, { ...range, endLine: 260 })).structuredContent).toMatchObject({
+        result: { nextStartLine: 251 },
+      });
+      expect(
+        (await file(bound, { ...range, startLine: 251, endLine: 260 })).structuredContent,
+      ).toMatchObject({
+        result: { text: long.split("\n").slice(250, 260).join("\n"), nextStartLine: null },
+      });
+      const folder = join(repo, "paged");
+      await mkdir(folder);
+      for (let n = 0; n < 25; n++) await mkdir(join(folder, "item-" + String(n).padStart(2, "0")));
+      const list = { action: "list", path: "./paged" };
+      const first = (await file(bound, list)).structuredContent as {
+        result: { nextOffset: number };
+      };
+      expect(first.result.nextOffset).toBe(24);
+      expect(
+        (await file(bound, { ...list, offset: first.result.nextOffset })).structuredContent,
+      ).toMatchObject({
+        result: { entries: [{ name: "item-24" }], nextOffset: null },
+      });
+      expect((await file(bound, { ...range, endLine: 150 })).isError).toBe(true);
+      expect(
+        (await file(bound, { action: "list", path: ".", offset: 3_000 })).structuredContent,
+      ).toMatchObject({ result: { entries: [], nextOffset: null } });
+      const wide = "한🧭".repeat(430);
+      const big = { action: "read", path: "big.log", startLine: 2, endLine: 2 };
+      const bigPath = join(repo, big.path);
+      await writeFile(
+        bigPath,
+        "x".repeat(65535) + "🧭" + "y".repeat(240000) + "\r\n" + wide + "\r\nlast",
+      );
+      const page = (await file(bound, big)).structuredContent as {
+        result: { text: string; sha256: string; nextStartColumn: number };
+      };
+      expect(page.result).toMatchObject({
+        nextStartLine: 2,
+        clippedLine: true,
+        nextStartColumn: Array.from(page.result.text).length + 1,
+      });
+      const continuation = { ...big, startColumn: page.result.nextStartColumn };
+      const rest = (await file(bound, continuation, page.result.sha256)).structuredContent as {
+        result: { text: string };
+      };
+      expect(rest.result).toMatchObject({ nextStartLine: null, nextStartColumn: null });
+      expect(page.result.text + rest.result.text).toBe(wide);
+      await writeFile(bigPath, "updated\n" + wide);
+      expect((await file(bound, continuation, page.result.sha256)).isError).toBe(true);
+      const patch = { action: "patch", path: big.path, before: "updated", after: "changed" };
+      expect((await file(bound, patch, page.result.sha256)).isError).toBe(true);
+      const fresh = (await file(bound, big)).structuredContent as { result: { sha256: string } };
+      expect((await file(bound, { ...patch, before: "한" }, fresh.result.sha256)).isError).toBe(
+        true,
+      );
+      expect((await file(bound, patch, fresh.result.sha256)).structuredContent).toMatchObject({
+        result: { action: "patch", path: big.path },
+      });
+      expect(await readFile(bigPath, "utf8")).toBe("changed\n" + wide);
       const largeReplacement = { ...largeFile, action: "replace", text: "x".repeat(256 * 1024) };
       expect((await file(bound, largeReplacement, digest)).isError).not.toBe(true);
       expect((await file(bound, { ...largeReplacement, text: long }, digest)).isError).toBe(true);

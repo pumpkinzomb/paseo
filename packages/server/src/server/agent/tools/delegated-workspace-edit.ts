@@ -135,6 +135,15 @@ export async function applyProjectFileAction(
   scope: PinnedWorkspace[1],
   query: ProjectFileAction,
 ) {
+  if (query.action === "patch") {
+    const { sha256 } = await editDelegatedWorkspaceFile(deps, scope, {
+      relativePath: query.path,
+      expectedSha256: query.expectedSha256,
+      before: query.before,
+      after: query.after,
+    });
+    return { action: query.action, path: query.path, sha256 };
+  }
   const pin = deps.assertGrant();
   const verify = async () => {
     deps.signal.throwIfAborted();

@@ -45,9 +45,12 @@ import {
 import { TerminalWorkerIncompatibleError } from "./terminal-worker-pool.js";
 import { terminalSubscriptionKey } from "@getpaseo/protocol/terminal-subscription-key";
 
+import { subscribeTerminalReveal } from "./reveal.js";
+
 const MAX_TERMINAL_STREAM_SLOTS = 256;
 
 interface TerminalDirectorySubscription {
+  reveal?: { id: string; sent: boolean };
   cwd: string | undefined;
   workspaceId: string | undefined;
   owner: OwnedSubscription;
@@ -176,7 +179,32 @@ export class TerminalSessionController {
       for (const subscription of this.subscribedDirectories.values())
         void this.emitTerminalsSnapshotForSubscription(subscription);
     });
+    const releaseReveal = subscribeTerminalReveal(
+      this.terminalManager,
+      async (workspaceId, terminalId) => {
+        const shown = await Promise.all(
+          [...this.subscribedDirectories.values()].map(async (subscription) => {
+            if (
+              subscription.workspaceId !== workspaceId ||
+              !subscription.cwd ||
+              subscription.owner.signal.aborted
+            )
+              return false;
+            const reveal = { id: terminalId, sent: false };
+            subscription.reveal = reveal;
+            try {
+              await this.emitTerminalsSnapshotForSubscription(subscription);
+              return reveal.sent;
+            } finally {
+              if (subscription.reveal === reveal) delete subscription.reveal;
+            }
+          }),
+        );
+        return shown.some(Boolean);
+      },
+    );
     this.unsubscribeTerminalsChanged = () => {
+      releaseReveal();
       releaseManager();
       releaseMetadata?.();
     };
@@ -407,9 +435,16 @@ export class TerminalSessionController {
                 )
               : await this.getTerminalsForWorkspaceRoot(subscription.cwd, subscription.workspaceId);
           if (subscription.owner.signal.aborted) return;
+          const reveal = subscription.reveal;
+          const present =
+            reveal &&
+            !requestId &&
+            terminals.some((t) => t.id === reveal.id && t.workspaceId === subscription.workspaceId);
+          if (present) delete subscription.reveal;
           subscription.owner.emit({
             type: "terminals_changed",
             payload: {
+              ...(present ? { revealBesideId: reveal.id } : {}),
               cwd: subscription.cwd,
               workspaceId: subscription.workspaceId,
               terminals: terminals.map((terminal) =>
@@ -421,6 +456,7 @@ export class TerminalSessionController {
               ...(requestId ? { requestId } : {}),
             },
           });
+          if (present) reveal.sent = true;
           requestId = undefined;
         } while (subscription.pending);
       } finally {

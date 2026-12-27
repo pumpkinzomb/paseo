@@ -38,6 +38,7 @@ import { execFile } from "node:child_process";
 import { promisify as macControlAsync } from "node:util";
 import {
   app,
+  dialog,
   autoUpdater as electronAutoUpdater,
   BrowserWindow,
   ClipboardItem,
@@ -73,6 +74,7 @@ import { setupDarwinCompositorWatchdog } from "./window/compositor-watchdog/inde
 import { reloadWhenRendererExits } from "./window/renderer-recovery.js";
 import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { resolveDesktopWindowChromeMode, windowChromeModeArgument } from "./window/chrome.js";
+import { watchPasskeyChallenge } from "./features/browser-webviews/passkeys.js";
 import { registerDialogHandlers, showExternalProtocolPrompt } from "./features/dialogs.js";
 import { createExternalProtocolPolicy } from "./features/external-protocol-policy.js";
 import {
@@ -369,6 +371,16 @@ function installBrowserWindowOpenHandler(input: {
   mainWindow: BrowserWindow;
 }): void {
   const { contents, sourceContents, mainWindow } = input;
+  if (process.platform === "darwin" && !backgroundDevTest) {
+    watchPasskeyChallenge({
+      contents,
+      sourceContents,
+      owner: BrowserWindow.fromWebContents(contents) ?? mainWindow,
+      korean: app.getLocale().startsWith("ko"),
+      ask: (win, opts) => dialog.showMessageBox(win, opts),
+      open: (root) => shell.openExternal(root),
+    });
+  }
 
   contents.setWindowOpenHandler(({ url, disposition, frameName, features, postBody }) => {
     const decision = decideBrowserWindowOpenRequest({

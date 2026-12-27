@@ -16,6 +16,8 @@ import type { DaemonTransportFactory } from "@getpaseo/client/internal/daemon-cl
 import type { HostDirectory } from "@getpaseo/protocol/hosts";
 import { OWNER_PERMISSIONS, type DaemonPermission } from "../../authorization/index.js";
 import type { ConnectedHosts } from "../../connected-hosts/index.js";
+import { fitsInlineRead } from "../mcp-inline-read-pages.js";
+import { addModelVisibleStructuredContent } from "../tools/paseo-tool-serialization.js";
 import { resolveRequiredProviderModel } from "../mcp-shared.js";
 import { resolveAgentListActivityTime } from "../agent-projections.js";
 import {
@@ -523,8 +525,12 @@ export function boundedDiscoveryPage(
     ...(more && items.length ? { nextOffset: offset + items.length } : {}),
     ...(omit ? { detailsOmitted: true } : {}),
   });
+  // Measure both representations, including escaping and the model-facing summary.
+  // Keep discovery on nextOffset so callers never need nested pagination.
   const fits = (items: typeof selected) =>
-    Buffer.byteLength(JSON.stringify(page(items, true, true))) <= 6 * 1024;
+    fitsInlineRead(
+      addModelVisibleStructuredContent({ content: [], structuredContent: page(items, true, true) }),
+    );
   for (const row of rows) {
     if (fits([...selected, row])) selected.push(row);
     else if (selected.length) break;

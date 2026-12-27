@@ -1,3 +1,4 @@
+import { addModelVisibleStructuredContent } from "../tools/paseo-tool-serialization.js";
 import { DaemonClient, DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -1903,4 +1904,31 @@ test("an empty filtered page cannot certify cleanup of closed sessions", () => {
     boundedDiscoveryPage("agents", [], 0, 0, false, ["closed"]).cleanupWarning,
   ).toBeUndefined();
   expect(boundedDiscoveryPage("agents", [], 0, 0, false).cleanupWarning).toBeUndefined();
+});
+
+test("bounded discovery keeps quoted titles on a single pagination protocol", () => {
+  const rows = Array.from({ length: 30 }, (_, i) => ({
+    agentId: "ag_" + i,
+    title: '"'.repeat(135),
+    cwd: "/repo",
+    status: "idle" as const,
+    provider: "claude",
+    updatedAt: "2026-12-12T00:00:00.000Z",
+  }));
+  const received: string[] = [];
+  while (received.length < rows.length) {
+    const page = boundedDiscoveryPage(
+      "agents",
+      rows.slice(received.length),
+      received.length,
+      rows.length,
+      false,
+    );
+    const wire = addModelVisibleStructuredContent({ content: [], structuredContent: page });
+    expect(Buffer.byteLength(JSON.stringify(wire))).toBeLessThanOrEqual(12288);
+    expect(page.agents.length).toBeGreaterThan(0);
+    received.push(...page.agents.map((row) => row.agentId));
+    expect(page.nextOffset).toBe(received.length === rows.length ? undefined : received.length);
+  }
+  expect(received).toEqual(rows.map((row) => row.agentId));
 });

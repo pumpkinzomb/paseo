@@ -4315,6 +4315,7 @@ export const zhCN: TranslationResources = {
     coordinatorHint:
       "创建协调员或选择已有负责人固定在此设备上。对话保存在一台主机上，也可关联其他主机的负责人。",
     openCoordinatorChat: "与 {{name}} 聊天",
+    coordinatorUnread: "{{name}}, {{total}} 条未读消息",
     coordinatorName: "协调员名称",
     existingLead: "选择已有负责人",
     title: "主导智能体",

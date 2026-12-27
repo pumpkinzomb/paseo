@@ -43,6 +43,7 @@ export const BUILTIN_TOOL_METADATA = {
   // Browser automation (opt-in group, bound to agent workspace)
   browser_list_hosts: { group: "browser", scope: "agent", permission: "workspace.read" },
   browser_list_tabs: { group: "browser", scope: "agent", permission: "workspace.read" },
+  browser_read_page: { group: "browser", scope: "agent", permission: "workspace.write" },
   browser_new_tab: { group: "browser", scope: "agent", permission: "workspace.write" },
   browser_snapshot: { group: "browser", scope: "agent", permission: "workspace.read" },
   browser_click: { group: "browser", scope: "agent", permission: "workspace.write" },

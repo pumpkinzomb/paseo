@@ -44,16 +44,17 @@ export function historicalLeadPersonaLength(prompt: string): number {
   );
 }
 
-// Exact generated body used before the Neko Agent rename, excluding identity.
-// Project instructions, reviewed attachments and user-edited text are never matched by substring.
+// Match only complete generated defaults. Keep edited instructions and appended context intact.
+const HISTORICAL_ASSISTANT_BODIES = [
+  [9041, "8784aa92aca6f6cfa5099ac9755ad7cb142388f3a9e4ba804bfd9f44aaa0b0d4"],
+  [8998, "9c511d7930ceb9a5436793c08ac5f0924785543f270dd0257fa63b831c749914"],
+] as const;
+
 export function historicalAssistantBodyLength(prompt: string): number {
-  const length = 8998;
-  return prompt.startsWith("Start with the user's goal,") &&
-    matchesPrefix(
-      prompt,
-      length,
-      "9c511d7930ceb9a5436793c08ac5f0924785543f270dd0257fa63b831c749914",
-    )
-    ? length
-    : 0;
+  if (!prompt.startsWith("Start with the user's goal,")) return 0;
+  return (
+    HISTORICAL_ASSISTANT_BODIES.find(([length, digest]) =>
+      matchesPrefix(prompt, length, digest),
+    )?.[0] ?? 0
+  );
 }

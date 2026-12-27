@@ -4348,6 +4348,7 @@ export const ja: TranslationResources = {
     coordinatorHint:
       "この端末に固定するコーディネーターを作成するか、既存のリードを選択します。会話は1台のホストに保存され、他のホストのリードも連携できます。",
     openCoordinatorChat: "{{name}} とチャット",
+    coordinatorUnread: "{{name}}, 未読メッセージ {{total}} 件",
     coordinatorName: "コーディネーターの名前",
     existingLead: "既存のリードを選択",
     title: "リードエージェント",

@@ -1,3 +1,4 @@
+import { useCoordinatorInbox, unreadCount } from "@/default-assistant/coordinator-unread";
 import { useCoordinatorFollowUps } from "./sidebar-proactive-suggestions";
 import { useFetchQueries } from "@/data/query";
 import { watchSummary, type HostWatch } from "@/schedules/aggregated-schedules";
@@ -112,6 +113,14 @@ function useCoordinator(onNavigate: () => void) {
   });
   const shared = useSharedCoordinator(hosts, pin === null && !error);
   const target = pin ?? shared;
+  useEffect(() => {
+    useCoordinatorInbox.setState({ shared });
+    return () => {
+      if (useCoordinatorInbox.getState().shared === shared)
+        useCoordinatorInbox.setState({ shared: null });
+    };
+  }, [shared]);
+  const unread = useCoordinatorInbox((state) => unreadCount(state, target));
   const [step, setStep] = useState<Step | null>(null);
   const close = useCallback(() => setStep(null), []);
   const connected = useHostRuntimeIsConnected(target?.serverId ?? "");
@@ -179,6 +188,7 @@ function useCoordinator(onNavigate: () => void) {
   };
   const hostName = hosts.find((h) => h.serverId === target?.serverId)?.label || target?.serverId;
   return {
+    unread,
     hosts,
     pin,
     name,
@@ -245,6 +255,7 @@ export function SidebarCoordinator({
     hostName,
     rename,
     setStep,
+    unread,
   } = useCoordinator(onNavigate);
   const addHost = useCallback(() => {
     close();
@@ -278,6 +289,7 @@ export function SidebarCoordinator({
   return (
     <>
       <CoordinatorRow
+        unread={unread}
         pin={pin}
         connected={connected}
         name={name}
@@ -553,6 +565,21 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.xl,
     fontWeight: theme.fontWeight.semibold,
   },
+  unread: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 5,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.accent,
+  },
+  unreadText: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: "600",
+    color: theme.colors.accentForeground,
+  },
   badge: {
     position: "absolute",
     top: -2,
@@ -635,7 +662,17 @@ function useSetupActions({
   return { edit, memory, start, cancelName, submitName, provision };
 }
 
+function ReplyBadge({ unread }: { unread: number }) {
+  if (!unread) return null;
+  return (
+    <View testID="coordinator-unread" style={styles.unread}>
+      <Text style={styles.unreadText}>{unread > 99 ? "99+" : unread}</Text>
+    </View>
+  );
+}
+
 function CoordinatorRow({
+  unread,
   pin,
   connected,
   name,
@@ -647,7 +684,7 @@ function CoordinatorRow({
   brief,
   alerts,
   suggestions,
-}: { suggestions: number; alerts: number; brief: () => void } & Pick<
+}: { unread: number; suggestions: number; alerts: number; brief: () => void } & Pick<
   ReturnType<typeof useCoordinator>,
   "pin" | "connected" | "name" | "hostName" | "error" | "open" | "choose" | "enter"
 >) {
@@ -659,7 +696,9 @@ function CoordinatorRow({
           <PressHighlight
             testID="sidebar-coordinator"
             accessibilityRole="button"
-            accessibilityLabel={name}
+            accessibilityLabel={
+              unread ? t("defaultAssistant.coordinatorUnread", { name, total: unread }) : name
+            }
             disabled={open.isPending || (!error && pin === undefined)}
             onPress={enter}
             accessibilityHint={
@@ -670,6 +709,7 @@ function CoordinatorRow({
             <Text numberOfLines={1} style={styles.name}>
               {error ? t("common.actions.retry") : name}
             </Text>
+            <ReplyBadge unread={unread} />
             {pin && !error && <DensityIcon icon={Orbit} size="lg" color="foreground" />}
             {pin && !connected && (
               <Text numberOfLines={1} style={styles.detail}>

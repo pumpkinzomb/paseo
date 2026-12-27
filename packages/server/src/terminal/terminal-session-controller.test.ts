@@ -686,6 +686,15 @@ describe("terminal-session-controller workspace-scoped subscriptions", () => {
     await flushMicrotasks();
     outboundMessages.length = 0;
 
+    const { requestTerminalReveal } = await import("./reveal.js");
+    expect(await requestTerminalReveal(terminalManager, "ws-a", "b")).toBe(false);
+    expect(await requestTerminalReveal(terminalManager, "ws-a", "a")).toBe(true);
+    expect(
+      outboundMessages.filter((m) => m.type === "terminals_changed" && m.payload.revealBesideId),
+    ).toMatchObject([
+      { payload: { terminals: [{ workspaceId: "ws-a", id: "a" }], revealBesideId: "a" } },
+    ]);
+    outboundMessages.length = 0;
     // Tearing down workspace B must not drop workspace A's live subscription.
     controller.dispatch({ type: "unsubscribe_terminals_request", cwd, workspaceId: "ws-b" });
     await expect(controller.hasDirectorySubscription({ cwd, workspaceId: "ws-a" })).resolves.toBe(

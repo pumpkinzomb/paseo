@@ -23,6 +23,7 @@ test("full oversized cleanup results fit bounded UTF-8 pages and round trip with
   let json = "";
   for (let index = 0; index < 100; index++) {
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(12 * 1024);
+    expect(page.structuredContent?.body).toBe(textChunk(page));
     json += textChunk(page);
     if (!page.structuredContent?.nextPage) break;
     page = pages.read(
@@ -73,4 +74,62 @@ test("unread old snapshots are evicted at the cache limit", () => {
   expect(
     pages.read("lead-a", first.structuredContent!.resultId as string, 2, () => true).isError,
   ).toBe(true);
+});
+
+test.each(["capture_terminal", "list_providers", "list_models"])(
+  "structured page body preserves %s across all pages",
+  (tool) => {
+    const pages = new McpInlineReadPages();
+    const data = { [tool === "capture_terminal" ? "lines" : tool.slice(5)]: entries };
+    let page = pages.format("caller", tool, { structuredContent: data, content: [] });
+    let json = "";
+    for (let index = 1; index <= 100; index++) {
+      const meta = page.structuredContent!;
+      expect(meta.page).toBe(index);
+      expect(meta.body).toBe(textChunk(page));
+      json += meta.body;
+      if (!meta.nextPage) break;
+      page = pages.read(
+        "caller",
+        meta.resultId as string,
+        meta.nextPage as number,
+        (name) => name === tool,
+      );
+    }
+    expect(JSON.parse(json)).toEqual(data);
+  },
+);
+
+test("active pages extend only on progress and stop at a hard deadline", () => {
+  let now = 0;
+  const pages = new McpInlineReadPages(() => now);
+  const start = () =>
+    pages.format("a", "capture_terminal", {
+      content: [],
+      structuredContent: { lines: ["a".repeat(110000)] },
+    }).structuredContent!.resultId as string;
+  const id = start(),
+    replay = start();
+  const read = (key: string, n: number) => pages.read("a", key, n, () => true);
+  for (let i = 1; i <= 5; i++) {
+    now = i * 110000;
+    expect(read(id, i + 1).isError).not.toBe(true);
+    if (i === 1) expect(read(replay, 1).isError).not.toBe(true);
+    if (i === 2) expect(read(replay, 2).isError).toBe(true);
+  }
+  now = 600000;
+  expect(read(id, 7).isError).toBe(true);
+});
+
+test("page cache evicts inactive results ahead of progressing readers", () => {
+  const pages = new McpInlineReadPages();
+  const start = () =>
+    pages.format("a", "list_providers", result).structuredContent!.resultId as string;
+  const active = start(),
+    idle = start();
+  for (let i = 2; i < 32; i++) start();
+  expect(pages.read("a", active, 2, () => true).isError).not.toBe(true);
+  start();
+  expect(pages.read("a", active, 3, () => true).isError).not.toBe(true);
+  expect(pages.read("a", idle, 2, () => true).isError).toBe(true);
 });

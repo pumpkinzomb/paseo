@@ -1,3 +1,4 @@
+import { readPublicPage } from "./public-page.js";
 import { z } from "zod";
 import {
   BrowserAutomationBrowserIdSchema,
@@ -124,6 +125,46 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   );
 
   options.registerTool(
+    "browser_read_page",
+    {
+      title: "Read public page",
+      description:
+        "Preferred for one-off public HTTP(S) research. Returns untrusted page text without a visible window. No credentials, local sites, login or shared tabs. For interactions or screenshots use browser_new_tab with profile agent.",
+      inputSchema: { url: BrowserHttpUrlInputSchema },
+    },
+    async ({ url }, execution) => {
+      const context = resolveBrowserToolContext(options);
+      const { agentId, workspaceId } = context;
+      if (!options.preferAgentBrowser || !agentId || !workspaceId)
+        return {
+          isError: true,
+          content: [{ type: "text", text: "A bound workspace agent is required." }],
+        };
+      try {
+        const page = await readPublicPage(url, {
+          agentId,
+          workspaceId,
+          cwd: context.cwd,
+          signal: execution.signal,
+          broker: options.broker,
+        });
+        return { content: [{ type: "text", text: JSON.stringify(page) }], structuredContent: page };
+      } catch {
+        execution.signal?.throwIfAborted();
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "Public page unavailable. Check the public URL or try another source. Do not open a visible browser.",
+            },
+          ],
+        };
+      }
+    },
+  );
+
+  options.registerTool(
     "browser_new_tab",
     {
       title: "Create browser tab",
@@ -168,7 +209,9 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       const args = url ? { url } : {};
       return executeWorkspaceBrowserTool(options, {
         ...(browserHostId ? { browserHostId } : {}),
-        profile: preview ? "shared" : profile,
+        // Legacy or reconnecting agents may list shared tabs, but missing
+        // isolation must never turn a new background check into a visible tab.
+        profile: preview ? "shared" : (profile ?? (options.callerAgentId ? "agent" : undefined)),
         command: {
           command: "new_tab",
           args: preview ? { previewAddress: preview } : args,

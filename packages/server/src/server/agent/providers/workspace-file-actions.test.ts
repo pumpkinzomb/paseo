@@ -15,6 +15,23 @@ test("rejects paths outside the agreed project and unsupported operations", () =
   expect(workspaceFileActionSchema.safeParse({ action: "execute", path: "x" }).success).toBe(false);
 });
 
+test("rejects invalid ranges and shell syntax before compilation", () => {
+  for (const values of [
+    { startLine: 0 },
+    { endLine: -1 },
+    { startLine: 3, endLine: 2 },
+    { startLine: 1.5 },
+    { startLine: "1; touch bad" },
+  ]) {
+    const read = { action: "read", path: "a", ...values };
+    expect(workspaceFileActionSchema.safeParse(read).success).toBe(false);
+    expect(() => compileWorkspaceFileAction(read as never)).toThrow();
+  }
+  expect(
+    workspaceFileActionSchema.safeParse({ action: "list", path: ".", offset: -1 }).success,
+  ).toBe(false);
+});
+
 test.skipIf(process.platform !== "darwin")(
   "runs six ordinary file operations through the scoped workspace runner",
   async () => {
@@ -29,6 +46,41 @@ test.skipIf(process.platform !== "darwin")(
           ownerAuthorizedWorkspace: () => authorized,
           ...workspaceFileInvocation(input),
         });
+      const rangeFile = "range ' file";
+      await fs.writeFile(join(root, rangeFile), "one\n한글\n\nlast");
+      expect(
+        (await run({ action: "read", path: rangeFile, startLine: 2, endLine: 3 })).output,
+      ).toBe("한글\n\n");
+      expect((await run({ action: "read", path: rangeFile, startLine: 4 })).output).toBe("last");
+      expect((await run({ action: "read", path: rangeFile, endLine: 1 })).output).toBe("one\n");
+      expect((await run({ action: "read", path: rangeFile, startLine: 9 })).output).toBe("");
+      expect((await run({ action: "list", path: ".", offset: 1 })).output).toBe("");
+      await fs.writeFile(join(root, "wide.txt"), "x".repeat(32767) + "🧭");
+      expect(await run({ action: "read", path: "wide.txt" })).toMatchObject({
+        truncated: true,
+        output: "x".repeat(32767),
+      });
+      await fs.mkdir(join(root, "copies"));
+      const copy = { action: "copy" as const, path: rangeFile, destination: "copies/a.txt" };
+      expect((await run(copy)).exitCode).toBe(0);
+      expect((await run(copy)).exitCode).not.toBe(0);
+      expect(await fs.readFile(join(root, copy.destination), "utf8")).toBe("one\n한글\n\nlast");
+      const failedCopy = compileWorkspaceFileAction({
+        ...copy,
+        destination: "copies/b.txt",
+      }).replace("/bin/cat >", "(printf partial; exit 1) >");
+      expect(
+        (
+          await runReviewedMacWorkspaceCommand({
+            canManage: async () => false,
+            cwd: root,
+            workspaceRoot: root,
+            ownerAuthorizedWorkspace: () => true,
+            command: failedCopy,
+          })
+        ).exitCode,
+      ).not.toBe(0);
+      expect(await fs.readdir(join(root, "copies"))).toEqual(["a.txt"]);
       const large = "한글 🎨 '\n$(touch never-created)".repeat(5000);
       expect(
         workspaceFileInvocation({ action: "create", path: "long.txt", text: large }).command,

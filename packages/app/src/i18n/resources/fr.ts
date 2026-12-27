@@ -4457,6 +4457,7 @@ export const fr: TranslationResources = {
     coordinatorHint:
       "Créez un coordinateur ou épinglez un responsable existant sur cet appareil. La conversation est hébergée sur un seul hôte et peut inclure des responsables liés sur d’autres hôtes.",
     openCoordinatorChat: "Discuter avec {{name}}",
+    coordinatorUnread: "{{name}}, Messages non lus : {{total}}",
     coordinatorName: "Nom du coordinateur",
     existingLead: "Choisir un responsable existant",
     title: "Agent principal",
