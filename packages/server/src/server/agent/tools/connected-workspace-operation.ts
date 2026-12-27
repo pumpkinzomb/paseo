@@ -17,6 +17,7 @@ interface Operation {
   projectId: string;
   workspaceId: string;
   command?: string;
+  timeoutMs?: number;
   fileAction?: Parameters<typeof compileWorkspaceFileAction>[0];
   expectedSha256?: string;
 }
@@ -81,6 +82,7 @@ export async function runLocalWorkspaceOperation(
       cwd: root,
       expectedProjectIdentity: identity,
       command: operation.command,
+      timeoutMs: input.timeoutMs,
       execution: input.fileAction ? "workspace" : "terminal",
       signal,
       canManage,
@@ -160,7 +162,11 @@ export async function runConnectedWorkspaceOperation(
         if (managed && !(await canManageSessions()))
           throw new PaseoToolInputError("Session role changed.");
         const result = checked(
-          await client.runLinkedWorkspaceCommand({ ...writeTarget, command: operation.command }),
+          await client.runLinkedWorkspaceCommand({
+            ...writeTarget,
+            command: operation.command,
+            ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+          }),
         );
         return { serverId, ...target, ...result };
       }

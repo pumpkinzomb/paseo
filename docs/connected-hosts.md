@@ -68,11 +68,17 @@ The destination uses the bundled file helper for ordinary UTF-8 files.
 On Macs advertising `projectWorkspaceCommand`, the same tool accepts a
 `command` instead of a file action. The destination verifies the protected MCP
 route and destination project restrictions, pins the registered directory, and runs
-the command there using the macOS workspace sandbox. A command has 30 seconds,
-no network and no inherited credentials. The connection is the transport.
-No SSH session is opened. Losing the route or revoking delegation interrupts
-the running process group. Check `exitCode` and `truncated`. Inspect changes
-after an interruption or lost reply before issuing another request.
+the command under the current session's authority. Live leads and coordinators
+use the destination user's terminal access. Project-scoped commands stay isolated.
+The shared policy in `packages/protocol/src/workspace-limits.ts` accepts 128 KiB
+of UTF-8 command text. Ordinary commands default to 60 seconds and recognized
+builds, tests, installs, renders and container jobs to five minutes. Set
+`timeoutMs` up to 600000 for a command. Clients may enforce shorter deadlines.
+Use `fileAction` create or replace for files up to 256 KiB of UTF-8 in one request.
+Contents travel separately from command arguments. A targeted replacement
+requires the latest SHA-256. The separate exact-snippet edit keeps its 4 KiB limit.
+Command output is capped at 32 KiB. Check `exitCode`, `timedOut` and `truncated`.
+Inspect changes after an interruption or lost reply before issuing another request.
 
 Use `fileAction: { action: "deleteDirectory", path: "build" }` for an empty
 directory. Include `recursive: true` only to delete a specific tree and its

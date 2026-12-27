@@ -1,8 +1,14 @@
+import {
+  workspaceDuration,
+  workspaceLimits,
+  workspaceCommand,
+  workspaceText,
+} from "@getpaseo/protocol/workspace-limits";
 import { buildDefaults, classifyWork, hostWorkload } from "../../host-workload.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { homedir, tmpdir } from "node:os";
-import { lstat, realpath, mkdtemp, rm } from "node:fs/promises";
+import { lstat, realpath, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { projectGitRoots } from "../project-git-roots.js";
 import { ensureLoginIdentity } from "./mac-login-identity.js";
 import { macToolPath } from "./mac-tool-path.js";
@@ -188,6 +194,7 @@ export interface ReviewedWorkspaceResult {
   output: string;
   exitCode: number | null;
   truncated: boolean;
+  timedOut?: boolean;
   boundary: "workspace";
 }
 
@@ -206,12 +213,14 @@ export async function runReviewedMacWorkspaceCommand(input: {
   ownerAuthorizedWorkspace: () => boolean;
   signal?: AbortSignal;
   maxOutputBytes?: number;
+  fileText?: string;
   timeoutMs?: number;
   expectedProjectIdentity?: { dev: number; ino: number };
 }): Promise<ReviewedWorkspaceResult> {
-  if (!input.command.trim() || input.command.length > 8192 || input.command.includes("\0"))
-    throw Error("Invalid workspace command");
-  const kind = classifyWork(input.command);
+  workspaceCommand.parse(input.command);
+  if (input.fileText !== undefined) workspaceText.parse(input.fileText);
+  const kind = input.fileText === undefined ? classifyWork(input.command) : undefined;
+  input = { ...input, timeoutMs: workspaceDuration(!!kind, input.timeoutMs) };
   if (!kind) return executeWorkspaceCommand(input, {});
   const boundary = await resolveProjectCommandBoundary(input);
   if (!boundary || !input.ownerAuthorizedWorkspace())
@@ -277,6 +286,9 @@ async function executeWorkspaceCommand(
   const scratch = await mkdtemp(join(await realpath(tmpdir()), "neko-command-"));
   try {
     input.signal?.throwIfAborted();
+    if (input.fileText !== undefined) {
+      await writeFile(join(scratch, "payload"), input.fileText, { mode: 0o600, flag: "wx" });
+    }
     if (!input.ownerAuthorizedWorkspace()) throw Error("Workspace execution authorization changed");
     if (terminal && (!(await input.canManage()) || !input.ownerAuthorizedWorkspace()))
       throw Error("Terminal session authority changed");
@@ -292,7 +304,10 @@ async function executeWorkspaceCommand(
           args: ["-c", input.command],
         });
     return await new Promise<ReviewedWorkspaceResult>((resolve, reject) => {
-      const limit = Math.min(input.maxOutputBytes ?? 4_200, 8_400);
+      const limit = Math.min(
+        input.maxOutputBytes ?? workspaceLimits.outputBytes,
+        workspaceLimits.outputBytes,
+      );
       const child = spawn(program, args, {
         cwd: boundary.cwd,
         detached: true,
@@ -331,7 +346,11 @@ async function executeWorkspaceCommand(
           }
         }
       };
-      const timeout = setTimeout(stop, Math.min(input.timeoutMs ?? 30_000, 60_000));
+      let timedOut = false;
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        stop();
+      }, input.timeoutMs);
       let finished = false;
       let checking = false;
       const checkManagement = async () => {
@@ -373,6 +392,7 @@ async function executeWorkspaceCommand(
             socket,
           ),
           exitCode,
+          ...(timedOut ? { timedOut: true } : {}),
           truncated,
           boundary: "workspace",
         });

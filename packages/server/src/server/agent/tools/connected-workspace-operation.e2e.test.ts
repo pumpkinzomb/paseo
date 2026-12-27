@@ -193,6 +193,34 @@ PY`;
           name: "run_reviewed_workspace_command",
           arguments: { ...ids, fileAction, expectedSha256 },
         });
+      const long = "한글 '$()\\\n".repeat(16000);
+      const largeFile = { action: "create", path: "large.txt", text: long };
+      const largeCreated = await file(bound, largeFile);
+      expect(largeCreated.isError, JSON.stringify(largeCreated)).not.toBe(true);
+      expect(await readFile(join(repo, largeFile.path), "utf8")).toBe(long);
+      const digest = (largeCreated.structuredContent as { result: { sha256: string } }).result
+        .sha256;
+      const largeReplacement = { ...largeFile, action: "replace", text: "x".repeat(256 * 1024) };
+      expect((await file(bound, largeReplacement, digest)).isError).not.toBe(true);
+      expect((await file(bound, { ...largeReplacement, text: long }, digest)).isError).toBe(true);
+      expect(await readFile(join(repo, largeFile.path), "utf8")).toBe(largeReplacement.text);
+      const commandReply = await bound.callTool({
+        name: "run_reviewed_workspace_command",
+        arguments: {
+          ...ids,
+          command: "printf large #" + "x".repeat(128 * 1024 - 14),
+          timeoutMs: 90000,
+        },
+      });
+      expect(commandReply.structuredContent, JSON.stringify(commandReply)).toMatchObject({
+        exitCode: 0,
+        output: "large",
+      });
+      const timed = await bound.callTool({
+        name: "run_reviewed_workspace_command",
+        arguments: { ...ids, command: "sleep 3", timeoutMs: 150 },
+      });
+      expect(timed.structuredContent, JSON.stringify(timed)).toMatchObject({ timedOut: true });
       await mkdir(join(repo, ".fixtures"));
       const path = ".fixtures/.gitignore";
       const create = { action: "create", path, text: "cache/" };

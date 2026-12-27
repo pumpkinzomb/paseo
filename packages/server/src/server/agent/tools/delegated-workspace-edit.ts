@@ -1,3 +1,4 @@
+import { workspaceLimits, workspaceRequestBytes } from "@getpaseo/protocol/workspace-limits";
 import { workspaceEntryAllowed, containsBinaryControls } from "./workspace-entry-policy.js";
 import { spawn } from "node:child_process";
 import { lstat, realpath } from "node:fs/promises";
@@ -62,7 +63,14 @@ export function nativeWorkspaceFileEditor(executable?: string): NativeEditor {
     return new Promise<string>((resolve, reject) => {
       const child = spawn(binary, [], {
         stdio: ["pipe", "pipe", "pipe"],
-        env: { PATH: "/usr/bin:/bin", LANG: "C" },
+        env: {
+          PATH: "/usr/bin:/bin",
+          LANG: "C",
+          NEKO_FILE_BYTES: String(workspaceLimits.fileBytes),
+          NEKO_SNIPPET_BYTES: String(workspaceLimits.snippetBytes),
+          NEKO_PATH_DEPTH: String(workspaceLimits.pathDepth),
+          NEKO_REQUEST_BYTES: String(workspaceRequestBytes),
+        },
       });
       let output = "";
       let error = "";
@@ -137,7 +145,10 @@ export async function applyProjectFileAction(
   const [, root, dev, ino] = JSON.parse(pin) as [string, string, number, number];
   const parts = (relativePath: string) => {
     const names = relativePath.split("/");
-    if (names.length > 48 || names.some((name) => !workspaceEntryAllowed(name, deps.managed, true)))
+    if (
+      names.length > workspaceLimits.pathDepth ||
+      names.some((name) => !workspaceEntryAllowed(name, deps.managed, true))
+    )
       throw Error("Use an ordinary project-relative file.");
     return names;
   };
@@ -172,15 +183,15 @@ export async function editDelegatedWorkspaceFile(
 ): Promise<Result> {
   const parts = query.relativePath.split("/");
   if (
-    Buffer.byteLength(query.relativePath) > 512 ||
-    parts.length > 48 ||
+    Buffer.byteLength(query.relativePath) > workspaceLimits.pathBytes ||
+    parts.length > workspaceLimits.pathDepth ||
     parts.some((part) => !workspaceEntryAllowed(part, deps.managed, true)) ||
     !sha.test(query.expectedSha256) ||
     !query.before ||
     query.before === query.after ||
     [query.before, query.after].some(
       (text) =>
-        Buffer.byteLength(text) > 4096 ||
+        Buffer.byteLength(text) > workspaceLimits.snippetBytes ||
         containsBinaryControls(text) ||
         Buffer.from(text).toString() !== text,
     )

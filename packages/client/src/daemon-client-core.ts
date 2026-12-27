@@ -1,3 +1,4 @@
+import { workspaceLimits } from "@getpaseo/protocol/workspace-limits";
 import type {
   ProjectStorageManageRequestSchema,
   ProjectStorageManageResponseSchema,
@@ -10162,7 +10163,7 @@ export class DaemonClientCore {
       throw new Error("The destination requires a Mac with project command support.");
     return this.sendNamespacedCorrelatedSessionRequest<"workspace.linked.command.response">({
       message: { type: "workspace.linked.command.request", ...input },
-      timeout: 45_000,
+      timeout: workspaceLimits.maximumMs + workspaceLimits.replyGraceMs,
     });
   }
 

@@ -2,7 +2,11 @@ import fs from "node:fs/promises";
 import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { compileWorkspaceFileAction, workspaceFileActionSchema } from "./workspace-file-actions.js";
+import {
+  workspaceFileInvocation,
+  compileWorkspaceFileAction,
+  workspaceFileActionSchema,
+} from "./workspace-file-actions.js";
 import { runReviewedMacWorkspaceCommand } from "./workspace-command-review.js";
 
 test("rejects paths outside the agreed project and unsupported operations", () => {
@@ -23,8 +27,25 @@ test.skipIf(process.platform !== "darwin")(
           cwd: root,
           workspaceRoot: root,
           ownerAuthorizedWorkspace: () => authorized,
-          command: compileWorkspaceFileAction(input),
+          ...workspaceFileInvocation(input),
         });
+      const large = "한글 🎨 '\n$(touch never-created)".repeat(5000);
+      expect(
+        workspaceFileInvocation({ action: "create", path: "long.txt", text: large }).command,
+      ).not.toContain("never-created");
+      expect((await run({ action: "create", path: "long.txt", text: large })).exitCode).toBe(0);
+      expect(
+        (await run({ action: "create", path: "long.txt", text: "duplicate" })).exitCode,
+      ).not.toBe(0);
+      expect(await fs.readFile(join(root, "long.txt"), "utf8")).toBe(large);
+      expect(
+        (await run({ action: "replace", path: "long.txt", text: large + "end" })).exitCode,
+      ).toBe(0);
+      expect(await fs.readFile(join(root, "long.txt"), "utf8")).toBe(large + "end");
+      await expect(
+        run({ action: "replace", path: "long.txt", text: "가".repeat(100000) }),
+      ).rejects.toThrow();
+      expect(await fs.readFile(join(root, "long.txt"), "utf8")).toBe(large + "end");
       const text = "literal 'quote'; $(touch never-created)\n";
       expect((await run({ action: "create", path: "a.txt", text })).exitCode).toBe(0);
       expect((await run({ action: "list", path: "." })).output).toContain("a.txt");

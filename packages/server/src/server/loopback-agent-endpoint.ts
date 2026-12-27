@@ -1,3 +1,4 @@
+import { workspaceRequestBytes } from "@getpaseo/protocol/workspace-limits";
 import express from "express";
 import { createServer as createHTTPServer, type Server as HttpServer } from "node:http";
 import { formatHostForHttpUrl, type ListenTarget } from "./listeners.js";
@@ -113,6 +114,11 @@ export function createTerminalActivityJsonParser(): express.RequestHandler {
   return express.json({ inflate: false });
 }
 
+// A single file action may encode each byte as a six-byte JSON escape.
+export function createAgentMcpJsonParser(): express.RequestHandler {
+  return express.json({ limit: workspaceRequestBytes });
+}
+
 export function createLoopbackAgentEndpoint(
   options: LoopbackAgentEndpointOptions,
 ): LoopbackAgentEndpoint {
@@ -156,7 +162,7 @@ export function createLoopbackAgentEndpoint(
       }
       next();
     });
-    const parseJson = express.json();
+    const parseJson = createAgentMcpJsonParser();
     internalApp.post("/_internal/mcp/agents", parseJson, options.handleAgentMcpRequest);
     internalApp.get("/_internal/mcp/agents", parseJson, options.handleAgentMcpRequest);
     internalApp.delete("/_internal/mcp/agents", parseJson, options.handleAgentMcpRequest);

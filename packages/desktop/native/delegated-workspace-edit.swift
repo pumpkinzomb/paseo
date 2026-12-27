@@ -14,8 +14,15 @@ struct Request: Decodable {
   let after: String
 }
 struct EditError: Error { let message: String; init(_ message: String) { self.message = message } }
-let maxFile = 256 * 1024
-let maxSnippet = 4096
+// Limits come from the daemon's shared policy, never from the edit payload.
+func policyLimit(_ name: String) -> Int {
+  guard let raw = ProcessInfo.processInfo.environment[name], let value = Int(raw), value > 0 else { exit(64) }
+  return value
+}
+let maxFile = policyLimit("NEKO_FILE_BYTES")
+let maxSnippet = policyLimit("NEKO_SNIPPET_BYTES")
+let maxDepth = policyLimit("NEKO_PATH_DEPTH")
+let maxRequest = policyLimit("NEKO_REQUEST_BYTES")
 let flags = O_NOFOLLOW | O_CLOEXEC
 func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 func same(_ a: stat, _ b: stat) -> Bool { a.st_dev == b.st_dev && a.st_ino == b.st_ino }
@@ -75,9 +82,9 @@ func writeAll(_ fd: Int32, _ data: Data) throws {
 }
 func edit(_ q: Request) throws -> String {
   guard q.root.hasPrefix("/"), q.root.range(of: "[\\u{0}]", options: .literal) == nil,
-    q.parts.count > 0, q.parts.count <= 48, q.parts.allSatisfy(valid),
+    q.parts.count > 0, q.parts.count <= maxDepth, q.parts.allSatisfy(valid),
     q.expectedSha256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-    (q.action != nil || (!q.before.isEmpty && q.before != q.after)), q.before.utf8.count <= maxSnippet, q.after.utf8.count <= maxSnippet,
+    (q.action != nil || (!q.before.isEmpty && q.before != q.after)), q.before.utf8.count <= maxSnippet, q.after.utf8.count <= ((q.action == "create" || q.action == "replace") ? maxFile : maxSnippet),
     text(Data(q.before.utf8)), text(Data(q.after.utf8)) else { throw EditError("Invalid exact edit request") }
   var descriptors: [Int32] = []
   defer { for fd in descriptors.reversed() { close(fd) } }
@@ -110,7 +117,7 @@ func edit(_ q: Request) throws -> String {
     try recheckPath()
   }
   func create(_ data: Data, _ parts: [String]) throws -> String {
-    guard !parts.isEmpty, parts.count <= 48, parts.allSatisfy(valid) else { throw EditError("Invalid destination") }
+    guard !parts.isEmpty, parts.count <= maxDepth, parts.allSatisfy(valid) else { throw EditError("Invalid destination") }
     var dir = rootFD
     for piece in parts.dropLast() {
       let next = openat(dir, piece, O_RDONLY | O_DIRECTORY | flags)
@@ -226,7 +233,7 @@ func edit(_ q: Request) throws -> String {
 do {
   guard CommandLine.arguments.count == 1 else { throw EditError("No command arguments are permitted") }
   let input = Data((readLine() ?? "").utf8)
-  guard input.count <= 65536 else { throw EditError("Oversized edit request") }
+  guard input.count <= maxRequest else { throw EditError("Oversized edit request") }
   let q = try JSONDecoder().decode(Request.self, from: input)
   print(try edit(q))
 } catch let error as EditError {

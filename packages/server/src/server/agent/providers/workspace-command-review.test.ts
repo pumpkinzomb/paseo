@@ -1,3 +1,8 @@
+import {
+  workspaceDuration,
+  workspaceCommand,
+  workspaceLimits,
+} from "@getpaseo/protocol/workspace-limits";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { lstat, mkdir, readFile, realpath, rename, symlink, writeFile } from "node:fs/promises";
@@ -399,5 +404,40 @@ test.skipIf(process.platform !== "darwin")(
     managed = false;
     expect((await pending).exitCode).not.toBe(0);
     await expect(lstat(join(root, "stale"))).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+test("checks UTF-8 limits and separates heavy work from ordinary commands", () => {
+  expect(workspaceCommand.safeParse("x".repeat(128 * 1024)).success).toBe(true);
+  for (const s of ["x".repeat(128 * 1024 + 1), "가".repeat(44000), " ", "x\0y", "\ud800"])
+    expect(workspaceCommand.safeParse(s).success).toBe(false);
+  expect(workspaceDuration(false)).toBe(60000);
+  expect(workspaceDuration(true)).toBe(300000);
+  expect(workspaceDuration(false, 600000)).toBe(600000);
+  expect(() => workspaceDuration(true, workspaceLimits.maximumMs + 1)).toThrow();
+});
+test.skipIf(process.platform !== "darwin")(
+  "reports a timed out process and truncated output",
+  async () => {
+    const temp = await createTempDir("neko-limit-");
+    try {
+      const root = await realpath(temp);
+      const run = (command: string, timeoutMs: number) =>
+        runReviewedMacWorkspaceCommand({
+          cwd: root,
+          workspaceRoot: root,
+          command,
+          timeoutMs,
+          ownerAuthorizedWorkspace: () => true,
+          canManage: async () => false,
+        });
+      expect(await run("sleep 3", 150)).toMatchObject({ timedOut: true, exitCode: null });
+      expect(await run("printf '%040000d' 0", 3000)).toMatchObject({
+        truncated: true,
+        exitCode: 0,
+      });
+    } finally {
+      await removeTempDir(temp);
+    }
   },
 );

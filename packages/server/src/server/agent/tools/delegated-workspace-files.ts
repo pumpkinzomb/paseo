@@ -1,3 +1,4 @@
+import { workspaceLimits } from "@getpaseo/protocol/workspace-limits";
 import { workspaceEntryAllowed, containsBinaryControls } from "./workspace-entry-policy.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -12,12 +13,12 @@ import type { ProjectRegistry, WorkspaceRegistry } from "../../workspace-registr
 
 type Query = z.output<typeof DelegatedWorkspaceFilesQuerySchema>;
 type Result = z.output<typeof DelegatedWorkspaceFilesResultSchema>;
-const maxTextBytes = 256 * 1024;
-const maxDirectoryEntries = 3000;
+const maxTextBytes = workspaceLimits.fileBytes;
+const maxDirectoryEntries = workspaceLimits.directoryEntries;
 // Bound the encoded MCP reply as well as the disk read.
-const maxReplyBytes = 2300;
+const maxReplyBytes = workspaceLimits.pageEncodedBytes;
 const encodedBytes = (value: string) => Buffer.byteLength(JSON.stringify(value)) - 2;
-const maxPageNames = 24;
+const maxPageNames = workspaceLimits.pageNames;
 type FileStat = Awaited<ReturnType<typeof lstat>>;
 const same = (a: FileStat, b: FileStat) => a.dev === b.dev && a.ino === b.ino;
 
@@ -48,7 +49,7 @@ async function readText(
   assertStable: () => Promise<void>,
 ): Promise<{ text: string; sha256: string }> {
   if (!info.isFile() || info.nlink !== 1 || info.size > maxTextBytes)
-    throw Error("Only regular text files up to 256 KiB are readable.");
+    throw Error(`Only regular text files up to ${maxTextBytes / 1024} KiB are readable.`);
   if (!constants.O_NOFOLLOW || !constants.O_NONBLOCK)
     throw Error("This host cannot securely inspect project text files.");
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -98,7 +99,7 @@ function textPage(
   let clippedLine = false;
   let excerpt = "";
   let size = 0;
-  while (end < lines.length && end < start + 100) {
+  while (end < lines.length && end < start + workspaceLimits.pageLines) {
     const line = lines[end]!;
     const length = encodedBytes(line) + (end === start ? 0 : 2);
     if (size + length > maxReplyBytes) {
@@ -209,8 +210,8 @@ export async function inspectDelegatedWorkspaceFiles(
   const parts = relativePath === "" ? [] : relativePath.split("/");
   if (
     isAbsolute(relativePath) ||
-    Buffer.byteLength(relativePath) > 512 ||
-    parts.length > 48 ||
+    Buffer.byteLength(relativePath) > workspaceLimits.pathBytes ||
+    parts.length > workspaceLimits.pathDepth ||
     parts.some((part) => !workspaceEntryAllowed(part, deps.managed))
   )
     throw Error("Use a visible path relative to the granted workspace.");
@@ -250,7 +251,7 @@ export async function inspectDelegatedWorkspaceFiles(
       await assertStable();
       const entries: Array<{ name: string; kind: "directory" | "file" }> = [];
       let offset = query.offset;
-      let remaining = maxReplyBytes;
+      let remaining: number = maxReplyBytes;
       for (; offset < sorted.length && entries.length < maxPageNames; offset++) {
         const name = sorted[offset]!;
         const cost = Buffer.byteLength(JSON.stringify(name)) + 40;

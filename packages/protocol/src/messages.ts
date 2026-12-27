@@ -119,6 +119,12 @@ export {
   type NotificationPreferencesInput,
 } from "./notification-preferences.js";
 import { z } from "zod";
+import {
+  workspaceLimits,
+  workspaceCommand,
+  workspaceTimeout,
+  workspaceText,
+} from "./workspace-limits.js";
 import { defineSyncCollectionSchemas } from "./sync/schemas.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { CLIENT_CAPS } from "./client-capabilities.js";
@@ -2771,10 +2777,10 @@ export const PassiveLeadNoteRequestSchema = z.strictObject({
   text: z.string().trim().min(1).max(2000),
 });
 export const DelegatedWorkspaceEditQuerySchema = z.strictObject({
-  relativePath: z.string().min(1).max(512),
+  relativePath: z.string().min(1).max(workspaceLimits.pathBytes),
   expectedSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  before: z.string().min(1).max(4096),
-  after: z.string().max(4096),
+  before: z.string().min(1).max(workspaceLimits.snippetBytes),
+  after: z.string().max(workspaceLimits.snippetBytes),
 });
 export const DelegatedWorkspaceEditResultSchema = z.strictObject({
   relativePath: z.string(),
@@ -2803,7 +2809,8 @@ export const LinkedWorkspaceCommandRequestSchema = z.strictObject({
   requestId: z.string().min(1).max(256),
   projectId: delegatedOperationAtom,
   workspaceId: delegatedOperationAtom,
-  command: z.string().trim().min(1).max(8192),
+  command: workspaceCommand,
+  timeoutMs: workspaceTimeout.optional(),
 });
 export const LinkedWorkspaceCommandResponseSchema = z.strictObject({
   type: z.literal("workspace.linked.command.response"),
@@ -2812,7 +2819,8 @@ export const LinkedWorkspaceCommandResponseSchema = z.strictObject({
     projectId: delegatedOperationAtom,
     workspaceId: delegatedOperationAtom,
     result: z.strictObject({
-      output: z.string().max(8400),
+      output: z.string().max(workspaceLimits.outputBytes + workspaceLimits.gitHintChars),
+      timedOut: z.boolean().optional(),
       exitCode: z.number().int().nullable(),
       truncated: z.boolean(),
       boundary: z.literal("workspace"),
@@ -2828,24 +2836,24 @@ export const LinkedWorkspaceEditRequestSchema = z.strictObject({
   query: z.discriminatedUnion("action", [
     z.strictObject({
       action: z.literal("create"),
-      path: z.string().min(1).max(512),
-      text: z.string().max(4096),
+      path: z.string().min(1).max(workspaceLimits.pathBytes),
+      text: workspaceText,
     }),
     z.strictObject({
       action: z.literal("replace"),
-      path: z.string().min(1).max(512),
-      text: z.string().max(4096),
+      path: z.string().min(1).max(workspaceLimits.pathBytes),
+      text: workspaceText,
       expectedSha256: z.string().regex(/^[a-f0-9]{64}$/),
     }),
     z.strictObject({
       action: z.literal("copy"),
-      path: z.string().min(1).max(512),
-      destination: z.string().min(1).max(512),
+      path: z.string().min(1).max(workspaceLimits.pathBytes),
+      destination: z.string().min(1).max(workspaceLimits.pathBytes),
       expectedSha256: z.string().regex(/^[a-f0-9]{64}$/),
     }),
     z.strictObject({
       action: z.literal("delete"),
-      path: z.string().min(1).max(512),
+      path: z.string().min(1).max(workspaceLimits.pathBytes),
       expectedSha256: z.string().regex(/^[a-f0-9]{64}$/),
     }),
   ]),
@@ -2866,13 +2874,18 @@ export const LinkedWorkspaceEditResponseSchema = z.strictObject({
 export const DelegatedWorkspaceFilesQuerySchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("list"),
-    relativePath: z.string().max(1024).default(""),
-    offset: z.number().int().min(0).max(3000).default(0),
+    relativePath: z.string().max(workspaceLimits.pathBytes).default(""),
+    offset: z.number().int().min(0).max(workspaceLimits.directoryEntries).default(0),
   }),
   z.strictObject({
     kind: z.literal("read"),
-    relativePath: z.string().min(1).max(1024),
-    startLine: z.number().int().min(1).max(262145).default(1),
+    relativePath: z.string().min(1).max(workspaceLimits.pathBytes),
+    startLine: z
+      .number()
+      .int()
+      .min(1)
+      .max(workspaceLimits.fileBytes + 1)
+      .default(1),
   }),
 ]);
 export const DelegatedWorkspaceFilesResultSchema = z.discriminatedUnion("kind", [
@@ -2886,14 +2899,14 @@ export const DelegatedWorkspaceFilesResultSchema = z.discriminatedUnion("kind", 
           kind: z.enum(["directory", "file"]),
         }),
       )
-      .max(24),
+      .max(workspaceLimits.pageNames),
     nextOffset: z.number().int().nullable(),
   }),
   z.strictObject({
     kind: z.literal("read"),
     relativePath: z.string(),
     startLine: z.number().int(),
-    text: z.string().max(4000),
+    text: z.string().max(workspaceLimits.pageResponseChars),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
     nextStartLine: z.number().int().nullable(),
     clippedLine: z.boolean(),

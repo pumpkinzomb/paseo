@@ -1,3 +1,8 @@
+import {
+  workspaceCommand,
+  workspaceTimeout,
+  workspaceLimits,
+} from "@getpaseo/protocol/workspace-limits";
 import { RESEARCH_SCOPE_GUIDANCE } from "../pipeline-guidance.js";
 import { defaultAssistantSelection } from "../../default-assistant/index.js";
 import { workReview, workReviewInput, workReviewOutput } from "./work-review.js";
@@ -36,7 +41,7 @@ import {
 } from "./connected-workspace-operation.js";
 import { runReviewedMacWorkspaceCommand } from "../providers/workspace-command-review.js";
 import {
-  compileWorkspaceFileAction,
+  workspaceFileInvocation,
   workspaceFileActionSchema,
 } from "../providers/workspace-file-actions.js";
 import { homedir } from "node:os";
@@ -2837,10 +2842,10 @@ function createToolCatalog(
     "run_reviewed_workspace_command",
     {
       title: "Run a workspace command or manage files on this Mac or a connected Mac",
-      description:
-        "Supply exactly one command or fileAction. To target a registered workspace include projectId and workspaceId together. Add serverId for a connected Mac. Builds and tests share the destination host budget. For explicitly urgent work, prefix a command with NEKO_RUN_NOW=1 to skip the brief queue. Commands run for up to 30 seconds in the registered workspace on the target Mac. Live leads and coordinators run shell commands with the target user's normal terminal file, process and network access. Project-only grants and structured file operations retain workspace boundaries. Other sessions run offline with an isolated home. Check exitCode and inspect the destination before retrying uncertain work. File actions use relative paths: list, read, create, replace, copy, delete or deleteDirectory. For explicitly targeted replace, copy and delete pass expectedSha256 from a fresh read. Use deleteDirectory with recursive true only to remove a requested directory and its contents. For a local owner-selected project include projectTaskId.",
+      description: `Supply exactly one command or fileAction. To target a registered workspace include projectId and workspaceId together. Add serverId for a connected Mac. Builds and tests share the destination host budget. For explicitly urgent work, prefix a command with NEKO_RUN_NOW=1 to skip the brief queue. Commands accept ${workspaceLimits.commandBytes / 1024} KiB UTF-8. Prefer fileAction create or replace for whole files up to ${workspaceLimits.fileBytes / 1024} KiB UTF-8 in one call. Do not embed file contents in commands. Commands default to ${workspaceLimits.normalMs / 1000} seconds or ${workspaceLimits.heavyMs / 60000} minutes for recognized builds, tests and other heavy work. Optional timeoutMs up to ${workspaceLimits.maximumMs}. Check timedOut and truncated before continuing. Live leads and coordinators run shell commands with the target user's normal terminal file, process and network access. Project-only grants and structured file operations retain workspace boundaries. Other sessions run offline with an isolated home. Check exitCode and inspect the destination before retrying uncertain work. File actions use relative paths: list, read, create, replace, copy, delete or deleteDirectory. For explicitly targeted replace, copy and delete pass expectedSha256 from a fresh read. Use deleteDirectory with recursive true only to remove a requested directory and its contents. For a local owner-selected project include projectTaskId.`,
       inputSchema: z.strictObject({
-        command: z.string().trim().min(1).max(8192).optional(),
+        command: workspaceCommand.optional(),
+        timeoutMs: workspaceTimeout.optional(),
         fileAction: workspaceFileActionSchema.optional(),
         serverId: z.string().min(1).max(256).optional(),
         projectId: z.string().min(1).max(256).optional(),
@@ -2853,9 +2858,20 @@ function createToolCatalog(
       }),
     },
     async (
-      { command, fileAction, projectTaskId, serverId, projectId, workspaceId, expectedSha256 },
+      {
+        command,
+        timeoutMs,
+        fileAction,
+        projectTaskId,
+        serverId,
+        projectId,
+        workspaceId,
+        expectedSha256,
+      },
       context,
     ) => {
+      if (fileAction && timeoutMs !== undefined)
+        throw new PaseoToolInputError("Use timeoutMs only with command.");
       if ((command === undefined) === (fileAction === undefined))
         throw new PaseoToolInputError("Provide exactly one of fileAction or command.");
       const current = await access.current();
@@ -2886,6 +2902,7 @@ function createToolCatalog(
             workspaceId,
             fileAction,
             command,
+            timeoutMs,
             expectedSha256,
           };
           if (remote) {
@@ -2932,7 +2949,7 @@ function createToolCatalog(
           );
           return { content: [], structuredContent: ensureValidJson(result) };
         };
-        return runTarget();
+        return withCommandProgress(context.notifyProgress, runTarget);
       }
       const runLocal = async () => {
         if (!canEditWorkspace(current.agent))
@@ -2968,7 +2985,7 @@ function createToolCatalog(
           canManage: canManageSessions,
           execution: commandScope || fileAction ? "workspace" : "terminal",
           ...(commandScope ? { expectedProjectIdentity: commandScope.identity } : {}),
-          command: fileAction ? compileWorkspaceFileAction(fileAction) : command!,
+          ...(fileAction ? workspaceFileInvocation(fileAction) : { command: command!, timeoutMs }),
           signal: context.signal,
           ownerAuthorizedWorkspace: () => {
             const latest = access.caller();
@@ -2987,7 +3004,7 @@ function createToolCatalog(
         });
         return { content: [], structuredContent: ensureValidJson(result) };
       };
-      return runLocal();
+      return withCommandProgress(context.notifyProgress, runLocal);
     },
   );
 
@@ -10097,4 +10114,13 @@ function projectStoredAgentSnapshot(
     deps.agentManager.getAgentBackgroundWorkSummary(record.id),
     deps.agentManager.getAgentWaitingOn(record.id),
   );
+}
+
+async function withCommandProgress<T>(notify: (() => void) | undefined, run: () => Promise<T>) {
+  const timer = notify ? setInterval(notify, workspaceLimits.progressMs) : undefined;
+  try {
+    return await run();
+  } finally {
+    clearInterval(timer);
+  }
 }

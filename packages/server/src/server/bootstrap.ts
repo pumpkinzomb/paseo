@@ -91,6 +91,7 @@ import {
 export { parseListenString, formatListenTarget, type ListenTarget } from "./listeners.js";
 import {
   createLoopbackAgentEndpoint,
+  createAgentMcpJsonParser,
   createTerminalActivityJsonParser,
   isLoopbackRemoteAddress,
   type LoopbackAgentEndpoint,
@@ -1210,6 +1211,8 @@ async function assemblePaseoDaemon({
     }),
   );
 
+  const agentMcpRoute = "/_internal/mcp/agents";
+  app.post(agentMcpRoute, createAgentMcpJsonParser());
   app.use(express.json());
 
   // Health check endpoint
@@ -2644,7 +2647,6 @@ async function assemblePaseoDaemon({
 
   {
     const inlineReadPages = new McpInlineReadPages();
-    const agentMcpRoute = "/_internal/mcp/agents";
 
     // Stateless serving: createMcpHandler builds a fresh server per request and
     // serves both protocol eras — modern 2026-07-28 (per-request envelope) and
