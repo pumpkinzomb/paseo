@@ -1,13 +1,28 @@
+// Exclude only explicit model usage quantities from credential-label matching.
+// Keep other labels and assignments in the same sentence visible to both checks.
+function credentialContext(text: string) {
+  if (
+    /(?:access|api|auth|session|refresh|login|bearer|인증|접근|로그인|세션|갱신|액세스)[ _-]*(?:토큰|tokens?)/iu.test(
+      text,
+    )
+  )
+    return text;
+  return text.replace(
+    /(?<![\p{L}\p{N}_-])(?:토큰|tokens?)[ \t]+\d{1,4}(?:\.\d{1,2})?[kmb](?=$|[ \t,)]|\.(?=\s|$)|(?:로|으로|부터|까지|를|을|씩|에서)(?:\s|$|[.,)]))/giu,
+    "usage",
+  );
+}
+
 // Never interpolate arbitrary credential text. Only copy a known storage class
 // and a restrictive condition from an affirmative owner statement.
 export function containsCredential(text: string) {
   return /(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-zA-Z0-9_-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+|\bbearer\s+\S+|(?:password|passphrase|api[ _-]?key|secret|token|credential|private[ _-]?key|인증값|시크릿|비밀번호|비번|암호|인증번호|인증코드|토큰|개인키|api\s*키)(?:값|는|은|가|이)?\s*(?:[:=]|is\b|[a-zA-Z0-9_!$%#-]{4,})|\b[a-z]+:\/\/[^/\s]+:[^/\s]+@)/iu.test(
-    text,
+    credentialContext(text),
   );
 }
 export function credentialLabel(text: string) {
   return /(?:password|passphrase|api[ _-]?(?:key|키)|secret|token|credential|private[ _-]?key|비밀번호|패스워드|비번|암호|토큰|인증(?:값|키|번호|코드|정보)|시크릿|개인\s*키|배포\s*키|보안\s*키|접근\s*키|복구\s*코드|일회용\s*코드)/iu.test(
-    text,
+    credentialContext(text),
   );
 }
 

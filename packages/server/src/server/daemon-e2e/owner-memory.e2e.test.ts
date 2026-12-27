@@ -539,7 +539,10 @@ test(
         });
       const result = await submit();
       expect(result.isError, JSON.stringify(result)).not.toBe(true);
-      expect((await submit()).isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({ saved: true });
+      const duplicate = await submit();
+      expect(duplicate.isError).not.toBe(true);
+      expect(duplicate.structuredContent).toMatchObject({ saved: false, retry: false });
       release();
       await owner.waitForFinish(agent.id);
       expect((await owner.manageOwnerMemory({ kind: "read" }, agent.id)).entries[0]?.key).toBe(

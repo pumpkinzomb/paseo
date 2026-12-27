@@ -1,5 +1,11 @@
 import { timelineSchema } from "./timeline/index.js";
-import { decisionExcerpt, ConversationConsolidator } from "./memory-consolidation.js";
+import { credentialLabel, containsCredential } from "./memory-facts.js";
+import {
+  decisionExcerpt,
+  ConversationConsolidator,
+  eligibleExcerpt,
+  synthesisToolResult,
+} from "./memory-consolidation.js";
 import {
   ProjectRetrospectiveStore,
   type RetrospectiveSnapshot,
@@ -1086,4 +1092,44 @@ test("recovers recurring subjects without another prompt, never restores deleted
   const next = restart();
   await next.recoverHistory(["a"], accept);
   expect((await next.read()).entries).toEqual([]);
+});
+
+test("token budgets survive synthesis while credential values remain excluded", async () => {
+  for (const line of ["모델 토큰 80M로 시작", "컨텍스트 토큰 512K까지 확대", "model tokens 128k"]) {
+    expect(eligibleExcerpt(line)).toBe(true);
+  }
+  for (const line of [
+    "토큰 80M-secret",
+    "토큰 512Kxyz",
+    "토큰 80M로 시작, API 키: fake12345",
+    "토큰 80M, bearer fakevalue",
+    "access_token 512K",
+    "토큰=512K",
+    "token 80M:secret",
+    "token 80M.hidden",
+    "인증 토큰 512K",
+    "access token 80M",
+  ]) {
+    expect(credentialLabel(line) || containsCredential(line)).toBe(true);
+  }
+  const { memory, capture, accept } = await fixture();
+  await capture("모델 사용량은 토큰 80M로 시작해줘", "a");
+  await capture("모델 사용량은 토큰 80M로 시작하고 확인해줘", "b");
+  const ticket = (await memory.prepareSynthesis("lead", await memory.read(), accept))!.ticket;
+  const decision = {
+    action: "create" as const,
+    ticket,
+    key: "모델 사용량",
+    sources: [0, 1],
+    observation: "모델 사용량은 토큰 80M로 시작한다.",
+  };
+  const submit = () => synthesisToolResult(() => memory.resolveSynthesis("lead", decision));
+  expect(await submit()).toEqual({ saved: true });
+  expect(await submit()).toMatchObject({ saved: false, retry: false });
+  expect((await memory.read()).entries).toHaveLength(1);
+  await expect(
+    synthesisToolResult(async () => {
+      throw Error("storage unavailable");
+    }),
+  ).rejects.toThrow("storage unavailable");
 });

@@ -6,6 +6,17 @@ import type { Embedder } from "./local-embeddings.js";
 import type { OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
 import type { Inference } from "./memory-synthesis.js";
 
+export class SynthesisSkipped extends Error {}
+
+export async function synthesisToolResult(resolve: () => Promise<{ saved: boolean }>) {
+  try {
+    return await resolve();
+  } catch (error) {
+    if (!(error instanceof SynthesisSkipped)) throw error;
+    return { saved: false, reason: error.message, retry: false };
+  }
+}
+
 type Evidence = Inference["evidence"][number] & { text: string };
 // Private candidate metadata only. Never infer admission from provider prompt formatting.
 export function originalDigest({
@@ -488,17 +499,18 @@ export class ConversationConsolidator {
     snapshot: OwnerMemorySnapshot,
   ): Promise<Validated | undefined> {
     const offer = this.pending;
-    if (!offer || !this.owns(agentId, input.ticket)) throw Error("No matching memory request");
+    if (!offer || !this.owns(agentId, input.ticket))
+      throw new SynthesisSkipped("No matching memory request");
     this.pending = undefined;
     const generation = this.generation;
     const active = () =>
       generation === this.generation && offer.active() && offer.expires > this.now();
     if (!active() || !snapshot.enabled || snapshot.revision !== offer.revision)
-      throw Error("Memory changed or expired");
+      throw new SynthesisSkipped("Memory changed or expired");
     if (input.action === "skip") return;
     const { key, text, prior, facts: selected } = selectedFacts(offer, input, snapshot);
     if (prior && overlap(prior.text, text) === 0)
-      throw Error("Observation does not match the original subject");
+      throw new SynthesisSkipped("Observation does not match the original subject");
     const supported = await compare(
       this.model,
       text,
@@ -511,10 +523,10 @@ export class ConversationConsolidator {
       (offer.historical &&
         !supported.every((r) => r.score !== undefined && r.score >= -3 && r.similarity >= 0.48))
     )
-      throw Error("Insufficient semantic support");
+      throw new SynthesisSkipped("Insufficient semantic support");
     checkOmissions(offer, selected, facts, text, input.action);
     const corpus = checkDetails(text, prior, facts, input);
-    if (!overlap(text, corpus)) throw Error("Insufficient semantic support");
+    if (!overlap(text, corpus)) throw new SynthesisSkipped("Insufficient semantic support");
     return {
       key,
       text,
@@ -552,11 +564,11 @@ function checkOmissions(
 ) {
   const last = offer.facts.indexOf(facts.at(-1)!);
   if (action === "correct" && last !== offer.facts.length - 1)
-    throw Error("No explicit correction");
+    throw new SynthesisSkipped("No explicit correction");
   for (const [i, item] of offer.facts.entries()) {
     if (facts.includes(item)) continue;
     if (i <= last && !selected.includes(item)) continue;
-    if (!restatement(item.text, text)) throw Error("Insufficient semantic support");
+    if (!restatement(item.text, text)) throw new SynthesisSkipped("Insufficient semantic support");
   }
 }
 
@@ -564,16 +576,16 @@ function selectedFacts(offer: Offer, input: Decision, snapshot: OwnerMemorySnaps
   const facts = offer.facts.filter((_, i) => input.sources.includes(i));
   const key = input.key,
     text = input.observation;
+  if (facts.length < 2 || facts.length !== input.sources.length)
+    throw new SynthesisSkipped("Need two distinct offered sources");
   if (
     !text ||
     !key ||
     !eligibleExcerpt(text) ||
     !eligibleExcerpt("subject · " + key) ||
-    key.startsWith("Topic · ") ||
-    facts.length < 2 ||
-    facts.length !== input.sources.length
+    key.startsWith("Topic · ")
   )
-    throw Error("Missing or unsafe evidence");
+    throw new SynthesisSkipped("Observation or key not eligible for memory");
   const prior = offer.related.find((x) => x.key === key);
   const create = input.action === "create";
   if (
@@ -582,33 +594,33 @@ function selectedFacts(offer: Offer, input: Decision, snapshot: OwnerMemorySnaps
         !!offer.related.length
       : !prior
   )
-    throw Error("Check existing observation first");
+    throw new SynthesisSkipped("Check existing observation first");
   return { key, text, prior, facts };
 }
 function checkDetails(text: string, prior: Entry | undefined, facts: Evidence[], input: Decision) {
   const newest = facts.at(-1)!;
   const correction = input.action === "correct";
   if (correction && (!replacement.test(newest.text) || conflicts(newest.text, text)))
-    throw Error("No explicit correction");
+    throw new SynthesisSkipped("No explicit correction");
   if (
     prior &&
     !correction &&
     (prior.text.match(/\d+/g) ?? []).some((n) => !text.match(/\d+/g)?.includes(n))
   )
-    throw Error("Refinement dropped a previous quantity");
+    throw new SynthesisSkipped("Refinement dropped a previous quantity");
   if (
     !correction &&
     [...facts.map((e) => e.text), ...(prior ? [prior.text] : [])].some((line) =>
       conflicts(line, text),
     )
   )
-    throw Error("Conflicting evidence");
+    throw new SynthesisSkipped("Conflicting evidence");
   const corpus = facts.map((x) => x.text).join(" ") + " " + (prior?.text ?? "");
   if (
     ((input.key + " " + text).match(/\d+/g) ?? []).some(
       (number) => !corpus.match(/\d+/g)?.includes(number),
     )
   )
-    throw Error("Unverified number");
+    throw new SynthesisSkipped("Unverified number");
   return corpus;
 }

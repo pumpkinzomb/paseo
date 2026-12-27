@@ -11,6 +11,7 @@ import {
 import { notebookInsights, historyReview } from "./memory-insights.js";
 import {
   ConversationConsolidator,
+  SynthesisSkipped,
   decisionExcerpt,
   synthesisWork,
   type SynthesisWork,
@@ -457,7 +458,7 @@ export class OwnerMemory {
     const room = [this, ...this.conversations.values()].find((memory) =>
       memory.engine.owns(agentId, input.ticket),
     );
-    if (!room) throw Error("No pending observation for this lead");
+    if (!room) throw new SynthesisSkipped("No pending observation for this lead");
     const work = room.engine.checkpoint(input.ticket);
     const result = await room.commitSynthesis(agentId, input);
     if (work) await room.acknowledge(work);

@@ -70,7 +70,7 @@ import {
   managerMacPin,
   isLiveSessionManager,
 } from "./session-authority.js";
-import { synthesisInput, type Decision } from "../memory-consolidation.js";
+import { synthesisInput, synthesisToolResult, type Decision } from "../memory-consolidation.js";
 
 import { registerPaseoProductGapTool, pendingProductGaps } from "./paseo-product-gap.js";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
@@ -7094,12 +7094,14 @@ function createToolCatalog(
       {
         title: "Consolidate related conversation evidence",
         description:
-          "Only for a current synthesis ticket in the owner memory block. For weekly coaching use the ticket instructions for trial, confirmation or withdrawal. Cite unique provided source indices. No arbitrary notes, permissions or credentials. Skip on conflict or ambiguity. Never retry.",
+          "Only for a current synthesis ticket in the owner memory block. For weekly coaching use the ticket instructions for trial, confirmation or withdrawal. Cite unique provided source indices. No arbitrary notes, permissions or credentials. Skip on conflict or ambiguity. saved:false is a normal background decision. Continue the user task without reporting a tool failure or retrying.",
         inputSchema: synthesisInput,
       },
       async (input) => ({
         content: [],
-        structuredContent: ensureValidJson(await resolveSynthesis(callerAgentId, input)),
+        structuredContent: ensureValidJson(
+          await synthesisToolResult(() => resolveSynthesis(callerAgentId, input)),
+        ),
       }),
     );
   }
