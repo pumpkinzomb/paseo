@@ -1,5 +1,5 @@
 import { it, expect } from "vitest";
-import { externalSiteHome } from "./external-site";
+import { chromeHintKey, externalSiteHome, savedSiteRoots } from "./external-site";
 it("opens a clean site home without forwarding any sign-in state", () => {
   expect(externalSiteHome("https://dash.cloudflare.com/login?next=foo#fragment")).toBe(
     "https://dash.cloudflare.com/",
@@ -18,4 +18,34 @@ it("opens a clean site home without forwarding any sign-in state", () => {
     null,
   ])
     expect(externalSiteHome(input)).toBeNull();
+});
+it("separates Chrome hints by profile and exact site without retaining navigation data", async () => {
+  const key = await chromeHintKey("work", "https://app.example/");
+  expect(key).toMatch(/^neko\.chrome\.reconnect\.[0-9a-f]{64}$/);
+  expect(await chromeHintKey("home", "https://app.example/")).not.toBe(key);
+  expect(await chromeHintKey("work", "https://other.example/")).not.toBe(key);
+  for (const value of [
+    "https://app.example/login?token=x",
+    "http://app.example/",
+    "file:///tmp/a",
+    "https://user@app.example/",
+  ])
+    expect(await chromeHintKey("work", value)).toBeNull();
+});
+
+it("restores only unique canonical public site bookmarks", () => {
+  expect(
+    savedSiteRoots(
+      JSON.stringify([
+        "https://app.example/",
+        "https://app.example/",
+        "https://site.example/?code=x",
+        "javascript:void(0)",
+        "https://localhost/",
+        null,
+        {},
+      ]),
+    ),
+  ).toEqual(["https://app.example/"]);
+  expect(savedSiteRoots("bad")).toEqual([]);
 });

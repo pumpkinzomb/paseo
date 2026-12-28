@@ -117,6 +117,16 @@ function fmtMB(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function verifyChromeBridge(resources) {
+  const source = path.join(__dirname, "../chrome-bridge");
+  for (const file of ["manifest.json", "worker.js"]) {
+    const shipped = fs.readFileSync(path.join(resources, "chrome-bridge", file));
+    if (!shipped.equals(fs.readFileSync(path.join(source, file))))
+      throw new Error("Stale Chrome bridge: " + file);
+  }
+}
+exports.verifyChromeBridge = verifyChromeBridge;
+
 exports.pruneNativeModules = pruneNativeModules;
 
 exports.default = async function afterPack(context) {
@@ -124,6 +134,11 @@ exports.default = async function afterPack(context) {
   const arch = ARCH_MAP[context.arch] || process.arch;
 
   const bundleName = context.packager.appInfo.productFilename;
+  const resources =
+    platform === "darwin"
+      ? path.join(context.appOutDir, bundleName + ".app", "Contents", "Resources")
+      : path.join(context.appOutDir, "resources");
+  verifyChromeBridge(resources);
   pruneNativeModules(context.appOutDir, platform, arch, bundleName);
 
   if (platform === "darwin") {

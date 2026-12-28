@@ -758,3 +758,21 @@ it("prunes bundled Claude Agent SDK binaries whether hoisted or nested under @ge
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("rejects missing or stale packaged Chrome bridge components", () => {
+  const { verifyChromeBridge } = requireFromTest("../../scripts/after-pack.js");
+  const root = mkdtempSync(join(tmpdir(), "neko-extension-"));
+  try {
+    const dest = join(root, "chrome-bridge");
+    mkdirSync(dest);
+    for (const file of ["manifest.json", "worker.js"]) {
+      expect(() => verifyChromeBridge(root)).toThrow(file);
+      writeFileSync(join(dest, file), "old");
+      expect(() => verifyChromeBridge(root)).toThrow("Stale Chrome bridge: " + file);
+      copyFileSync(join(packageRoot, "chrome-bridge", file), join(dest, file));
+    }
+    verifyChromeBridge(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -193,8 +193,13 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
               ipcRenderer.removeListener("neko:chrome-started", listener);
             };
           },
-          chromeTab: (id: string, action: "start" | "stop" | "read" | "extension") =>
-            ipcRenderer.invoke("neko:chrome-tab", id, action),
+          tabBrowsers: () => ipcRenderer.invoke("neko:tab-browsers"),
+          chromeTab: (
+            id: string,
+            action: "start" | "stop" | "read" | "extension",
+            target?: string,
+            savedSite?: string,
+          ) => ipcRenderer.invoke("neko:chrome-tab", id, action, target, savedSite),
         }
       : {}),
     profilePartition: PASEO_BROWSER_PROFILE_PARTITION,

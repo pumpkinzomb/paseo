@@ -1,6 +1,23 @@
 // No access to cookies, history, credentials or other tabs. Only an explicit
 // toolbar click grants activeTab. Never accept a script or a tab id from a page.
 let link;
+function allowedSite(url) {
+  return (
+    url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !url.port &&
+    ![
+      "accounts.google.com",
+      "myaccount.google.com",
+      "login.microsoftonline.com",
+      "appleid.apple.com",
+      "auth.openai.com",
+    ].includes(url.hostname) &&
+    /\.[a-z]{2,}$/i.test(url.hostname) &&
+    !/\.(internal|local|localhost)$/i.test(url.hostname)
+  );
+}
 function close(connection) {
   if (link !== connection) return;
   link = undefined;
@@ -8,64 +25,111 @@ function close(connection) {
   connection.port.disconnect();
 }
 chrome.runtime.onConnectExternal.addListener((port) => {
+  // Chrome can report the original navigation even after replaceState removed the fragment.
   const sender = port.sender;
-  if (
-    port.name !== "neko-tab-v1" ||
-    !sender?.tab?.id ||
-    sender.frameId !== 0 ||
-    !/^http:\/\/127\.0\.0\.1:\d+\/$/.test(sender.url) ||
-    link
-  )
+  const picker = /^http:\/\/127\.0\.0\.1:\d+\/(?:#([a-f0-9]{64}))?$/.exec(sender?.url);
+  if (port.name !== "neko-tab-v1" || !sender?.tab?.id || sender.frameId !== 0 || !picker)
     return port.disconnect();
-  const current = { port, consumer: sender.tab.id };
+  if (link) {
+    port.postMessage({ busy: true });
+    port.disconnect();
+    return;
+  }
+  const current = { port, consumer: sender.tab.id, epoch: 0, loading: false };
   link = current;
   port.onDisconnect.addListener(() => close(current));
   port.onMessage.addListener(async (msg) => {
     if (link !== current) return;
     try {
-      if (!current.origin) {
-        const url = new URL(msg.site);
-        if (
-          url.origin !== msg.site ||
-          url.protocol !== "https:" ||
-          url.hostname === "accounts.google.com"
-        )
-          return close(current);
+      if (!current.code) {
+        const url = msg.site === null ? null : new URL(msg.site);
+        if (url && (!allowedSite(url) || url.origin !== msg.site)) return close(current);
         if (!/^[a-f0-9]{6}$/.test(msg.code)) return close(current);
+        if (picker[1] && !picker[1].startsWith(msg.code)) return close(current);
         current.code = msg.code;
-        current.origin = url.origin;
+        current.origin = url?.origin;
         await chrome.action.setBadgeText({ text: "LINK" });
-        port.postMessage({ ready: true });
+        port.postMessage({ ready: true, protocol: 2 });
         return;
       }
-      if (!current.target || !current.documentId || !Number.isSafeInteger(msg.seq))
-        return close(current);
-      const [{ result }] = await chrome.scripting.executeScript({
-        target: { tabId: current.target, documentIds: [current.documentId] },
-        func: inspect,
-        args: [current.origin, msg.task],
-      });
-      if (!result || link !== current) return close(current);
-      port.postMessage({ seq: msg.seq, result });
+      if (msg.keepAlive === true) return;
+      await dispatch(current, msg);
     } catch {
       close(current);
     }
   });
 });
+
+async function dispatch(current, msg) {
+  const port = current.port;
+  if (!current.target || !Number.isSafeInteger(msg.seq)) return close(current);
+  const epoch = current.epoch;
+  const probe = msg.task === null;
+  const reply = (result) => {
+    if (link === current) port.postMessage({ seq: msg.seq, result });
+  };
+  const paused = () => reply(probe ? { paused: true } : { error: true });
+  if (current.loading || (!probe && (!current.documentId || msg.epoch !== epoch))) return paused();
+  // Probe the current main frame. Commands may only address its verified document.
+  const target = probe
+    ? { tabId: current.target, frameIds: [0] }
+    : { tabId: current.target, documentIds: [current.documentId] };
+  let response;
+  try {
+    response = await chrome.scripting.executeScript({
+      target,
+      func: inspect,
+      args: [current.origin, msg.task, null, epoch],
+    });
+  } catch {
+    if (current.epoch !== epoch) return paused();
+    return close(current);
+  }
+  if (link !== current) return;
+  if (current.epoch !== epoch) return paused();
+  const { documentId, result } = response[0] ?? {};
+  if (!result || !documentId) return close(current);
+  if (probe) return acceptDocument(current, documentId, result, reply, paused);
+  if (documentId !== current.documentId) return close(current);
+  reply(result);
+}
+function acceptDocument(current, documentId, result, reply, paused) {
+  if (!result.ok) return close(current);
+  if (current.documentId && current.documentId !== documentId) {
+    current.documentId = undefined;
+    current.epoch++;
+    return paused();
+  }
+  current.documentId = documentId;
+  return reply({ ok: true, epoch: current.epoch });
+}
 chrome.action.onClicked.addListener(async (tab) => {
   const current = link;
   if (!current) return;
   if (current.target) return close(current);
   try {
-    if (!tab.id || new URL(tab.url).origin !== current.origin || tab.id === current.consumer)
-      return close(current);
+    const url = new URL(tab.url);
+    if (
+      !current.code ||
+      !tab.id ||
+      !allowedSite(url) ||
+      (current.origin && url.origin !== current.origin) ||
+      tab.id === current.consumer
+    ) {
+      const port = current.port;
+      port.postMessage({ retry: true });
+      return;
+    }
+    current.origin = url.origin;
     current.target = tab.id;
+    const epoch = current.epoch;
     const [{ result, documentId }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: inspect,
-      args: [current.origin, null, current.code],
+      args: [current.origin, null, current.code, epoch],
     });
-    if (!result || !documentId || link !== current) return close(current);
+    if (!result?.ok || !documentId || link !== current || epoch !== current.epoch)
+      return close(current);
     current.documentId = documentId;
     const stream = await chrome.tabCapture.getMediaStreamId({
       targetTabId: tab.id,
@@ -74,7 +138,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     if (link !== current) return;
     await chrome.action.setBadgeText({ text: "ON" });
     const port = current.port;
-    port.postMessage({ stream });
+    port.postMessage({ stream, origin: current.origin });
   } catch {
     close(current);
   }
@@ -83,12 +147,26 @@ chrome.tabs.onRemoved.addListener((id) => {
   if (link && (id === link.target || id === link.consumer)) close(link);
 });
 chrome.tabs.onUpdated.addListener((id, change) => {
-  if (link?.target === id && change.status === "loading") close(link);
+  const current = link;
+  if (!current || current.target !== id) return;
+  if (change.url) {
+    try {
+      if (new URL(change.url).origin !== current.origin) return close(current);
+    } catch {
+      return close(current);
+    }
+  }
+  if (change.status === "loading" || change.url) {
+    current.epoch++;
+    current.documentId = undefined;
+  }
+  if (change.status === "loading") current.loading = true;
+  if (change.status === "complete") current.loading = false;
 });
 
 // Runs only in the isolated world of the selected document. Keep refs there;
 // a recycled index must never target another control after a new snapshot.
-function inspect(origin, task, code) {
+function inspect(origin, task, code, epoch = 0) {
   function check() {
     if (task && !(task.deadline > Date.now())) return { error: true };
     if (
@@ -115,6 +193,11 @@ function inspect(origin, task, code) {
       globalThis.nekoRefs = new Map();
     }
     return { ok: true };
+  }
+  if (globalThis.nekoEpoch !== epoch || globalThis.nekoUrl !== location.href) {
+    globalThis.nekoRefs = new Map();
+    globalThis.nekoEpoch = epoch;
+    globalThis.nekoUrl = location.href;
   }
   const guard = check();
   if (!guard?.ok || !task) return guard;

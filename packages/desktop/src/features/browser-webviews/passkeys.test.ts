@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
 import {
+  connectionRoot,
   googleSigninRejected,
   googlePasskeyChallenge,
   siteRoot,
@@ -140,7 +141,7 @@ it.each([challenge, "https://accounts.google.com/v3/signin/rejected"])(
       } as unknown as Parameters<typeof watchPasskeyChallenge>[0]);
       expect(loginActive(sourceContents)).toBe(true);
       await vi.advanceTimersByTimeAsync(3000);
-      expect(connectChrome).toHaveBeenCalledWith("https://example.org/");
+      expect(connectChrome).toHaveBeenCalledWith("https://example.org/", "Chrome");
       expect(open).not.toHaveBeenCalled();
       contents.emit("destroyed");
       expect(loginActive(sourceContents)).toBe(false);
@@ -149,3 +150,72 @@ it.each([challenge, "https://accounts.google.com/v3/signin/rejected"])(
     }
   },
 );
+
+it.each([
+  challenge,
+  "https://accounts.google.com/signin/rejected?continue=https://untrusted.example",
+])("keeps both browser choices for direct Google navigation to %s", async (url) => {
+  vi.useFakeTimers();
+  try {
+    for (const response of [0, 1, 2, 3]) {
+      const contents = Object.assign(new EventEmitter(), {
+        isDestroyed: () => false,
+        isFocused: () => true,
+        getURL: () => url,
+      });
+      const open = vi.fn(),
+        connectChrome = vi.fn(),
+        ask = vi.fn(async () => ({ response }));
+      watchPasskeyChallenge({
+        contents,
+        sourceContents: contents,
+        owner: contents,
+        korean: true,
+        ask,
+        open,
+        connectChrome,
+        tabBrowsers: () => ["Chrome", "Brave"],
+      } as unknown as Parameters<typeof watchPasskeyChallenge>[0]);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(ask).toHaveBeenCalledWith(
+        contents,
+        expect.objectContaining({
+          buttons: [
+            expect.any(String),
+            "기본 브라우저에서 열기",
+            "Chrome에서 로그인하고 연결",
+            "Brave에서 로그인하고 연결",
+          ],
+          detail: expect.not.stringMatching(/secret|untrusted/),
+        }),
+      );
+      expect(open.mock.calls).toEqual(response === 1 ? [["https://accounts.google.com/"]] : []);
+      expect(connectChrome.mock.calls).toEqual(
+        response >= 2
+          ? [["https://accounts.google.com/", response === 2 ? "Chrome" : "Brave"]]
+          : [],
+      );
+      contents.emit("destroyed");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("selects the saved origin independently of the current page and never forwards callback data", () => {
+  const current = { getURL: () => "https://current.example/login?token=secret" };
+  expect(connectionRoot(current, "https://saved.example/")).toBe("https://saved.example/");
+  expect(connectionRoot(current, undefined)).toBe("https://current.example/");
+  expect(connectionRoot({ getURL: () => challenge }, undefined)).toBe(
+    "https://accounts.google.com/",
+  );
+  for (const bad of [
+    null,
+    1,
+    "https://saved.example/?token=secret",
+    "https://accounts.google.com/",
+    "http://localhost/",
+    "https://me@site.example/",
+  ])
+    expect(connectionRoot(current, bad)).toBeNull();
+});

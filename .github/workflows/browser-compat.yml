@@ -1,0 +1,55 @@
+name: Browser compatibility
+on:
+  schedule:
+    - cron: "17 1 * * 2"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/browser-compat.yml"
+      - "package.json"
+      - "packages/desktop/package.json"
+      - "packages/desktop/chrome-bridge/**"
+      - "packages/desktop/src/features/chrome-*.ts"
+      - "packages/desktop/src/features/browser-webviews/**"
+      - "packages/desktop/e2e/chrome-bridge.e2e.cjs"
+      - "packages/desktop/e2e/test-chrome-channel.sh"
+      - "packages/desktop/scripts/after-pack.js"
+      - "packages/desktop/capture-harness/**"
+      - "packages/desktop/scripts/browser-runtime*.cjs"
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: node --test packages/desktop/scripts/browser-runtime.test.cjs
+      - run: node packages/desktop/scripts/browser-runtime.cjs
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - uses: ./.github/actions/install-workspace
+      - name: Build the actual picker with its local dependencies
+        id: picker
+        run: |
+          pnpm --dir packages/server exec esbuild ../desktop/src/features/chrome-share.ts --bundle --platform=node --outfile=../desktop/dist/features/chrome-share.js
+      - name: Stable Chrome
+        run: bash packages/desktop/e2e/test-chrome-channel.sh STABLE
+      - name: Beta Chrome
+        if: "!cancelled() && steps.picker.outcome == 'success'"
+        run: bash packages/desktop/e2e/test-chrome-channel.sh BETA
+      - name: Check permissions, partitions and packaging
+        if: "!cancelled() && steps.picker.outcome == 'success'"
+        run: |
+          pnpm run build:protocol
+          pnpm --dir packages/desktop exec vitest run src/features/browser-webviews src/features/chrome-share.test.ts src/features/browser-automation src/daemon/linux-launcher.posix.test.ts src/daemon/desktop-packaging.test.ts

@@ -1,6 +1,8 @@
+import Bookmark from "lucide-react-native/icons/bookmark";
 import ScreenShare from "lucide-react-native/icons/screen-share";
 import ScreenShareOff from "lucide-react-native/icons/screen-share-off";
-import { externalSiteHome } from "./external-site";
+import { useChromeReconnect } from "./use-chrome-reconnect";
+import { externalSiteHome, savedSiteRoots } from "./external-site";
 import { openExternalUrl } from "@/utils/open-external-url";
 import ExternalLink from "lucide-react-native/icons/external-link";
 import { resolveExplicitHostAddress } from "@/desktop/browser/explicit-host-address";
@@ -58,6 +60,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -499,6 +503,7 @@ function ToolbarButton({
 // Lucide icons themed via withUnistyles so their color stays theme-reactive
 // without a banned useUnistyles() call.
 const ThemedMaximize = withUnistyles(Maximize);
+const ThemedScreenShare = withUnistyles(ScreenShare);
 const ThemedSmartphone = withUnistyles(Smartphone);
 const ThemedTablet = withUnistyles(Tablet);
 const ThemedMonitor = withUnistyles(Monitor);
@@ -743,6 +748,142 @@ function DeviceSizeMenuItem({
   );
 }
 
+function SiteOption({
+  value,
+  label,
+  select,
+}: {
+  value: string;
+  label: string;
+  select: (value: string) => void;
+}) {
+  const handleSelect = useCallback(() => select(value), [select, value]);
+  return <DropdownMenuItem onSelect={handleSelect}>{label}</DropdownMenuItem>;
+}
+function SavedSite({
+  site,
+  profile,
+  targets,
+  navigate,
+  connect,
+}: {
+  site: string;
+  profile: string;
+  targets: string[];
+  navigate: (site: string) => void;
+  connect: (name: string, site?: string) => void;
+}) {
+  const shortcut = useChromeReconnect(profile, site, undefined);
+  const target = shortcut?.target;
+  const open = useCallback(() => {
+    if (target) connect(target, site);
+  }, [connect, target, site]);
+  const host = new URL(site).hostname;
+  return (
+    <>
+      <SiteOption value={site} label={host} select={navigate} />
+      {target && targets.includes(target) ? (
+        <DropdownMenuItem onSelect={open}>{target + " · " + host}</DropdownMenuItem>
+      ) : null}
+    </>
+  );
+}
+function SiteMenu({
+  profile,
+  savedKey,
+  siteHome,
+  baseIconButtonStyle,
+  changeShare,
+  navigate,
+  showExtension,
+}: {
+  profile: string;
+  savedKey: string;
+  siteHome: string | null;
+  baseIconButtonStyle: (state: { hovered?: boolean; pressed?: boolean }) => StyleProp<ViewStyle>;
+  changeShare: (name: string, site?: string) => void;
+  navigate: (site: string) => void;
+  showExtension: () => void;
+}) {
+  const { t } = useTranslation();
+  const siteToast = useToast();
+  const [targets, setTargets] = useState<string[]>([]);
+  const [saved, setSaved] = useState<string[]>([]);
+  const refreshSites = useCallback(
+    (open: boolean) => {
+      if (!open) return;
+      try {
+        setSaved(savedSiteRoots(localStorage.getItem(savedKey)));
+      } catch {
+        setSaved([]);
+      }
+      void getDesktopHost()
+        ?.browser?.tabBrowsers?.()
+        .then(setTargets)
+        .catch(() => setTargets([]));
+    },
+    [savedKey],
+  );
+  const toggleSavedSite = useCallback(() => {
+    if (!siteHome) return;
+    try {
+      const items = savedSiteRoots(localStorage.getItem(savedKey));
+      const next = items.includes(siteHome)
+        ? items.filter((item) => item !== siteHome)
+        : [siteHome, ...items];
+      localStorage.setItem(savedKey, JSON.stringify(next));
+      setSaved(next);
+    } catch {
+      siteToast.error(t("workspace.linkActions.openFailed"));
+    }
+  }, [siteHome, savedKey, t, siteToast]);
+  return (
+    <DropdownMenu key={savedKey} onOpenChange={refreshSites}>
+      <DropdownMenuTrigger
+        accessibilityLabel={t("workspace.browser.controls.chromeShare")}
+        style={baseIconButtonStyle}
+      >
+        <ThemedScreenShare size={16} uniProps={deviceMutedIconMapping} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" scrollable maxHeight={360}>
+        <DropdownMenuLabel>{t("workspace.browser.controls.chromeShare")}</DropdownMenuLabel>
+        {(targets.length ? targets : ["Chrome"]).map((name) => (
+          <SiteOption key={name} value={name} label={name} select={changeShare} />
+        ))}
+        <DropdownMenuItem onSelect={showExtension}>
+          {t("workspace.browser.controls.chromeFolder")}
+        </DropdownMenuItem>
+        {siteHome || saved.length ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>{t("workspace.browser.controls.savedSites")}</DropdownMenuLabel>
+            {siteHome && (
+              <DropdownMenuItem onSelect={toggleSavedSite}>
+                {t(
+                  saved.includes(siteHome)
+                    ? "workspace.browser.controls.unpinSite"
+                    : "workspace.browser.controls.pinSite",
+                  { site: new URL(siteHome).hostname },
+                )}
+              </DropdownMenuItem>
+            )}
+            {saved.map((site) => (
+              <SavedSite
+                key={site}
+                profile={profile}
+                site={site}
+                targets={targets}
+                navigate={navigate}
+                connect={changeShare}
+              />
+            ))}
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function DeviceSizeMenu({
   selectedId,
   onSelect,
@@ -880,6 +1021,8 @@ export function BrowserPane({
       : undefined;
   const [mirror, setMirror] = useState<{
     id: string;
+    browserName?: string;
+    connectedSite?: string;
     controlled?: boolean;
     code?: string;
     image: string | null;
@@ -920,6 +1063,8 @@ export function BrowserPane({
       }
       setMirror({
         id: browserId,
+        browserName: result.browserName,
+        connectedSite: result.connectedSite,
         controlled: result.controlled,
         code: result.code,
         image: result.image,
@@ -1656,20 +1801,75 @@ export function BrowserPane({
     setSelectorMode(null);
   }, []);
 
-  const toggleChrome = useCallback(async () => {
-    if (!chromeTab) return;
-    const version = ++generation.current;
-    const result = await chromeTab(browserId, sharing ? "stop" : "start").catch(() => null);
-    if (generation.current !== version) return;
-    if (!sharing && !result) toastRef.current.error(t("workspace.linkActions.openFailed"));
-    setMirror(
-      result
-        ? { id: browserId, controlled: result.controlled, code: result.code, image: result.image }
-        : null,
-    );
-  }, [chromeTab, browserId, sharing, t]);
+  const changeShare = useCallback(
+    async (target?: string, savedSite?: string) => {
+      if (!chromeTab) return;
+      const version = ++generation.current;
+      const result = await chromeTab(
+        browserId,
+        sharing ? "stop" : "start",
+        target,
+        savedSite,
+      ).catch(() => null);
+      if (generation.current !== version) return;
+      if (!sharing && !result) toastRef.current.error(t("workspace.linkActions.openFailed"));
+      setMirror(
+        result
+          ? {
+              id: browserId,
+              browserName: result.browserName,
+              controlled: result.controlled,
+              code: result.code,
+              image: result.image,
+            }
+          : null,
+      );
+    },
+    [chromeTab, browserId, sharing, t],
+  );
   const currentPageUrl = browser?.url ?? null;
   const siteHome = isAgentBrowser || explicitHost ? null : externalSiteHome(currentPageUrl);
+  const reconnect = useChromeReconnect(
+    profileSlug,
+    chromeTab && isPresented ? siteHome : null,
+    sharing && mirror?.image && mirror.controlled ? mirror.connectedSite : undefined,
+    mirror?.browserName,
+  );
+  const toggleChrome = useCallback(
+    () => changeShare(reconnect?.target),
+    [changeShare, reconnect?.target],
+  );
+  const savedKey = "neko.browser.shortcuts." + profileSlug;
+  const activeRoot =
+    sharing && mirror?.image && mirror.controlled ? mirror.connectedSite : undefined;
+  const [pinnedSite, setPinnedSite] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      setPinnedSite(
+        activeRoot && savedSiteRoots(localStorage.getItem(savedKey)).includes(activeRoot)
+          ? activeRoot
+          : null,
+      );
+    } catch {
+      setPinnedSite(null);
+    }
+  }, [savedKey, activeRoot]);
+  const pinConnectedSite = useCallback(() => {
+    if (!activeRoot || externalSiteHome(activeRoot) !== activeRoot) return;
+    try {
+      const items = savedSiteRoots(localStorage.getItem(savedKey));
+      const pinned = items.includes(activeRoot);
+      localStorage.setItem(
+        savedKey,
+        JSON.stringify(
+          pinned ? items.filter((item) => item !== activeRoot) : [activeRoot, ...items],
+        ),
+      );
+      setPinnedSite(pinned ? null : activeRoot);
+    } catch {
+      toastRef.current.error(t("workspace.linkActions.openFailed"));
+    }
+  }, [savedKey, activeRoot, t]);
   const openSiteHome = useCallback(() => {
     if (!siteHome) return;
     void openExternalUrl(siteHome).catch(() =>
@@ -1892,8 +2092,26 @@ export function BrowserPane({
         {sharing ? (
           <>
             <Text numberOfLines={1} style={styles.chromeMirrorTitle}>
-              {t(chromeLabel)}
+              {t(chromeLabel).replace("Chrome", mirror?.browserName ?? "Chrome")}
             </Text>
+            {activeRoot ? (
+              <ToolbarButton
+                label={t(
+                  pinnedSite === activeRoot
+                    ? "workspace.browser.controls.unpinSite"
+                    : "workspace.browser.controls.pinSite",
+                  { site: new URL(activeRoot).hostname },
+                )}
+                onPress={pinConnectedSite}
+                style={baseIconButtonStyle}
+              >
+                <Bookmark
+                  size={16}
+                  color={theme.colors.foreground}
+                  fill={pinnedSite === activeRoot ? theme.colors.foreground : "none"}
+                />
+              </ToolbarButton>
+            ) : null}
             <ToolbarButton
               label={t("workspace.browser.controls.chromeStop")}
               onPress={toggleChrome}
@@ -1966,15 +2184,17 @@ export function BrowserPane({
               />
             ) : null}
             <View style={styles.chromeRight}>
-              {chromeTab && (
-                <ToolbarButton
-                  disabled={selectorActive}
-                  label={t("workspace.browser.controls.chromeShare")}
-                  onPress={toggleChrome}
-                  style={baseIconButtonStyle}
-                >
-                  <ScreenShare size={16} color={theme.colors.foregroundMuted} />
-                </ToolbarButton>
+              {chromeTab && !selectorActive && (
+                <SiteMenu
+                  profile={profileSlug}
+                  key={savedKey}
+                  savedKey={savedKey}
+                  siteHome={siteHome}
+                  baseIconButtonStyle={baseIconButtonStyle}
+                  changeShare={changeShare}
+                  navigate={navigate}
+                  showExtension={showExtension}
+                />
               )}
               {siteHome && (
                 <ToolbarButton
@@ -2037,6 +2257,19 @@ export function BrowserPane({
           </>
         )}
       </View>
+      {reconnect && !selectorActive ? (
+        <View style={styles.reconnectRow}>
+          <Text numberOfLines={1} style={styles.chromeMirrorTitle}>
+            {reconnect.host}
+          </Text>
+          <Button size="sm" variant="secondary" onPress={toggleChrome}>
+            {t("workspace.browser.controls.chromeReconnect").replace("Chrome", reconnect.target)}
+          </Button>
+          <Button size="sm" variant="ghost" onPress={reconnect.forget}>
+            {t("workspace.browser.controls.chromeForget")}
+          </Button>
+        </View>
+      ) : null}
       {(!isAgentBrowser && catalog.error) || browser?.lastError ? (
         <View style={styles.errorRow}>
           <Text numberOfLines={1} style={errorTextStyle}>
@@ -2077,7 +2310,10 @@ export function BrowserPane({
                 ) : (
                   <View style={styles.chromeWait}>
                     <Text style={subtitleStyle}>
-                      {t("workspace.browser.controls.chromeWaiting")}
+                      {t("workspace.browser.controls.chromeWaiting").replace(
+                        "Chrome",
+                        mirror?.browserName ?? "Chrome",
+                      )}
                     </Text>
                     {mirror?.code && (
                       <Text style={styles.chromeCode}>Neko Agent · {mirror.code}</Text>
@@ -2211,6 +2447,16 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minHeight: 0,
     backgroundColor: theme.colors.surface0,
+  },
+  reconnectRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    padding: theme.spacing[2],
+    gap: theme.spacing[1],
+    backgroundColor: theme.colors.surface0,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
   },
   chromeRow: {
     height: WORKSPACE_SECONDARY_HEADER_HEIGHT,

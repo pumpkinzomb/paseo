@@ -300,6 +300,7 @@ function signingEnvironment(plan, predecessorRevision) {
     "PASEO_SIGNING_TEAM_ID",
     "PASEO_SIGNING_IDENTITY",
     "PASEO_GOOGLE_DESKTOP_OAUTH_FILE",
+    "NEKO_WEB_AUTHN_PROFILE",
     "PASEO_LOCAL_UPDATE_PREDECESSOR_REVISION",
   ]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];

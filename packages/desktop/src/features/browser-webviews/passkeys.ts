@@ -45,24 +45,9 @@ export function loginPage(raw: string) {
 export function loginActive(contents: { getURL: () => string }) {
   return Boolean(signIns.get(contents)?.size) || loginPage(contents.getURL());
 }
-function rejectionPrompt(korean: boolean, opener?: string): MessageBoxOptions {
-  const site = opener ?? (korean ? "원래 사이트" : "the original site");
-  return {
-    type: "info",
-    defaultId: 0,
-    cancelId: 0,
-    buttons: [
-      korean ? "닫기" : "Close",
-      ...(opener ? [korean ? "기본 브라우저에서 열기" : "Open in default browser"] : []),
-    ],
-    message: korean
-      ? "Google이 이 창에서 로그인을 거부했어요"
-      : "Google rejected sign-in in this window",
-    detail: korean
-      ? `Chrome이나 Safari에서 ${site}에 다시 로그인하세요. 로그인 상태는 해당 브라우저에만 유지돼요.`
-      : `Sign in again at ${site} in Chrome or Safari. You will stay signed in only in that browser.`,
-  };
-}
+// A direct Google challenge has no trustworthy relying site. Never infer one
+// from continue/redirect_uri or forward any part of the challenge URL.
+export const googleSignInHome = "https://accounts.google.com/";
 export function siteRoot(raw: string) {
   try {
     const url = new URL(raw);
@@ -71,7 +56,13 @@ export function siteRoot(raw: string) {
       url.port ||
       url.username ||
       url.password ||
-      url.hostname === "accounts.google.com" ||
+      [
+        "accounts.google.com",
+        "myaccount.google.com",
+        "login.microsoftonline.com",
+        "appleid.apple.com",
+        "auth.openai.com",
+      ].includes(url.hostname) ||
       !/\.[a-z]{2,}$/i.test(url.hostname) ||
       /\.(?:internal|local|localhost)$/i.test(url.hostname)
     )
@@ -89,15 +80,14 @@ export function watchPasskeyChallenge(input: {
   korean: boolean;
   ask: (owner: BrowserWindow, opts: MessageBoxOptions) => Promise<{ response: number }>;
   open: (root: string) => Promise<void>;
-  connectChrome?: (root: string) => Promise<void>;
+  connectChrome?: (root: string, target?: string) => Promise<void>;
+  tabBrowsers?: () => string[];
 }) {
   const { contents, sourceContents, owner, korean } = input;
   const shown = new Set<string>();
   let timer: NodeJS.Timeout | undefined;
-  let opener =
-    sourceContents !== contents && !sourceContents.isDestroyed()
-      ? siteRoot(sourceContents.getURL())
-      : siteRoot(contents.getURL());
+  const sourceRoot = () =>
+    sourceContents.isDestroyed() ? undefined : originalSite(sourceContents);
   const kind = () => (googleSigninRejected(contents.getURL()) ? "rejected" : "passkey");
   const current = () =>
     !contents.isDestroyed() &&
@@ -105,48 +95,67 @@ export function watchPasskeyChallenge(input: {
     owner.isFocused() &&
     contents.isFocused() &&
     (googleSigninRejected(contents.getURL()) || googlePasskeyChallenge(contents.getURL()));
-  function offer(original: string | undefined, reason: string) {
-    const buttons = [korean ? "이 창에서 계속" : "Continue here"];
-    if (original) buttons.push(korean ? "기본 브라우저에서 열기" : "Open in default browser");
-    if (original && input.connectChrome)
-      buttons.push(korean ? "Chrome에서 로그인하고 연결" : "Sign in and connect Chrome");
-    if (reason === "rejected") {
-      buttons[0] = korean ? "닫기" : "Close";
-      return input.ask(owner, { ...rejectionPrompt(korean, original), buttons });
-    }
+  function offer(original: string | undefined, reason: string, targets: string[]) {
+    const rejected = reason === "rejected";
+    const buttons = [
+      korean ? "이 창에서 계속" : "Continue here",
+      korean ? "기본 브라우저에서 열기" : "Open in default browser",
+    ];
+    if (rejected) buttons[0] = korean ? "닫기" : "Close";
+    for (const target of targets)
+      buttons.push(korean ? target + "에서 로그인하고 연결" : "Sign in and connect " + target);
+    let message = korean
+      ? "이 창에서 Google 패스키를 기다리고 있어요"
+      : "Waiting for your Google passkey";
+    if (rejected)
+      message = korean
+        ? "Google이 이 창에서 로그인을 거부했어요"
+        : "Google rejected sign-in in this window";
+    const site = original ?? googleSignInHome;
+    const detail = korean
+      ? `브라우저에서 ${site} 로그인을 새로 시작하세요. 로그인 상태는 해당 브라우저에 유지돼요.`
+      : `Start a new sign-in at ${site} in your browser. The session stays in that browser.`;
+    let hint = "";
+    if (targets.length)
+      hint = korean
+        ? "로그인 후 원하는 사이트 탭에서 Neko Agent 확장을 누르세요."
+        : "After sign-in, click the Neko Agent extension on the site you want to connect.";
+    if (!rejected)
+      hint += korean
+        ? " 이 창에서는 Google의 ‘인증 방법 더보기’를 선택할 수도 있어요."
+        : " You can also choose another verification method here.";
     return input.ask(owner, {
       type: "info",
       buttons,
       defaultId: 0,
       cancelId: 0,
-      message: korean
-        ? "이 창에서는 기존 Google 패스키를 사용할 수 없어요"
-        : "Existing Google passkeys are unavailable in this window",
-      detail: korean
-        ? "Google 화면에서 ‘다른 방법 시도’를 선택하거나 브라우저에서 원래 사이트에 다시 로그인하세요. 로그인은 해당 브라우저에 유지돼요."
-        : "Select “Try another way” or sign in at the original site in your browser. Your session stays in that browser.",
+      message,
+      detail: [detail, hint.trim()].filter(Boolean).join("\n\n"),
     });
   }
   const check = async () => {
     timer = undefined;
     if (!current() || shown.has(kind())) return;
     const reason = kind();
-    const original = opener;
+    const original = sourceRoot();
+    const promptUrl = contents.getURL();
     shown.add(reason);
-    const choice = await offer(original, reason);
+    const targets = input.connectChrome ? (input.tabBrowsers?.() ?? ["Chrome"]) : [];
+    const choice = await offer(original, reason, targets);
+    const selected = targets[choice.response - 2];
     if (
-      (choice.response === 1 || (choice.response === 2 && input.connectChrome)) &&
-      original &&
+      (choice.response === 1 || selected) &&
       !owner.isDestroyed() &&
       !contents.isDestroyed() &&
+      contents.getURL() === promptUrl &&
       (reason === "rejected"
         ? googleSigninRejected(contents.getURL())
         : googlePasskeyChallenge(contents.getURL())) &&
       !sourceContents.isDestroyed() &&
-      (sourceContents === contents ? opener : siteRoot(sourceContents.getURL())) === original
+      sourceRoot() === original
     ) {
-      if (choice.response === 2) await input.connectChrome?.(original);
-      else await input.open(original);
+      if (selected) await input.connectChrome?.(original ?? googleSignInHome, selected);
+      else await input.open(original ?? googleSignInHome);
     }
   };
   const active = signIns.get(sourceContents) ?? new Set<object>();
@@ -160,12 +169,6 @@ export function watchPasskeyChallenge(input: {
       else if (!loginPage(contents.getURL())) origins.delete(contents);
     }
     clearTimeout(timer);
-    if (
-      sourceContents === contents &&
-      !contents.isDestroyed() &&
-      !googlePage(contents.getURL(), /^\//)
-    )
-      opener = siteRoot(contents.getURL());
     if (current() && !shown.has(kind()))
       timer = setTimeout(() => void check().catch(() => {}), 2200);
   }
@@ -177,4 +180,15 @@ export function watchPasskeyChallenge(input: {
     clearTimeout(timer);
   });
   schedule();
+}
+
+// A rejected bookmark must not silently connect the page underneath it.
+export function connectionRoot(
+  contents: { getURL: () => string },
+  savedSite: unknown,
+): string | null {
+  if (savedSite === undefined)
+    return originalSite(contents) ?? (googlePage(contents.getURL(), /^\//) ? googleSignInHome : "");
+  if (typeof savedSite !== "string" || siteRoot(savedSite) !== savedSite) return null;
+  return savedSite;
 }

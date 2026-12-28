@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "Neko Agent · Connect tab",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Connect only the tab you select to Neko Agent after sign-in. Click again to disconnect.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2IpdYv4c3jElT4/WJG+wMtB+0q2KGS/S9EhBcsMihjBoAwINPCFsIVWGNjvw17QLqv3mPPf3i7MJ6gtpeSzSYo2jO5Bhc9om26HTqmr9FCIFxKWvMUbs3WKnOpPd1KAtPCAlFPI1yvBQ2KdKVjFBYeB+Mi2bXMndDC04UHpLINaONXaCC8a60s9dGKxtJeGoboNTnynQyWuQIiXjDNqIXwynlxALrEkc91jxlErFTOLuGuiI/LxyW82iLF3qnz4AonmAGWKtR/i33STLwiTA5/ympOCXyDvHVBCpM2TXBezrb9Rv0E2rZswhwJkQeiA3ljfIrKScCtQmeGfOhuee/wIDAQAB",
   "permissions": ["activeTab", "scripting", "tabCapture"],

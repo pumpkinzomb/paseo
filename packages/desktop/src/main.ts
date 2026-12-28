@@ -75,7 +75,12 @@ import { setupDarwinCompositorWatchdog } from "./window/compositor-watchdog/inde
 import { reloadWhenRendererExits } from "./window/renderer-recovery.js";
 import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { resolveDesktopWindowChromeMode, windowChromeModeArgument } from "./window/chrome.js";
-import { originalSite, watchPasskeyChallenge } from "./features/browser-webviews/passkeys.js";
+import { browserBundle, installedTabBrowsers } from "./features/chrome-targets.js";
+import {
+  enableDevicePasskeys,
+  registerPasskeyPicker,
+} from "./features/browser-webviews/webauthn.js";
+import { connectionRoot, watchPasskeyChallenge } from "./features/browser-webviews/passkeys.js";
 import { registerDialogHandlers, showExternalProtocolPrompt } from "./features/dialogs.js";
 import { createExternalProtocolPolicy } from "./features/external-protocol-policy.js";
 import {
@@ -212,6 +217,11 @@ if (!process.env.PASEO_ELECTRON_USER_DATA_DIR?.trim() && !process.env.PASEO_TEST
   app.setPath("userData", path.join(app.getPath("appData"), COMPATIBLE_DESKTOP_PROFILE));
 }
 app.setName(APP_NAME);
+try {
+  if (enableDevicePasskeys(app)) log.info("[desktop] device-bound WebAuthn enabled");
+} catch {
+  log.warn("[desktop] device-bound WebAuthn unavailable, using browser sign-in");
+}
 log.info("[desktop] app startup", {
   version: app.getVersion(),
   platform: process.platform,
@@ -372,6 +382,22 @@ function installBrowserWindowOpenHandler(input: {
   mainWindow: BrowserWindow;
 }): void {
   const { contents, sourceContents, mainWindow } = input;
+  if (
+    !backgroundDevTest &&
+    !agentBrowserSessions.has(sourceContents.session) &&
+    !browserProxy.manager.isProxiedSession(sourceContents.session)
+  ) {
+    registerPasskeyPicker(
+      contents,
+      {
+        window: BrowserWindow.fromWebContents(contents) ?? mainWindow,
+        source: sourceContents,
+        korean: app.getLocale().startsWith("ko"),
+        ask: (win, opts) => dialog.showMessageBox(win, opts),
+      },
+      (frame) => webContents.fromFrame(frame),
+    );
+  }
   if (process.platform === "darwin" && !backgroundDevTest) {
     watchPasskeyChallenge({
       contents,
@@ -383,7 +409,8 @@ function installBrowserWindowOpenHandler(input: {
       ...(!agentBrowserSessions.has(sourceContents.session) &&
       !browserProxy.manager.isProxiedSession(sourceContents.session)
         ? {
-            connectChrome: async (root: string) => {
+            tabBrowsers: () => installedTabBrowsers(os.homedir(), existsSync),
+            connectChrome: async (root: string, target?: string) => {
               const id = getPaseoBrowserIdForWebContents(sourceContents);
               if (
                 !id ||
@@ -393,7 +420,7 @@ function installBrowserWindowOpenHandler(input: {
                 !getPaseoBrowserWebviewRegistry().canAutomate(mainWindow.webContents.id, id)
               )
                 return;
-              await connectChromeTab(sourceContents, root);
+              await connectChromeTab(sourceContents, root, target);
               if (!mainWindow.isDestroyed()) mainWindow.webContents.send("neko:chrome-started", id);
             },
           }
@@ -738,48 +765,67 @@ ipcMain.handle("paseo:browser:set-workspace-active-browser", (event, rawInput: u
   }
 });
 
-async function connectChromeTab(guest: Electron.WebContents, site: string) {
+ipcMain.handle("neko:tab-browsers", (event) =>
+  process.platform === "darwin" && isTrustedAppFrame(event)
+    ? installedTabBrowsers(os.homedir(), existsSync)
+    : [],
+);
+async function connectChromeTab(
+  guest: Electron.WebContents,
+  site: string,
+  target: unknown = "Chrome",
+) {
+  const bundle = browserBundle(target);
   await startChromeShare(guest, site, app.getLocale().startsWith("ko"), async (url) => {
-    await macControlAsync(execFile)("/usr/bin/open", ["-b", "com.google.Chrome", url], {
+    await macControlAsync(execFile)("/usr/bin/open", ["-b", bundle, url], {
       timeout: 8000,
     });
   });
+  const tab = chromeShare(guest);
+  if (tab && !tab.browserName && typeof target === "string") tab.browserName = target;
 }
-ipcMain.handle("neko:chrome-tab", async (event, browserId: unknown, action: unknown) => {
-  if (process.platform !== "darwin" || typeof browserId !== "string" || !isTrustedAppFrame(event))
-    return null;
-  const guest = getPaseoBrowserWebContentsForHostWindow(browserId, event.sender.id);
-  if (
-    !guest ||
-    guest.isDestroyed() ||
-    agentBrowserSessions.has(guest.session) ||
-    browserProxy.manager.isProxiedSession(guest.session) ||
-    !getPaseoBrowserWebviewRegistry().canAutomate(event.sender.id, browserId)
-  )
-    return null;
-  if (action === "extension") {
-    const folder = app.isPackaged
-      ? path.join(process.resourcesPath, "chrome-bridge")
-      : path.join(__dirname, "../chrome-bridge");
-    await shell.openPath(folder);
-    return null;
-  }
-  if (action === "stop") {
-    chromeShare(guest)?.stop();
-    return null;
-  }
-  if (action === "start") {
-    await connectChromeTab(guest, originalSite(guest) ?? "");
-  }
-  const sharedTab = chromeShare(guest);
-  if (!sharedTab) return null;
-  const frame = sharedTab.frame();
-  return {
-    code: sharedTab.code,
-    controlled: Boolean(sharedTab.control),
-    image: frame ? "data:image/png;base64," + frame.dataBase64 : null,
-  };
-});
+ipcMain.handle(
+  "neko:chrome-tab",
+  async (event, browserId: unknown, action: unknown, target?: unknown, savedSite?: unknown) => {
+    if (process.platform !== "darwin" || typeof browserId !== "string" || !isTrustedAppFrame(event))
+      return null;
+    const guest = getPaseoBrowserWebContentsForHostWindow(browserId, event.sender.id);
+    if (
+      !guest ||
+      guest.isDestroyed() ||
+      agentBrowserSessions.has(guest.session) ||
+      browserProxy.manager.isProxiedSession(guest.session) ||
+      !getPaseoBrowserWebviewRegistry().canAutomate(event.sender.id, browserId)
+    )
+      return null;
+    if (action === "extension") {
+      const folder = app.isPackaged
+        ? path.join(process.resourcesPath, "chrome-bridge")
+        : path.join(__dirname, "../chrome-bridge");
+      await shell.openPath(folder);
+      return null;
+    }
+    if (action === "stop") {
+      chromeShare(guest)?.stop();
+      return null;
+    }
+    if (action === "start") {
+      const root = connectionRoot(guest, savedSite);
+      if (root === null) return null;
+      await connectChromeTab(guest, root, target);
+    }
+    const sharedTab = chromeShare(guest);
+    if (!sharedTab) return null;
+    const frame = sharedTab.frame();
+    return {
+      browserName: sharedTab.browserName,
+      code: sharedTab.code,
+      controlled: Boolean(sharedTab.control),
+      connectedSite: frame && sharedTab.control ? sharedTab.connectedSite : undefined,
+      image: frame ? "data:image/png;base64," + frame.dataBase64 : null,
+    };
+  },
+);
 ipcMain.handle("paseo:browser:focus", (event, browserId: unknown): boolean => {
   if (typeof browserId !== "string" || browserId.trim().length === 0) {
     return false;

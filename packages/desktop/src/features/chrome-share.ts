@@ -1,86 +1,119 @@
 import { chromeControl } from "./chrome-control.js";
 import { randomBytes } from "node:crypto";
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { once } from "node:events";
-import { siteRoot } from "./browser-webviews/passkeys.js";
+import { googleSignInHome, siteRoot } from "./browser-webviews/passkeys.js";
 
 // The capture picker runs in Chrome. Neither Chrome's profile nor a debugger
 // endpoint is available to the desktop. Control requires a separate toolbar gesture after login.
-function picker(korean: boolean, nonce: string) {
+function picker(korean: boolean, nonce: string, google: boolean) {
   const labels = korean
     ? [
-        "Chrome 탭 공유",
-        "먼저 Chrome에서 로그인을 마치세요. 선택한 탭의 화면은 이 작업공간의 에이전트도 볼 수 있어요. 다른 사이트로 이동해도 공유가 계속돼요.",
+        "브라우저 탭 연결",
+        "로그인을 마친 뒤 탭을 선택하세요. 이 작업공간의 에이전트에 화면이 공유돼요. 보기 전용 공유는 다른 사이트로 이동해도 계속돼요. 탭 제어는 같은 출처에서만 유지돼요.",
         "사이트 열기",
         "보기 전용 탭 선택",
         "공유 중지",
-        "Chrome 탭 하나를 선택하세요.",
+        "탭 하나를 선택하세요.",
         "공유 중 · 이 페이지를 열어 두세요.",
         "공유가 종료됐어요.",
       ]
     : [
-        "Share a Chrome tab",
-        "Sign in first. Agents in this workspace can see the selected tab, including pages you navigate to while sharing.",
+        "Connect a browser tab",
+        "Sign in first. Workspace agents will see the tab. View-only sharing continues across sites. Control ends when the origin changes.",
         "Open site",
         "Choose view-only tab",
         "Stop sharing",
-        "Select a single Chrome tab.",
+        "Select a single tab.",
         "Sharing · Keep this page open.",
         "Sharing ended.",
       ];
-  return `<!doctype html><meta charset="utf-8"><title>Neko Agent · Chrome</title>
-<style nonce="${nonce}">:root{color-scheme:light dark;font:16px/1.6 system-ui}main{max-width:450px;margin:15vh auto;padding:24px}p,small{opacity:.75}button,a{display:inline-block;font:inherit;text-decoration:none;border:0;border-radius:24px;padding:9px 18px;color:Canvas;background:CanvasText;cursor:pointer}a{background:transparent;color:CanvasText;border:1px solid GrayText;margin-right:8px}[hidden]{display:none}</style>
-<main><small>Neko Agent</small><h2>${labels[0]}</h2><p>${labels[1]}</p><a id="site" hidden target="_blank" rel="noopener noreferrer">${labels[2]}</a><button disabled>${labels[3]}</button><p><button id="control" hidden>${korean ? "로그인한 탭 연결" : "Connect signed-in tab"}</button></p><small id="notice" hidden>${korean ? "연결한 탭에서 에이전트가 화면을 보고 클릭하거나 입력할 수 있어요. 로그인 후 연결하세요." : "Connect after sign-in. Agents can view, click and fill fields in the connected tab."}</small><p id="status" role="status"></p></main>
+  return `<!doctype html><meta charset="utf-8"><title>Neko Agent · Browser</title>
+<style nonce="${nonce}">:root{color-scheme:light dark;font:16px/1.6 system-ui}main{max-width:480px;margin:clamp(32px,12vh,160px) auto;padding:24px}h2{letter-spacing:-.04em;margin:8px 0}button:disabled{opacity:.55;cursor:default}button:hover:enabled,a:hover{opacity:.84}#status{font-size:14px;overflow-wrap:anywhere}p,small{opacity:.75}button,a{display:inline-block;font:inherit;text-decoration:none;border:0;border-radius:24px;padding:9px 18px;color:Canvas;background:CanvasText;cursor:pointer}a{background:transparent;color:CanvasText;border:1px solid GrayText;margin-right:8px}[hidden]{display:none}</style>
+<main><small>Neko Agent</small><h2>${labels[0]}</h2><p>${labels[1]}</p><a id="site" hidden target="_blank" rel="noopener noreferrer">${labels[2]}</a><button disabled>${labels[3]}</button><p><button id="control" hidden>${korean ? "로그인한 탭 연결" : "Connect signed-in tab"}</button></p><small id="notice" hidden>${korean ? "사이트를 열면 연결 준비가 시작돼요. 로그인 후 사이트에서 Neko Agent 확장을 누르고 코드를 확인하면 에이전트가 화면을 보고 클릭하거나 입력할 수 있어요." : "Opening the site prepares the connection. After sign-in, click the Neko Agent extension there and verify the code to allow viewing, clicks and input."}</small><p id="status" role="status"></p></main>
 <script nonce="${nonce}">
 const token=location.hash.slice(1);
 history.replaceState(null,"","/");
 const btn=document.querySelector("button"),msg=document.querySelector("#status"),site=document.querySelector("#site");
-const post=(path,body)=>fetch(path,{method:"POST",headers:{"X-Neko-Share":token},body,cache:"no-store",signal:AbortSignal.timeout(8000)}).then(r=>{if(!r.ok)throw Error();return r});
+const post=(path,body,origin)=>fetch(path,{method:"POST",headers:{"X-Neko-Share":token,...(origin?{"X-Neko-Site":origin}:{})},body,cache:"no-store",signal:AbortSignal.timeout(8000)}).then(r=>{if(!r.ok)throw Error();return r});
 let track,ended=false;
 const labels=${JSON.stringify(labels)};
-const hint=${JSON.stringify(korean ? "사이트 탭으로 이동한 뒤 Chrome 확장 프로그램에서 Neko Agent를 누르세요." : "On the site tab, click Neko Agent in Chrome extensions.")};
+const hint=${JSON.stringify(korean ? "로그인을 마친 사이트에서 Neko Agent 확장을 누르세요. 이 탭은 열어 두세요." : "After sign-in, click the Neko Agent extension on the site tab. Leave this tab open.")};
 const install=${JSON.stringify(korean ? "네코 오른쪽 패널의 확장 프로그램 폴더를 열고 chrome://extensions에서 개발자 모드 → 압축해제된 확장 프로그램 로드로 추가하세요." : "Open the extension folder from Neko. In chrome://extensions enable Developer mode and choose Load unpacked.")};
-let port,seq=0;
+const update=${JSON.stringify(korean ? "기존 확장이 실행 중이에요. 브라우저 확장 프로그램 관리에서 Neko Agent를 새로고침한 뒤 여기서 다시 연결하세요." : "Reload Neko Agent in your browser’s extensions manager, then reconnect here.")};
+const busy=${JSON.stringify(korean ? "다른 탭이 연결 중이에요. 기존 공유를 중지한 뒤 다시 연결하세요." : "Another connection is active. Stop the previous share and try again.")};
+let port,keepAlive,seq=0,expectedSite=null;
 const calls=new Map();
-const verify=task=>new Promise((resolve,reject)=>{
+const verify=(task,epoch)=>new Promise((resolve,reject)=>{
  const id=++seq;
  const timer=setTimeout(()=>{calls.delete(id);reject(Error())},3000);
  calls.set(id,result=>{clearTimeout(timer);calls.delete(id);resolve(result)});
- port.postMessage({seq:id,task});
+ port.postMessage({seq:id,task,epoch});
 });
 const control=document.querySelector("#control");
+// Opening the site is also an explicit request to prepare the toolbar.
+// No tab content is available until the user approves the target in the extension.
+ site.addEventListener("click",()=>{if(!port&&!ended&&!track)control.click()});
 control.onclick=()=>{
  if(port)return stop();
  if(!window.chrome?.runtime?.connect)return missing();
  control.disabled=true;btn.disabled=true;
- port=chrome.runtime.connect("bcaiilbiflfcaemfffajbbhcpjpifhec",{name:"neko-tab-v1"});
+ try{port=chrome.runtime.connect("bcaiilbiflfcaemfffajbbhcpjpifhec",{name:"neko-tab-v1"});}catch{return missing()}
+ const active=port;
  let ready=false;
- port.onDisconnect.addListener(()=>{void chrome.runtime.lastError;if(ready)stop();else missing()});
+ port.onDisconnect.addListener(()=>{
+   const failure=chrome.runtime.lastError;
+   if(port!==active)return;
+   if(ready)stop();else missing(failure&&expectedSite?install:update+" "+install);
+ });
  port.onMessage.addListener(async data=>{
  try{
+ if(port!==active||ended)return;
+ if(data.busy)return missing(busy);
+ if(data.retry){msg.textContent=hint;return}
  if(data.ready){
+ if(data.protocol!==2)return missing(update);
+ if(ready)return;
  ready=true;
+ keepAlive=setInterval(()=>{if(port===active)try{active.postMessage({keepAlive:true})}catch{stop()}},20000);
  btn.disabled=true;control.disabled=false;control.textContent=labels[4];
  msg.textContent=hint;
  }else if(data.stream){
+ if(!ready)return stop();
+ clearInterval(keepAlive);
  const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:"tab",chromeMediaSourceId:data.stream}}});
  if(ended){stream.getTracks().forEach(t=>t.stop());return}
- try{await post("/control");await display(stream,true)}finally{stream.getTracks().forEach(t=>t.stop())}
+ try{await post("/control",undefined,data.origin);await display(stream,true)}finally{stream.getTracks().forEach(t=>t.stop())}
  }else calls.get(data.seq)?.(data.result)
  }catch{stop()}
  });
- port.postMessage({code:token.slice(0,6),site:new URL(site.href).origin});
+ port.postMessage({code:token.slice(0,6),site:expectedSite});
 };
-function missing(){if(ended)return;port=null;btn.disabled=false;control.disabled=false;msg.textContent=install;}
+function missing(reason=install){
+ if(ended)return;
+ const previous=port;port=null;clearInterval(keepAlive);
+ try{previous?.disconnect()}catch{}
+ btn.disabled=false;control.disabled=false;msg.textContent=reason;
+}
 
 function stop(){
  if(ended)return;
- ended=true;track?.stop();try{port?.disconnect()}catch{}control.disabled=true;btn.disabled=true;msg.textContent="${labels[7]}";
+ ended=true;clearInterval(keepAlive);track?.stop();try{port?.disconnect()}catch{}control.disabled=true;btn.disabled=true;msg.textContent="${labels[7]}";
  post("/stop").catch(()=>{});
 }
 window.addEventListener("pagehide",stop);
 post("/start").then(r=>r.text()).then(root=>{
- if(root){control.hidden=false;document.querySelector("#notice").hidden=false;site.href=root;site.hidden=false;site.textContent=new URL(root).hostname+" ↗"}
+ // A single response stays open until Neko stops the share, even before the first frame.
+ fetch("/lifetime",{method:"POST",headers:{"X-Neko-Share":token},cache:"no-store"}).then(r=>r.text()).then(stop,stop);
+ if(root)expectedSite=new URL(root).origin;
+ control.hidden=false;
+ document.querySelector("#notice").hidden=false;
+ if(root||${google}){
+ site.href=root||"${googleSignInHome}";
+ site.hidden=false;
+ site.textContent=new URL(site.href).hostname+" ↗";
+ if(!root)msg.textContent=${JSON.stringify(korean ? "Google 로그인 후 원하는 사이트에서 Neko Agent 확장을 누르세요." : "After Google sign-in, open the site you want and click the Neko Agent extension.")};
+ }
  btn.disabled=false;
 }).catch(stop);
 btn.onclick=async()=>{
@@ -99,20 +132,32 @@ async function display(stream,connected){
  const video=document.createElement("video");video.muted=true;video.srcObject=stream;await video.play();
  const canvas=document.createElement("canvas"),ctx=canvas.getContext("2d");
  control.hidden=true;btn.disabled=false;btn.textContent="${labels[4]}";msg.textContent="${labels[6]}";
+ let pausedAt=0;
+ async function pause(){
+   if(!pausedAt){pausedAt=Date.now();await post("/pause")}
+   if(Date.now()-pausedAt>60000)throw Error();
+   await new Promise(resolve=>setTimeout(resolve,300));
+ }
  while(!ended&&track.readyState==="live"){
+ const before=connected?await verify(null):null;
+ if(connected&&(before?.paused||track.muted)){await pause();continue}
+ if(connected&&!before?.ok)break;
  if(track.muted||!video.videoWidth||!video.videoHeight)break;
  const scale=Math.min(1,1440/video.videoWidth,1080/video.videoHeight);
  canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
- if(connected)await verify(null);
  ctx.drawImage(video,0,0,canvas.width,canvas.height);
  const frame=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
  if(ended||!frame)break;
- if(connected)await verify(null);
+ if(connected){
+   const after=await verify(null);
+   if(!after?.ok||before.epoch!==after.epoch){await pause();continue}
+   pausedAt=0;
+ }
  const response=await post("/frame",frame);
  if(connected){
   const job=await response.json();
   if(job && !ended && job.deadline>Date.now()){
-   const result=await verify(job.task);
+   const result=await verify(job.task,before.epoch);
    await post("/result",JSON.stringify({id:job.id,result}));
   }
  }
@@ -156,6 +201,8 @@ async function receive(req: IncomingMessage) {
 
 export interface Share {
   code: string;
+  browserName?: string;
+  connectedSite?: string;
   control?: ReturnType<typeof chromeControl>;
   stop: () => void;
   frame: () => Awaited<ReturnType<typeof receive>>;
@@ -175,15 +222,23 @@ export async function startChromeShare(
     claimed = false;
   let latest: Awaited<ReturnType<typeof receive>>;
   let received = 0;
-  const canConnect = () => (!received && !share.control ? root : undefined);
-  const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 }, (req, res) => {
-    res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Referrer-Policy", "no-referrer");
-    const reject = () => {
-      res.writeHead(403);
-      res.end();
-    };
-    if (req.headers.host !== host || shares.get(guest) !== share) return reject();
+  function canConnect(req: IncomingMessage) {
+    if (received || share.control) return;
+    const origin = req.headers["x-neko-site"];
+    if (origin === undefined) return root;
+    if (typeof origin !== "string") return;
+    const selected = siteRoot(origin);
+    if (!selected || selected !== origin + "/" || (root && root !== selected)) return;
+    return selected;
+  }
+  function authorizedPost(req: IncomingMessage) {
+    return (
+      req.method === "POST" &&
+      req.headers.origin === "http://" + host &&
+      req.headers["x-neko-share"] === key
+    );
+  }
+  function servePicker(req: IncomingMessage, res: ServerResponse) {
     if (req.url === "/" && req.method === "GET" && !claimed) {
       const nonce = randomBytes(20).toString("hex");
       res.setHeader(
@@ -195,15 +250,22 @@ export async function startChromeShare(
           "'",
       );
       res.setHeader("Content-Type", "text/html;charset=utf-8");
-      res.end(picker(korean, nonce));
-      return;
+      res.end(picker(korean, nonce, url === googleSignInHome));
+      return true;
     }
-    if (
-      req.method !== "POST" ||
-      req.headers.origin !== "http://" + host ||
-      req.headers["x-neko-share"] !== key
-    )
-      return reject();
+    return false;
+  }
+  let lifetime: ServerResponse | undefined;
+  const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 }, (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    const reject = () => {
+      res.writeHead(403);
+      res.end();
+    };
+    if (req.headers.host !== host || shares.get(guest) !== share) return reject();
+    if (servePicker(req, res)) return;
+    if (!authorizedPost(req)) return reject();
     if (!claimed && req.url === "/start") {
       claimed = true;
       res.end(root ?? "");
@@ -215,10 +277,25 @@ export async function startChromeShare(
       return;
     }
     if (!claimed) return reject();
+    if (req.url === "/lifetime") {
+      if (lifetime) return reject();
+      lifetime = res;
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.flushHeaders();
+      return;
+    }
     if (req.url === "/control") {
-      const site = canConnect();
+      const site = canConnect(req);
       if (!site) return reject();
       share.control = chromeControl(site);
+      share.connectedSite = site;
+      res.end();
+      return;
+    }
+    if (req.url === "/pause" && share.control) {
+      latest = undefined;
+      clearTimeout(timer);
+      timer = setTimeout(share.stop, 65000);
       res.end();
       return;
     }
@@ -264,6 +341,7 @@ export async function startChromeShare(
       shares.delete(guest);
       clearTimeout(timer);
       latest = undefined;
+      lifetime?.end();
       server.close();
       server.closeAllConnections();
     },
