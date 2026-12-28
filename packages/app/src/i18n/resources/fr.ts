@@ -829,6 +829,8 @@ export const fr: TranslationResources = {
         browserUrl: "URL du navigateur",
         enterUrl: "Saisir une URL",
         chromeShare: "Partager un onglet Chrome",
+        chromeConnected: "Chrome · Onglet connecté",
+        chromeFolder: "Ouvrir le dossier de l’extension Chrome",
         chromeView: "Chrome · Lecture seule",
         chromeStop: "Arrêter le partage",
         chromeWaiting: "Connectez-vous dans Chrome et choisissez un onglet à partager.",

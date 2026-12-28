@@ -186,7 +186,14 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
       ipcRenderer.invoke("paseo:browser:set-shortcut-policy", input),
     ...(process.platform === "darwin"
       ? {
-          chromeTab: (id: string, action: "start" | "stop" | "read") =>
+          onChromeStarted: (callback: (id: string) => void) => {
+            const listener = (_event: Electron.IpcRendererEvent, id: string) => callback(id);
+            ipcRenderer.on("neko:chrome-started", listener);
+            return () => {
+              ipcRenderer.removeListener("neko:chrome-started", listener);
+            };
+          },
+          chromeTab: (id: string, action: "start" | "stop" | "read" | "extension") =>
             ipcRenderer.invoke("neko:chrome-tab", id, action),
         }
       : {}),

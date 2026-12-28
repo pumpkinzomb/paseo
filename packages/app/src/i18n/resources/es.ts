@@ -827,6 +827,8 @@ export const es: TranslationResources = {
         browserUrl: "NavegadorURL",
         enterUrl: "IngreseURL",
         chromeShare: "Compartir pestaña de Chrome",
+        chromeConnected: "Chrome · Pestaña conectada",
+        chromeFolder: "Abrir carpeta de la extensión de Chrome",
         chromeView: "Chrome · Solo lectura",
         chromeStop: "Dejar de compartir",
         chromeWaiting: "Inicia sesión en Chrome y elige una pestaña para compartir.",

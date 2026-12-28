@@ -930,6 +930,8 @@ export const en = {
         browserUrl: "Browser URL",
         enterUrl: "Enter URL",
         chromeShare: "Share a Chrome tab",
+        chromeConnected: "Chrome · Connected tab",
+        chromeFolder: "Open Chrome extension folder",
         chromeView: "Chrome · View only",
         chromeStop: "Stop sharing",
         chromeWaiting: "Sign in with Chrome, then choose a tab to share.",

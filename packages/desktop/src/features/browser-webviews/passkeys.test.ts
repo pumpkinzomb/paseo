@@ -111,3 +111,41 @@ it("offers the original site once for same-tab rejection without forwarding OAut
     vi.useRealTimers();
   }
 });
+
+it.each([challenge, "https://accounts.google.com/v3/signin/rejected"])(
+  "routes %s through the site root and releases the opener on close",
+  async (url) => {
+    const { loginActive } = await import("./passkeys.js");
+    vi.useFakeTimers();
+    try {
+      const sourceContents = {
+        getURL: () => "https://example.org/path?private=yes",
+        isDestroyed: () => false,
+      };
+      const contents = Object.assign(new EventEmitter(), {
+        getURL: () => url,
+        isDestroyed: () => false,
+        isFocused: () => true,
+      });
+      const connectChrome = vi.fn(),
+        open = vi.fn();
+      watchPasskeyChallenge({
+        contents,
+        sourceContents,
+        owner: contents,
+        korean: true,
+        ask: async () => ({ response: 2 }),
+        open,
+        connectChrome,
+      } as unknown as Parameters<typeof watchPasskeyChallenge>[0]);
+      expect(loginActive(sourceContents)).toBe(true);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(connectChrome).toHaveBeenCalledWith("https://example.org/");
+      expect(open).not.toHaveBeenCalled();
+      contents.emit("destroyed");
+      expect(loginActive(sourceContents)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

@@ -829,6 +829,8 @@ export const ar: TranslationResources = {
         browserUrl: "متصفح URL",
         enterUrl: "أدخل URL",
         chromeShare: "مشاركة علامة تبويب Chrome",
+        chromeConnected: "Chrome · علامة تبويب متصلة",
+        chromeFolder: "فتح مجلد إضافة Chrome",
         chromeView: "Chrome · للعرض فقط",
         chromeStop: "إيقاف المشاركة",
         chromeWaiting: "سجّل الدخول في Chrome ثم اختر علامة تبويب لمشاركتها.",

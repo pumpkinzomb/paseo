@@ -832,6 +832,8 @@ export const ru: TranslationResources = {
         browserUrl: "URL браузера",
         enterUrl: "Введите URL",
         chromeShare: "Поделиться вкладкой Chrome",
+        chromeConnected: "Chrome · Вкладка подключена",
+        chromeFolder: "Открыть папку расширения Chrome",
         chromeView: "Chrome · Только просмотр",
         chromeStop: "Остановить показ",
         chromeWaiting: "Войдите в Chrome и выберите вкладку для показа.",

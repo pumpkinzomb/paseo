@@ -826,6 +826,8 @@ export const ptBR: TranslationResources = {
         browserUrl: "URL do navegador",
         enterUrl: "Inserir URL",
         chromeShare: "Compartilhar aba do Chrome",
+        chromeConnected: "Chrome · Guia conectada",
+        chromeFolder: "Abrir pasta da extensão do Chrome",
         chromeView: "Chrome · Somente leitura",
         chromeStop: "Parar compartilhamento",
         chromeWaiting: "Entre no Chrome e escolha uma aba para compartilhar.",

@@ -828,6 +828,8 @@ export const ja: TranslationResources = {
         browserUrl: "ブラウザURL",
         enterUrl: "URLを入力",
         chromeShare: "Chrome タブを共有",
+        chromeConnected: "Chrome · タブ接続中",
+        chromeFolder: "Chrome 拡張機能のフォルダを開く",
         chromeView: "Chrome · 閲覧のみ",
         chromeStop: "共有を停止",
         chromeWaiting: "Chrome でログインし、共有するタブを選択してください。",

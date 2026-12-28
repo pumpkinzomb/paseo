@@ -927,6 +927,8 @@ export const ko: TranslationResources = {
         browserUrl: "브라우저 URL",
         enterUrl: "URL 입력",
         chromeShare: "Chrome 탭 공유",
+        chromeConnected: "Chrome · 연결됨 · 탭 제어",
+        chromeFolder: "Chrome 확장 프로그램 폴더 열기",
         chromeView: "Chrome · 보기 전용",
         chromeStop: "공유 중지",
         chromeWaiting: "Chrome에서 로그인한 뒤 공유할 탭을 선택하세요.",

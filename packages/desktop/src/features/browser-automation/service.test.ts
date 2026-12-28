@@ -1950,11 +1950,41 @@ describe("executeAutomationCommand", () => {
     expect(browser.tab.actions).toEqual(["invalidate", "capture"]);
   });
 
+  test.each([0, 6000])(
+    "recovers a shared viewport when native frames stall (paint delay %i)",
+    async (delay) => {
+      vi.useFakeTimers();
+      try {
+        const browser = new BrowserAutomationHarness();
+        browser.tab.paintDelayMs = delay;
+        browser.tab.captureNeverPaints = true;
+        const pending = browser.execute({ command: "screenshot", args: { browserId: BROWSER_A } });
+        await vi.advanceTimersByTimeAsync(500);
+        await expect(pending).resolves.toMatchObject({
+          ok: true,
+          result: { browserId: BROWSER_A, mimeType: "image/png", width: 390 },
+        });
+        expect(browser.tab.debugCommands).toEqual([
+          {
+            command: "Page.captureScreenshot",
+            params: { format: "png", fromSurface: true, captureBeyondViewport: false },
+          },
+        ]);
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(browser.tab.capturedViewports).toHaveLength(delay ? 0 : 1);
+        expect(browser.tab.capturedViewports.every((s) => s.aborted)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   test("screenshot returns no-frame when the viewport never paints", async () => {
     vi.useFakeTimers();
     try {
       const browser = new BrowserAutomationHarness();
       browser.tab.captureNeverPaints = true;
+      browser.tab.fullPageUnpaintedCapturesBeforePainted = 1;
 
       const resultPromise = browser.execute({
         command: "screenshot",
@@ -1971,7 +2001,11 @@ describe("executeAutomationCommand", () => {
           retryable: true,
         },
       });
-      expect(browser.tab.actions).toEqual(["invalidate", "capture"]);
+      expect(browser.tab.actions).toEqual([
+        "invalidate",
+        "capture",
+        "debug:Page.captureScreenshot",
+      ]);
       expect(browser.tab.capturedViewports[0].aborted).toBe(true);
     } finally {
       vi.useRealTimers();
@@ -1984,6 +2018,7 @@ describe("executeAutomationCommand", () => {
       const browser = new BrowserAutomationHarness();
       browser.tab.paintDelayMs = 4_000;
       browser.tab.captureNeverPaints = true;
+      browser.tab.fullPageUnpaintedCapturesBeforePainted = 1;
       let result: unknown;
       void browser
         .execute({
@@ -2687,4 +2722,41 @@ test("Chrome share exposes only the selected workspace viewport and never acts o
   ).toMatchObject({ ok: false });
   expect(browser.tab.actions).toEqual([]);
   expect(browser.tab.scripts).toEqual([]);
+});
+
+test("login pauses the original guest and connected controls stay inside their workspace", async () => {
+  const browser = new BrowserAutomationHarness();
+  const { chromeControl } = await import("../chrome-control.js");
+  let signingIn = true;
+  const control = chromeControl("https://example.org/");
+  const tab = Object.assign(browser.tab, {
+    loginActive: () => signingIn,
+    chromeTab: undefined as undefined | { control: typeof control; frame: () => undefined },
+  });
+  expect(await browser.snapshot()).toMatchObject({ ok: false, error: { code: "browser_denied" } });
+  expect(
+    await browser.execute({
+      command: "screenshot",
+      args: { browserId: BROWSER_A, fullPage: false },
+    }),
+  ).toMatchObject({ ok: false });
+  tab.chromeTab = { control, frame: () => undefined };
+  const fill = {
+    command: "fill",
+    args: { browserId: BROWSER_A, ref: "@e1", value: "hello" },
+  } as const;
+  expect(await browser.execute(fill, { workspaceId: WORKSPACE_B })).toMatchObject({ ok: false });
+  expect(control.take()).toBeUndefined();
+  const action = browser.execute(fill);
+  await Promise.resolve();
+  const job = control.take() as { id: string };
+  expect(job).toMatchObject({ task: { command: "fill", value: "hello" } });
+  expect(control.take()).toBeNull();
+  expect(control.reply("wrong", { ok: true })).toBe(false);
+  expect(control.reply(job.id, { ok: true })).toBe(true);
+  expect(await action).toMatchObject({ ok: true, result: { command: "fill", ref: "@e1" } });
+  expect(browser.tab.scripts).toEqual([]);
+  tab.chromeTab = undefined;
+  signingIn = false;
+  expect(await browser.snapshot()).toMatchObject({ ok: true });
 });

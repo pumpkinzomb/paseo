@@ -1,3 +1,4 @@
+import { loginActive } from "../browser-webviews/passkeys.js";
 import { chromeShare } from "../chrome-share.js";
 import { updateActivity } from "../../dev-update/activity.js";
 import { beginBrowserAutomation } from "../../dev-update/browser-guard.js";
@@ -188,7 +189,10 @@ export function adaptWebContents(
   const dialogMonitor = getDialogMonitor(contents, contentsId, cdpQueue);
   return {
     id: contentsId,
-    chromeTab: chromeShare(contents),
+    get chromeTab() {
+      return chromeShare(contents);
+    },
+    loginActive: () => loginActive(contents),
     getURL: () => contents.getURL(),
     getTitle: () => contents.getTitle(),
     canGoBack: () => contents.canGoBack(),
@@ -686,12 +690,14 @@ export function registerBrowserAutomationIpc(options?: {
       }
       const guest = getPaseoBrowserWebContentsForHostWindow(browserId, hostId);
       if (!guest || guest.isDestroyed()) return null;
-      if (chromeShare(guest)) return null;
+      if (chromeShare(guest) || loginActive(guest)) return null;
       const url = guest.getURL();
       if (!/^https?:\/\//i.test(url)) return null;
       const frame = await captureBrowserPreview(adaptWebContents(guest));
       const targetChanged = () =>
         guest.isDestroyed() ||
+        loginActive(guest) ||
+        chromeShare(guest) ||
         guest.getURL() !== url ||
         getPaseoBrowserWebContentsForHostWindow(browserId, hostId) !== guest ||
         getPaseoBrowserScope(browserId)?.serverId !== scope.serverId ||

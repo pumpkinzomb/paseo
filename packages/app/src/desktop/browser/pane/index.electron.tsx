@@ -878,7 +878,25 @@ export function BrowserPane({
     !isAgentBrowser && !explicitHost && proxyState.effectiveRoutingMode !== "host"
       ? getDesktopHost()?.browser?.chromeTab
       : undefined;
-  const [mirror, setMirror] = useState<{ id: string; image: string | null } | null>(null);
+  const [mirror, setMirror] = useState<{
+    id: string;
+    controlled?: boolean;
+    code?: string;
+    image: string | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!chromeTab) return;
+    return getDesktopHost()?.browser?.onChromeStarted?.((id) => {
+      if (id === browserId) setMirror({ id, image: null });
+    });
+  }, [browserId, chromeTab]);
+  const chromeStatus = mirror?.controlled
+    ? "workspace.browser.controls.chromeConnected"
+    : "workspace.browser.controls.chromeView";
+  const chromeLabel = mirror?.image ? chromeStatus : "workspace.browser.controls.chromeShare";
+  const showExtension = useCallback(() => {
+    void chromeTab?.(browserId, "extension");
+  }, [browserId, chromeTab]);
   const sharing = Boolean(chromeTab && mirror?.id === browserId);
   const generation = useRef(0);
   useEffect(() => {
@@ -900,7 +918,12 @@ export function BrowserPane({
         setMirror(null);
         return;
       }
-      setMirror({ id: browserId, image: result.image });
+      setMirror({
+        id: browserId,
+        controlled: result.controlled,
+        code: result.code,
+        image: result.image,
+      });
       timer = setTimeout(() => void read(), 1000);
     };
     void read();
@@ -1639,7 +1662,11 @@ export function BrowserPane({
     const result = await chromeTab(browserId, sharing ? "stop" : "start").catch(() => null);
     if (generation.current !== version) return;
     if (!sharing && !result) toastRef.current.error(t("workspace.linkActions.openFailed"));
-    setMirror(result ? { id: browserId, image: result.image } : null);
+    setMirror(
+      result
+        ? { id: browserId, controlled: result.controlled, code: result.code, image: result.image }
+        : null,
+    );
   }, [chromeTab, browserId, sharing, t]);
   const currentPageUrl = browser?.url ?? null;
   const siteHome = isAgentBrowser || explicitHost ? null : externalSiteHome(currentPageUrl);
@@ -1865,7 +1892,7 @@ export function BrowserPane({
         {sharing ? (
           <>
             <Text numberOfLines={1} style={styles.chromeMirrorTitle}>
-              {t("workspace.browser.controls.chromeView")}
+              {t(chromeLabel)}
             </Text>
             <ToolbarButton
               label={t("workspace.browser.controls.chromeStop")}
@@ -2040,11 +2067,27 @@ export function BrowserPane({
                 {mirror?.image ? (
                   createElement("img", {
                     src: mirror.image,
-                    alt: t("workspace.browser.controls.chromeView"),
+                    alt: t(
+                      mirror?.controlled
+                        ? "workspace.browser.controls.chromeConnected"
+                        : "workspace.browser.controls.chromeView",
+                    ),
                     style: { objectFit: "contain", height: "100%", width: "100%" },
                   })
                 ) : (
-                  <Text style={subtitleStyle}>{t("workspace.browser.controls.chromeWaiting")}</Text>
+                  <View style={styles.chromeWait}>
+                    <Text style={subtitleStyle}>
+                      {t("workspace.browser.controls.chromeWaiting")}
+                    </Text>
+                    {mirror?.code && (
+                      <Text style={styles.chromeCode}>Neko Agent · {mirror.code}</Text>
+                    )}
+                    <Pressable accessibilityRole="button" onPress={showExtension}>
+                      <Text style={styles.chromeLink}>
+                        {t("workspace.browser.controls.chromeFolder")}
+                      </Text>
+                    </Pressable>
+                  </View>
                 )}
               </View>
             )}
@@ -2248,6 +2291,9 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     fontSize: theme.fontSize.sm,
   },
+  chromeWait: { alignItems: "center", gap: 12 },
+  chromeCode: { color: theme.colors.foreground },
+  chromeLink: { color: theme.colors.foreground, textDecorationLine: "underline" },
   chromeMirrorTitle: { flex: 1, color: theme.colors.foreground },
   chromeMirror: {
     position: "absolute",

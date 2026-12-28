@@ -26,7 +26,11 @@ import {
 } from "./trusted-input.js";
 
 export interface TabContents {
-  chromeTab?: { frame: () => { dataBase64: string; width: number; height: number } | undefined };
+  loginActive?: () => boolean;
+  chromeTab?: {
+    control?: ReturnType<typeof import("../chrome-control.js").chromeControl>;
+    frame: () => { dataBase64: string; width: number; height: number } | undefined;
+  };
   readonly id: number;
   getURL(): string;
   getTitle(): string;
@@ -250,6 +254,8 @@ async function runPaintedPixelCapture<T>(
   );
 }
 
+// A guest can have a drawable surface while its animation callbacks, frame
+// subscription or native copy are stalled. Don't make CDP depend on any of them.
 async function capturePaintedViewport(
   contents: TabContents,
   budgetMs = PIXEL_CAPTURE_TIMEOUT_MS,
@@ -258,14 +264,50 @@ async function capturePaintedViewport(
     contents.withFrameProduction(async () => {
       const deadline = Date.now() + budgetMs;
       const controller = new AbortController();
-      try {
+      const native = async () => {
         await waitForPaint(contents, deadline);
+        controller.signal.throwIfAborted();
         contents.invalidate();
+        return contents.captureFrame(controller.signal);
+      };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const frame = native();
+        const send = contents.sendDebugCommand?.bind(contents);
+        if (!send || budgetMs <= 500) return await withPixelCaptureTimeout(frame, budgetMs);
+        const first = await Promise.race([
+          frame,
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), 500);
+          }),
+        ]);
+        if (first) return first;
+        const surface = async (): Promise<TabImage> => {
+          try {
+            if (contents.isDestroyed()) throw new BrowserTabClosedError();
+            const result = (await send("Page.captureScreenshot", {
+              format: "png",
+              fromSurface: true,
+              captureBeyondViewport: false,
+            })) as CdpCaptureScreenshotResult;
+            if (!controller.signal.aborted && result.data) {
+              const image = contents.decodePng(Buffer.from(result.data, "base64"));
+              if (hasPaintedPixels(image)) return image;
+            }
+          } catch (error) {
+            if (contents.isDestroyed() || error instanceof BrowserTabClosedError) {
+              throw new BrowserTabClosedError();
+            }
+          }
+          // A failed/transparent CDP copy must not cancel a late native frame.
+          return frame;
+        };
         return await withPixelCaptureTimeout(
-          contents.captureFrame(controller.signal),
+          Promise.race([frame, surface()]),
           deadline - Date.now(),
         );
       } finally {
+        clearTimeout(timer);
         controller.abort();
       }
     }),
@@ -293,15 +335,21 @@ function tabInfoFromContents(
   return {
     browserId,
     ...(workspaceId ? { workspaceId } : {}),
-    url: contents.chromeTab ? "about:blank" : contents.getURL(),
-    title: contents.chromeTab
-      ? "Chrome · Shared tab (viewport screenshots only)"
-      : contents.getTitle(),
+    url: contents.chromeTab || contents.loginActive?.() ? "about:blank" : contents.getURL(),
+    title: tabTitle(contents),
     isActive: activeBrowserId === browserId,
     isLoading: contents.isLoading(),
     canGoBack: contents.canGoBack(),
     canGoForward: contents.canGoForward(),
   };
+}
+
+function tabTitle(contents: TabContents) {
+  if (contents.chromeTab?.control)
+    return "Chrome · Connected (snapshot, click, fill, type, screenshot)";
+  if (contents.chromeTab) return "Chrome · Shared tab (viewport screenshots only)";
+  if (contents.loginActive?.()) return "Sign-in · Waiting for user";
+  return contents.getTitle();
 }
 
 export function executeAutomationCommand(
@@ -322,39 +370,8 @@ export function executeAutomationCommand(
   }
   const scope: BrowserWorkspaceScope = { serverId, workspaceId };
   const snapshotEngine = options?.snapshotEngine ?? defaultSnapshotEngine;
-  if (
-    "args" in command &&
-    command.args &&
-    "browserId" in command.args &&
-    typeof command.args.browserId === "string"
-  ) {
-    const browserId = command.args.browserId;
-    const registered = registry.getBrowserScope(browserId);
-    if (registered?.serverId === serverId && registered.workspaceId === workspaceId) {
-      const share = registry.getTabContents(browserId)?.chromeTab;
-      if (share) {
-        if (command.command !== "screenshot" || command.args.fullPage)
-          return fail(
-            requestId,
-            "browser_unsupported",
-            "Chrome tab is view-only. Use a viewport screenshot. Interact in Chrome.",
-          );
-        const frame = share.frame();
-        if (!frame)
-          return fail(
-            requestId,
-            "screenshot_no_frame",
-            "Waiting for a shared Chrome tab frame.",
-            true,
-          );
-        return {
-          requestId,
-          ok: true,
-          result: { command: "screenshot", browserId, mimeType: "image/png", ...frame },
-        };
-      }
-    }
-  }
+  const special = handleConnectedTab(request, registry, scope);
+  if (special) return special;
   const handler = commandHandlers[command.command];
 
   return handler({
@@ -1397,6 +1414,8 @@ async function executeScreenshot(
       }
       throw error;
     }
+    if (target.contents.loginActive?.() || target.contents.chromeTab)
+      return fail(requestId, "browser_denied", "Tab changed during capture.");
     const size = image.getSize();
     return {
       requestId,
@@ -1916,4 +1935,65 @@ function resolveTabTarget(input: {
   }
 
   return { browserId, contents };
+}
+
+function handleConnectedTab(
+  request: BrowserAutomationExecuteRequest,
+  registry: BrowserRegistry,
+  scope: BrowserWorkspaceScope,
+): AutomationCommandPayload | Promise<AutomationCommandPayload> | undefined {
+  const { requestId, command } = request;
+  if (
+    "args" in command &&
+    command.args &&
+    "browserId" in command.args &&
+    typeof command.args.browserId === "string"
+  ) {
+    const browserId = command.args.browserId;
+    const registered = registry.getBrowserScope(browserId);
+    if (registered?.serverId === scope.serverId && registered.workspaceId === scope.workspaceId) {
+      const contents = registry.getTabContents(browserId);
+      const share = contents?.chromeTab;
+      if (!share && contents?.loginActive?.() && command.command !== "close_tab") {
+        return fail(
+          requestId,
+          "browser_denied",
+          "Sign-in in progress. Wait for the user to finish in the browser. Do not capture or enter credentials.",
+        );
+      }
+      if (share) {
+        if (share.control && command.command !== "screenshot") {
+          return share.control.execute(command).then((result) => {
+            if (!result || registry.getTabContents(browserId)?.chromeTab !== share)
+              return fail(
+                requestId,
+                "browser_unsupported",
+                "Chrome tab unavailable or action unsupported. Refresh the snapshot before another action.",
+              );
+            return { requestId, ok: true as const, result };
+          });
+        }
+        if (command.command !== "screenshot" || command.args.fullPage)
+          return fail(
+            requestId,
+            "browser_unsupported",
+            "Chrome tab is view-only. Use a viewport screenshot. Interact in Chrome.",
+          );
+        const frame = share.frame();
+        if (!frame)
+          return fail(
+            requestId,
+            "screenshot_no_frame",
+            "Waiting for a shared Chrome tab frame.",
+            true,
+          );
+        return {
+          requestId,
+          ok: true,
+          result: { command: "screenshot", browserId, mimeType: "image/png", ...frame },
+        };
+      }
+    }
+  }
+  return undefined;
 }

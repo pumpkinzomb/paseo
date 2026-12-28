@@ -822,6 +822,8 @@ export const zhCN: TranslationResources = {
         browserUrl: "浏览器 URL",
         enterUrl: "输入 URL",
         chromeShare: "共享 Chrome 标签页",
+        chromeConnected: "Chrome · 已连接标签页",
+        chromeFolder: "打开 Chrome 扩展程序文件夹",
         chromeView: "Chrome · 仅查看",
         chromeStop: "停止共享",
         chromeWaiting: "在 Chrome 中登录并选择要共享的标签页。",

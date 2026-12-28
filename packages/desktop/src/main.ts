@@ -75,7 +75,7 @@ import { setupDarwinCompositorWatchdog } from "./window/compositor-watchdog/inde
 import { reloadWhenRendererExits } from "./window/renderer-recovery.js";
 import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { resolveDesktopWindowChromeMode, windowChromeModeArgument } from "./window/chrome.js";
-import { watchPasskeyChallenge } from "./features/browser-webviews/passkeys.js";
+import { originalSite, watchPasskeyChallenge } from "./features/browser-webviews/passkeys.js";
 import { registerDialogHandlers, showExternalProtocolPrompt } from "./features/dialogs.js";
 import { createExternalProtocolPolicy } from "./features/external-protocol-policy.js";
 import {
@@ -380,6 +380,24 @@ function installBrowserWindowOpenHandler(input: {
       korean: app.getLocale().startsWith("ko"),
       ask: (win, opts) => dialog.showMessageBox(win, opts),
       open: (root) => shell.openExternal(root),
+      ...(!agentBrowserSessions.has(sourceContents.session) &&
+      !browserProxy.manager.isProxiedSession(sourceContents.session)
+        ? {
+            connectChrome: async (root: string) => {
+              const id = getPaseoBrowserIdForWebContents(sourceContents);
+              if (
+                !id ||
+                mainWindow.isDestroyed() ||
+                getPaseoBrowserWebContentsForHostWindow(id, mainWindow.webContents.id) !==
+                  sourceContents ||
+                !getPaseoBrowserWebviewRegistry().canAutomate(mainWindow.webContents.id, id)
+              )
+                return;
+              await connectChromeTab(sourceContents, root);
+              if (!mainWindow.isDestroyed()) mainWindow.webContents.send("neko:chrome-started", id);
+            },
+          }
+        : {}),
     });
   }
 
@@ -720,6 +738,13 @@ ipcMain.handle("paseo:browser:set-workspace-active-browser", (event, rawInput: u
   }
 });
 
+async function connectChromeTab(guest: Electron.WebContents, site: string) {
+  await startChromeShare(guest, site, app.getLocale().startsWith("ko"), async (url) => {
+    await macControlAsync(execFile)("/usr/bin/open", ["-b", "com.google.Chrome", url], {
+      timeout: 8000,
+    });
+  });
+}
 ipcMain.handle("neko:chrome-tab", async (event, browserId: unknown, action: unknown) => {
   if (process.platform !== "darwin" || typeof browserId !== "string" || !isTrustedAppFrame(event))
     return null;
@@ -732,21 +757,28 @@ ipcMain.handle("neko:chrome-tab", async (event, browserId: unknown, action: unkn
     !getPaseoBrowserWebviewRegistry().canAutomate(event.sender.id, browserId)
   )
     return null;
+  if (action === "extension") {
+    const folder = app.isPackaged
+      ? path.join(process.resourcesPath, "chrome-bridge")
+      : path.join(__dirname, "../chrome-bridge");
+    await shell.openPath(folder);
+    return null;
+  }
   if (action === "stop") {
     chromeShare(guest)?.stop();
     return null;
   }
   if (action === "start") {
-    await startChromeShare(guest, guest.getURL(), app.getLocale().startsWith("ko"), async (url) => {
-      await macControlAsync(execFile)("/usr/bin/open", ["-b", "com.google.Chrome", url], {
-        timeout: 8000,
-      });
-    });
+    await connectChromeTab(guest, originalSite(guest) ?? "");
   }
   const sharedTab = chromeShare(guest);
   if (!sharedTab) return null;
   const frame = sharedTab.frame();
-  return { image: frame ? "data:image/png;base64," + frame.dataBase64 : null };
+  return {
+    code: sharedTab.code,
+    controlled: Boolean(sharedTab.control),
+    image: frame ? "data:image/png;base64," + frame.dataBase64 : null,
+  };
 });
 ipcMain.handle("paseo:browser:focus", (event, browserId: unknown): boolean => {
   if (typeof browserId !== "string" || browserId.trim().length === 0) {
