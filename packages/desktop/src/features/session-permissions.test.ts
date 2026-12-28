@@ -213,6 +213,27 @@ describe("browser webview session permissions", () => {
     }
   });
 
+  it("limits storage access to Google Support verification frames", () => {
+    const fake = createFakeSession();
+    installBrowserWebviewSessionPermissions(fake.session);
+    const guest = {
+      getType: () => "webview",
+      isDestroyed: () => false,
+      getURL: () => "https://support.google.com/youtube",
+    };
+    const origin = "https://www.google.com";
+    const details = { isMainFrame: false, requestingUrl: origin + "/recaptcha/api2/anchor?hl=ko" };
+    expect(fake.check(guest, "storage-access", origin, details)).toBe(true);
+    expect(fake.request(guest, "storage-access", details)).toBe(true);
+    expect(fake.check(guest, "storage-access", "https://example.org", details)).toBe(false);
+    expect(fake.request(guest, "top-level-storage-access", details)).toBe(false);
+    expect(fake.request(guest, "storage-access", { ...details, isMainFrame: true })).toBe(false);
+    expect(
+      fake.request(guest, "storage-access", { ...details, requestingUrl: origin + "/other" }),
+    ).toBe(false);
+    guest.getURL = () => "https://support.google.com.example.org/";
+    expect(fake.request(guest, "storage-access", details)).toBe(false);
+  });
   it("explicitly allows only harmless non-sensitive UX permissions", () => {
     const fake = createFakeSession();
     const guest = { getType: () => "webview" };

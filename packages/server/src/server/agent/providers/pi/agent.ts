@@ -1,3 +1,4 @@
+import { nativeCompactionOutcome } from "../../context-compaction-policy.js";
 import { failedToolDetail } from "../tool-call-mapper-utils.js";
 import { mapCustomMessageToToolCall } from "../custom-message.js";
 import {
@@ -2122,6 +2123,7 @@ export class PiRpcAgentSession implements AgentSession {
             type: "compaction",
             status: "completed",
             trigger: "manual",
+            outcome: "failed",
           },
         });
       }
@@ -2561,6 +2563,7 @@ export class PiRpcAgentSession implements AgentSession {
           item: {
             type: "compaction",
             status: "completed",
+            ...nativeCompactionOutcome(event),
             trigger: event.reason === "manual" ? "manual" : "auto",
           },
         });

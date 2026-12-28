@@ -22460,6 +22460,71 @@ test("native avatar binds exact opt-in socket and call without a fake turn, hide
   }
 });
 
+test.each(["codex", "opencode"] as const)(
+  "%s automatic compaction does not loop after failure and rearms after recovery",
+  async (provider) => {
+    const cwd = mkdtempSync(join(tmpdir(), "codex-compact-retry-"));
+
+    const compact = vi.fn(async () => {});
+    const session =
+      provider === "opencode"
+        ? new (class extends SteeringTestSession {
+            runManagedCompaction = compact.mockRejectedValueOnce(new Error("compact failed"));
+            canRunAutomaticCompaction = async () => true;
+          })({ provider, cwd })
+        : new (class extends SteeringTestSession {
+            override tryHandleOutOfBand(prompt: AgentPromptInput) {
+              return prompt === "/compact" ? { run: compact } : null;
+            }
+          })({ provider, cwd });
+    const client = new (class extends TestAgentClient {
+      override async createSession() {
+        return session;
+      }
+    })(provider);
+    const manager = new AgentManager({
+      clients: { [provider]: client },
+      registry: new AgentStorage(join(cwd, "agents"), logger),
+      logger,
+    });
+    try {
+      const agent = await manager.createAgent({ provider, cwd }, undefined, {});
+      let n = 0;
+      for (const [used, count] of [
+        [600000, 1],
+        [603000, 1],
+        [612000, 1],
+        [650000, 2],
+        [105000, 2],
+        [601000, 3],
+      ] as const) {
+        const turnId = "active-turn-" + ++n;
+        const run = drainAsyncGenerator(manager.streamAgent(agent.id, "Continue"));
+        await manager.waitForAgentRunStart(agent.id);
+        session.pushEvent({
+          type: "usage_updated",
+          provider,
+          turnId,
+          usage: { contextWindowMaxTokens: 1000000, contextWindowUsedTokens: used },
+        });
+        await vi.waitFor(() =>
+          expect(manager.getAgent(agent.id)?.lastUsage?.contextWindowUsedTokens).toBe(used),
+        );
+        session.pushEvent({ type: "turn_completed", provider, turnId });
+        await run;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        await vi.waitFor(() => expect(compact).toHaveBeenCalledTimes(count));
+        if (provider === "codex")
+          expect(compact).toHaveBeenCalledWith(
+            expect.objectContaining({ compactionTrigger: "auto" }),
+          );
+      }
+    } finally {
+      await manager.flush();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+);
 const automaticCompactionCases = [
   [1_000_000, 569_999, true, "turn_completed", 0],
   [1_000_000, 570_000, true, "turn_completed", 1],

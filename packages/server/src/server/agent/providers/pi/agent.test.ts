@@ -4267,7 +4267,7 @@ describe("PiRpcAgentClient", () => {
       {
         type: "timeline",
         provider: "pi",
-        item: { type: "compaction", status: "completed", trigger: "manual" },
+        item: { type: "compaction", outcome: "failed", status: "completed", trigger: "manual" },
       },
       {
         type: "timeline",

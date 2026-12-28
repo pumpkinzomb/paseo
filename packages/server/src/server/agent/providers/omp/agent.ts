@@ -1,3 +1,4 @@
+import { nativeCompactionOutcome } from "../../context-compaction-policy.js";
 import { failedToolDetail } from "../tool-call-mapper-utils.js";
 import { TimelineDeliveryHistory } from "../../timeline-delivery.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
@@ -1797,18 +1798,23 @@ export class OmpAgentSession implements AgentSession {
     // OMP answers a manual compact with its RPC response alone, without
     // compaction_start or compaction_end, so the request owns both rows.
     this.manualCompactionRunning = true;
-    const emitCompaction = (status: "loading" | "completed") =>
+    const emitCompaction = (status: "loading" | "completed", failed = false) =>
       emit({
         type: "timeline",
         provider: this.provider,
-        item: { type: "compaction", status, trigger: "manual" },
+        item: {
+          type: "compaction",
+          status,
+          trigger: "manual",
+          ...(failed ? { outcome: "failed" } : {}),
+        },
       });
     emitCompaction("loading");
     try {
       await this.runtimeSession.compact(customInstructions);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      emitCompaction("completed");
+      emitCompaction("completed", true);
       emit({
         type: "timeline",
         provider: this.provider,
@@ -2460,6 +2466,7 @@ export class OmpAgentSession implements AgentSession {
       item: {
         type: "compaction",
         status: event.type === "compaction_start" ? "loading" : "completed",
+        ...(event.type === "compaction_end" ? nativeCompactionOutcome(event) : {}),
         trigger: event.reason === "manual" ? "manual" : "auto",
       },
     });

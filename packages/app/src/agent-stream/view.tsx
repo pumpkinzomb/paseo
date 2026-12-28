@@ -1350,6 +1350,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           case "compaction":
             return (
               <CompactionMarker
+                outcome={item.outcome}
                 status={item.status}
                 trigger={item.trigger}
                 preTokens={item.preTokens}

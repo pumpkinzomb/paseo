@@ -1870,6 +1870,19 @@ function reduceTimelineCompaction(
       ? { outcome: item.outcome }
       : {}),
   };
+  // An interrupted Codex turn closes the spinner without proving compaction.
+  // Handle both live events and persisted markers, including page boundaries.
+  if (item.completionEvidence === "turn-ended" && !compaction.outcome) {
+    const index = state.findLastIndex(
+      (row) =>
+        row.kind === "compaction" &&
+        row.status === "loading" &&
+        (compaction.operationId
+          ? row.operationId === compaction.operationId
+          : !row.operationId && row.turnId === turnId),
+    );
+    return index < 0 ? state : [...state.slice(0, index), ...state.slice(index + 1)];
+  }
   return reconcileCompaction(state, compaction) ?? [...state, compaction];
 }
 

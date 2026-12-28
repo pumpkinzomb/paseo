@@ -18,6 +18,14 @@ describe("getCompactionMarkerLabel", () => {
     expect(getCompactionMarkerLabel({ status: "completed" })).toBe("Context compacted");
   });
 
+  it("does not label failed or interrupted operations as successful", () => {
+    expect(
+      getCompactionMarkerLabel({ status: "completed", outcome: "failed", trigger: "auto" }),
+    ).toBe("Context compaction failed");
+    expect(
+      getCompactionMarkerLabel({ status: "completed", outcome: "canceled", trigger: "manual" }),
+    ).toBe("Context compaction canceled");
+  });
   it("renders labels in the active app language", async () => {
     await i18n.changeLanguage("zh-CN");
     try {

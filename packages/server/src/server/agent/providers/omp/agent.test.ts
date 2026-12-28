@@ -478,7 +478,7 @@ describe("OMP agent client and session", () => {
         item: { type: "compaction", status: "loading", trigger: "manual" },
       }),
       expect.objectContaining({
-        item: { type: "compaction", status: "completed", trigger: "manual" },
+        item: { type: "compaction", outcome: "failed", status: "completed", trigger: "manual" },
       }),
       expect.objectContaining({
         item: {

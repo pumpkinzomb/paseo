@@ -1761,6 +1761,55 @@ describe("stream reducer canonical tool calls", () => {
     ]);
   });
 
+  it.each(["failed", "canceled"] as const)("keeps an explicit %s compaction result", (outcome) => {
+    const events: AgentStreamEventPayload[] = [
+      {
+        type: "timeline",
+        provider: "codex",
+        turnId: "a",
+        item: { type: "compaction", status: "loading", trigger: "auto" },
+      },
+      {
+        type: "timeline",
+        provider: "codex",
+        turnId: "a",
+        item: {
+          type: "compaction",
+          status: "completed",
+          completionEvidence: "turn-ended",
+          outcome,
+        },
+      },
+    ];
+    expect(
+      hydrateStreamState(events.map((event, i) => ({ event, timestamp: new Date(1000 + i) }))),
+    ).toEqual([
+      expect.objectContaining({
+        kind: "compaction",
+        status: "completed",
+        outcome,
+        trigger: "auto",
+      }),
+    ]);
+  });
+  it("drops unconfirmed turn-ended compactions on replay even across page boundaries", () => {
+    const end: AgentStreamEventPayload = {
+      type: "timeline",
+      provider: "codex",
+      turnId: "aborted",
+      item: { type: "compaction", status: "completed", completionEvidence: "turn-ended" },
+    };
+    const start: AgentStreamEventPayload = {
+      type: "timeline",
+      provider: "codex",
+      turnId: "aborted",
+      item: { type: "compaction", status: "loading", trigger: "manual" },
+    };
+    for (const events of [[start, end], [end]])
+      expect(
+        hydrateStreamState(events.map((event, i) => ({ event, timestamp: new Date(1000 + i) }))),
+      ).toEqual([]);
+  });
   it("only completes the matching legacy turn when earlier starts were abandoned", () => {
     const event = (turnId: string, status: "loading" | "completed") =>
       ({ ...compactionTimeline(status), turnId }) as AgentStreamEventPayload;

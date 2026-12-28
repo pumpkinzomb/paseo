@@ -72,6 +72,8 @@ import {
   COMPACTION_KEY,
   compactionSetting,
   reachedPaseoCompactionCeiling,
+  canRetryAutomaticCompaction,
+  type CompactionSample,
 } from "./context-compaction-policy.js";
 import { LeadCompactionGate } from "./lead-compaction-gate.js";
 import { summarizeLeadContext, type LeadContextNote } from "./lead-context.js";
@@ -1734,7 +1736,7 @@ export class AgentManager {
   private readonly replacementMutationTails = new Map<string, Promise<void>>();
   private readonly runs = new AgentRunState();
   private readonly leadCompactionGate = new LeadCompactionGate();
-  private readonly automaticCompactionSamples = new WeakMap<AgentSession, number>();
+  private readonly automaticCompactionSamples = new WeakMap<AgentSession, CompactionSample>();
   private readonly leadCompactionRequests = new Map<
     string,
     { turnId: string; session: AgentSession; sessionId: string }
@@ -3060,13 +3062,14 @@ export class AgentManager {
   private scheduleCodexCompaction(agent: ActiveManagedAgent) {
     const { session, id } = agent;
     const used = agent.lastUsage?.contextWindowUsedTokens;
-    const due = () =>
-      reachedPaseoCompactionCeiling(
-        agent.lastUsage,
-        agent.metadata?.[COMPACTION_KEY],
-        agent.provider,
-      );
-    if (!used || !due() || agent.internal || !session.tryHandleOutOfBand) return;
+    const due = () => this.isCompactionDue(agent);
+    const max = agent.lastUsage?.contextWindowMaxTokens;
+    if (!used || !max || agent.internal || !session.tryHandleOutOfBand) return;
+    if (!due()) {
+      this.automaticCompactionSamples.delete(session);
+      return;
+    }
+    const setting = agent.metadata?.[COMPACTION_KEY];
     setImmediate(() => {
       void this.runForegroundMutation(id, async () => {
         if (
@@ -3084,19 +3087,32 @@ export class AgentManager {
         if (
           !due() ||
           used !== agent.lastUsage?.contextWindowUsedTokens ||
-          this.automaticCompactionSamples.get(session) === used
+          max !== agent.lastUsage?.contextWindowMaxTokens ||
+          setting !== agent.metadata?.[COMPACTION_KEY]
         )
+          return;
+        const sample = { used, max, setting };
+        if (!canRetryAutomaticCompaction(this.automaticCompactionSamples.get(session), sample))
           return;
         const action = session.tryHandleOutOfBand?.("/compact");
         if (!action) return;
-        this.automaticCompactionSamples.set(session, used);
+        this.automaticCompactionSamples.set(session, sample);
         await action.run({
+          compactionTrigger: "auto",
           emit: (event) => this.enqueueSessionEvent(id, event, session),
         });
       }).catch((err) =>
         this.logger.warn({ err, agentId: id }, "Codex automatic compaction skipped"),
       );
     });
+  }
+
+  private isCompactionDue(agent: ActiveManagedAgent) {
+    return reachedPaseoCompactionCeiling(
+      agent.lastUsage,
+      agent.metadata?.[COMPACTION_KEY],
+      agent.provider,
+    );
   }
 
   private settleLeadCompaction(
@@ -3109,6 +3125,10 @@ export class AgentManager {
       queued?.turnId === turnId && queued?.session === agent.session ? queued : null;
     if (requested) this.leadCompactionRequests.delete(agent.id);
     if (!completed || !turnId) return;
+    if (!this.isCompactionDue(agent)) {
+      this.automaticCompactionSamples.delete(agent.session);
+      if (!requested) return;
+    }
     if (!requested && agent.provider === "codex" && !agent.session.runManagedCompaction)
       return this.scheduleCodexCompaction(agent);
     const sessionId = agent.session.id ?? agent.session.describePersistence()?.sessionId;
@@ -3116,12 +3136,7 @@ export class AgentManager {
       !requested &&
       (!sessionId ||
         !agent.session.runManagedCompaction ||
-        !agent.session.canRunAutomaticCompaction ||
-        !reachedPaseoCompactionCeiling(
-          agent.lastUsage,
-          agent.metadata?.[COMPACTION_KEY],
-          agent.provider,
-        ))
+        !agent.session.canRunAutomaticCompaction)
     )
       return;
     const request = requested ?? { turnId, session: agent.session, sessionId };
@@ -3145,6 +3160,7 @@ export class AgentManager {
             ? Boolean(agent.internal || agent.owner || agent.background)
             : agent.config.internal === true);
         if (compactionTargetChanged()) return;
+        let automaticSample: CompactionSample | undefined;
         const used = summarizeLeadContext(agent.lastUsage).usedPct;
         if (requested) {
           if (
@@ -3166,10 +3182,12 @@ export class AgentManager {
             )
           )
             return;
-          const sample = agent.lastUsage?.contextWindowUsedTokens;
+          const usedTokens = agent.lastUsage?.contextWindowUsedTokens;
+          const max = agent.lastUsage?.contextWindowMaxTokens;
+          if (!usedTokens || !max) return;
+          const sample = { used: usedTokens, max, setting: agent.metadata?.[COMPACTION_KEY] };
           if (
-            typeof sample !== "number" ||
-            this.automaticCompactionSamples.get(agent.session) === sample
+            !canRetryAutomaticCompaction(this.automaticCompactionSamples.get(agent.session), sample)
           )
             return;
           const automaticCompactionInvalidated = () =>
@@ -3186,17 +3204,21 @@ export class AgentManager {
               agent.metadata?.[COMPACTION_KEY],
               agent.provider,
             ) ||
-            sample !== agent.lastUsage?.contextWindowUsedTokens;
+            sample.used !== agent.lastUsage?.contextWindowUsedTokens ||
+            sample.max !== agent.lastUsage?.contextWindowMaxTokens ||
+            sample.setting !== agent.metadata?.[COMPACTION_KEY];
           if (
             !(await request.session.canRunAutomaticCompaction?.()) ||
             automaticCompactionInvalidated()
           )
             return;
-          this.automaticCompactionSamples.set(agent.session, sample);
+          automaticSample = sample;
         }
         const compact = request.session.runManagedCompaction?.bind(request.session);
         if (!compact) return;
         await this.leadCompactionGate.start(agent.id, compact, (event) => {
+          if (event.phase === "started" && automaticSample)
+            this.automaticCompactionSamples.set(request.session, automaticSample);
           this.enqueueSessionEvent(
             agent.id,
             {

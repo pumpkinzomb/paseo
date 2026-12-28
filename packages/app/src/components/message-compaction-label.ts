@@ -1,6 +1,7 @@
 import { i18n } from "@/i18n/i18next";
 
 export interface CompactionMarkerLabelInput {
+  outcome?: "succeeded" | "failed" | "canceled";
   status: "loading" | "completed";
   trigger?: "auto" | "manual";
   preTokens?: number;
@@ -8,10 +9,13 @@ export interface CompactionMarkerLabelInput {
 
 export function getCompactionMarkerLabel({
   status,
+  outcome,
   trigger,
   preTokens,
 }: CompactionMarkerLabelInput): string {
   if (status === "loading") return i18n.t("message.compaction.loading");
+  if (outcome === "failed") return i18n.t("message.compaction.failed");
+  if (outcome === "canceled") return i18n.t("message.compaction.canceled");
   if (trigger === "auto") return i18n.t("message.compaction.auto");
   if (trigger === "manual") return i18n.t("message.compaction.manual");
   if (preTokens) {

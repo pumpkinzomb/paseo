@@ -1047,6 +1047,7 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     status: z.enum(["loading", "completed"]),
     trigger: z.enum(["auto", "manual"]).optional(),
     completionEvidence: z.literal("turn-ended").optional(),
+    operationId: z.string().optional(),
     outcome: z.enum(["succeeded", "failed", "canceled"]).optional(),
     preTokens: z.number().optional(),
   }),

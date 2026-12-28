@@ -4539,7 +4539,7 @@ export class CodexAppServerAgentSession implements AgentSession {
   private readonly userMessageTurnIndexes = new Map<string, number>();
   private readonly userMessageTurnIds: string[] = [];
   private readonly userMessageProviderTurnIds = new Map<string, string>();
-  private pendingManualCompactionStarts = 0;
+  private pendingCompactionStarts: { trigger: "auto" | "manual" }[] = [];
   private compactionTriggerByItemId = new Map<string, "auto" | "manual">();
   private pendingRootCompactionItemIds = new Set<string>();
   private pendingAnonymousRootCompactions = 0;
@@ -7121,7 +7121,7 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   private settleInterruptedTurn(): void {
     this.clearPendingPermissions();
-    this.completePendingRootCompactions();
+    this.completePendingRootCompactions("canceled");
     this.finishInterruptedTurn();
   }
 
@@ -7462,7 +7462,10 @@ export class CodexAppServerAgentSession implements AgentSession {
   }
 
   tryHandleOutOfBand(prompt: AgentPromptInput): {
-    run(ctx: { emit: (event: AgentStreamEvent) => void }): Promise<void>;
+    run(ctx: {
+      emit: (event: AgentStreamEvent) => void;
+      compactionTrigger?: "manual" | "auto";
+    }): Promise<void>;
   } | null {
     if (typeof prompt !== "string") return null;
     const parsed = this.parseSlashCommandInput(prompt);
@@ -7470,15 +7473,17 @@ export class CodexAppServerAgentSession implements AgentSession {
 
     if (parsed.commandName === "compact") {
       return {
-        run: async ({ emit }) => {
-          const error = await this.executeCompactCommand();
+        run: async ({ emit, compactionTrigger }) => {
+          const error = await this.executeCompactCommand(compactionTrigger);
           if (error) {
             emit({
               type: "timeline",
               provider: CODEX_PROVIDER,
               item: {
-                type: "assistant_message",
-                text: formatOutOfBandStatusMessage(error),
+                type: "compaction",
+                status: "completed",
+                trigger: compactionTrigger ?? "manual",
+                outcome: "failed",
               },
             });
           }
@@ -7501,7 +7506,9 @@ export class CodexAppServerAgentSession implements AgentSession {
     };
   }
 
-  private async executeCompactCommand(): Promise<string | null> {
+  private async executeCompactCommand(
+    trigger: "auto" | "manual" = "manual",
+  ): Promise<string | null> {
     try {
       await this.connect();
       if (this.currentThreadId) {
@@ -7512,13 +7519,16 @@ export class CodexAppServerAgentSession implements AgentSession {
       if (!this.client || !this.currentThreadId) {
         throw new Error("Codex thread is not available");
       }
-      this.pendingManualCompactionStarts += 1;
+      const request = { trigger };
+      this.pendingCompactionStarts.push(request);
       try {
         await this.client.request("thread/compact/start", {
           threadId: this.currentThreadId,
         });
       } catch (error) {
-        this.pendingManualCompactionStarts = Math.max(0, this.pendingManualCompactionStarts - 1);
+        this.pendingCompactionStarts = this.pendingCompactionStarts.filter(
+          (entry) => entry !== request,
+        );
         throw error;
       }
       return null;
@@ -8869,7 +8879,10 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.emitSubAgentActivityUpdate(subAgentCallId, status);
       return;
     }
-    this.completePendingRootCompactions();
+    let outcome: "failed" | "canceled" | undefined;
+    if (parsed.status === "failed") outcome = "failed";
+    else if (parsed.status === "interrupted") outcome = "canceled";
+    this.completePendingRootCompactions(outcome);
     // What a turn that was not interrupted leaves running, it left on purpose; no later
     // interrupt may end it.
     if (parsed.status !== "interrupted" && this.currentTurnId) {
@@ -9167,11 +9180,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         return known;
       }
     }
-    if (this.pendingManualCompactionStarts > 0) {
-      this.pendingManualCompactionStarts -= 1;
-      return "manual";
-    }
-    return undefined;
+    return this.pendingCompactionStarts.shift()?.trigger;
   }
 
   private trackPendingRootCompaction(itemId?: string): void {
@@ -9208,7 +9217,8 @@ export class CodexAppServerAgentSession implements AgentSession {
     return undefined;
   }
 
-  private completePendingRootCompactions(): void {
+  private completePendingRootCompactions(outcome?: "failed" | "canceled"): void {
+    this.pendingCompactionStarts.length = 0;
     // Some Codex builds end a turn without completing the contextCompaction
     // item. Close every loading timeline row before emitting the terminal turn.
     for (const itemId of this.pendingRootCompactionItemIds) {
@@ -9218,6 +9228,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         item: {
           ...this.createContextCompactionTimelineItem("completed", itemId),
           completionEvidence: "turn-ended",
+          ...(outcome ? { outcome } : {}),
         },
       });
     }
@@ -9228,6 +9239,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         item: {
           ...this.createContextCompactionTimelineItem("completed"),
           completionEvidence: "turn-ended",
+          ...(outcome ? { outcome } : {}),
         },
       });
     }

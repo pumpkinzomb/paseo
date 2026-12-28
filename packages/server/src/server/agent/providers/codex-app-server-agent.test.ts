@@ -10309,7 +10309,12 @@ describe("Codex app-server provider", () => {
       ).toEqual(["compaction:loading", "compaction:completed", terminalType]);
       expect(events[1]).toMatchObject({
         type: "timeline",
-        item: { type: "compaction", status: "completed", completionEvidence: "turn-ended" },
+        item: {
+          type: "compaction",
+          status: "completed",
+          completionEvidence: "turn-ended",
+          outcome: status === "failed" ? "failed" : "canceled",
+        },
       });
       appServer.assertNoErrors();
     } finally {
@@ -10852,77 +10857,115 @@ describe("Codex app-server provider", () => {
     ]);
   });
 
-  test("lists /compact and sends Codex compaction out of band", async () => {
-    const requests: Array<{ method: string; params: unknown }> = [];
+  test("a rejected automatic compaction does not mark the next manual attempt automatic", async () => {
     const session = createSession();
+    let rejected = false;
     session.client = {
-      request: vi.fn(async (method: string, params: unknown) => {
-        requests.push({ method, params });
-        if (method === "thread/loaded/list") {
-          return { data: ["test-thread"] };
-        }
-        if (method === "skills/list") {
-          return { data: [] };
+      request: vi.fn(async (method: string) => {
+        if (method === "thread/loaded/list") return { data: ["test-thread"] };
+        if (method === "thread/compact/start" && !rejected) {
+          rejected = true;
+          throw new Error("rejected");
         }
         return {};
       }),
     };
-
-    await expect(session.listCommands?.()).resolves.toContainEqual({
-      name: "compact",
-      description: "Summarize conversation to prevent hitting the context limit",
-      argumentHint: "",
-      kind: "command",
-    });
-
-    const handler = session.tryHandleOutOfBand?.("/compact");
-    expect(handler).not.toBeNull();
-
     const events: AgentStreamEvent[] = [];
-    session.subscribe((event) => events.push(event));
-    await handler?.run({ emit: (event) => events.push(event) });
-    await asInternals(session).handleNotification("item/started", {
-      threadId: "test-thread",
-      item: {
-        type: "contextCompaction",
-        id: "manual-compact",
-      },
-    });
-    await asInternals(session).handleNotification("item/completed", {
-      threadId: "test-thread",
-      item: {
-        type: "contextCompaction",
-        id: "manual-compact",
-      },
-    });
-
-    expect(requests).toContainEqual({
-      method: "thread/compact/start",
-      params: { threadId: "test-thread" },
-    });
-    expect(events).toEqual([
-      {
-        type: "timeline",
-        provider: "codex",
-        turnId: "test-turn",
-        item: {
-          type: "compaction",
-          status: "loading",
-          trigger: "manual",
-        },
-      },
-      {
-        type: "timeline",
-        provider: "codex",
-        turnId: "test-turn",
-        item: {
-          type: "compaction",
-          status: "completed",
-          trigger: "manual",
-        },
-      },
+    const emit = (event: AgentStreamEvent) => {
+      events.push(event);
+    };
+    session.subscribe(emit);
+    const handler = session.tryHandleOutOfBand?.("/compact");
+    await handler?.run({ emit, compactionTrigger: "auto" });
+    await handler?.run({ emit });
+    for (const method of ["item/started", "item/completed"] as const)
+      await asInternals(session).handleNotification(method, {
+        threadId: "test-thread",
+        item: { type: "contextCompaction", id: "retry" },
+      });
+    expect(events.map((e) => (e.type === "timeline" ? e.item : e.type))).toEqual([
+      { type: "compaction", status: "completed", trigger: "auto", outcome: "failed" },
+      { type: "compaction", status: "loading", trigger: "manual" },
+      { type: "compaction", status: "completed", trigger: "manual" },
     ]);
   });
+  test.each(["manual", "auto"] as const)(
+    "lists /compact and sends Codex compaction out of band (%s)",
+    async (trigger) => {
+      const requests: Array<{ method: string; params: unknown }> = [];
+      const session = createSession();
+      session.client = {
+        request: vi.fn(async (method: string, params: unknown) => {
+          requests.push({ method, params });
+          if (method === "thread/loaded/list") {
+            return { data: ["test-thread"] };
+          }
+          if (method === "skills/list") {
+            return { data: [] };
+          }
+          return {};
+        }),
+      };
+
+      await expect(session.listCommands?.()).resolves.toContainEqual({
+        name: "compact",
+        description: "Summarize conversation to prevent hitting the context limit",
+        argumentHint: "",
+        kind: "command",
+      });
+
+      const handler = session.tryHandleOutOfBand?.("/compact");
+      expect(handler).not.toBeNull();
+
+      const events: AgentStreamEvent[] = [];
+      session.subscribe((event) => events.push(event));
+      await handler?.run({
+        ...(trigger === "auto" ? { compactionTrigger: trigger } : {}),
+        emit: (event) => events.push(event),
+      });
+      await asInternals(session).handleNotification("item/started", {
+        threadId: "test-thread",
+        item: {
+          type: "contextCompaction",
+          id: "manual-compact",
+        },
+      });
+      await asInternals(session).handleNotification("item/completed", {
+        threadId: "test-thread",
+        item: {
+          type: "contextCompaction",
+          id: "manual-compact",
+        },
+      });
+
+      expect(requests).toContainEqual({
+        method: "thread/compact/start",
+        params: { threadId: "test-thread" },
+      });
+      expect(events).toEqual([
+        {
+          type: "timeline",
+          provider: "codex",
+          turnId: "test-turn",
+          item: {
+            type: "compaction",
+            status: "loading",
+            trigger,
+          },
+        },
+        {
+          type: "timeline",
+          provider: "codex",
+          turnId: "test-turn",
+          item: {
+            type: "compaction",
+            status: "completed",
+            trigger,
+          },
+        },
+      ]);
+    },
+  );
 
   test("maps question responses from headers back to question ids and completes the tool call", async () => {
     const session = createSession();

@@ -1034,3 +1034,17 @@ describe("daemon tools config wire compatibility", () => {
     });
   });
 });
+
+test.each(["failed", "canceled", "succeeded"] as const)(
+  "keeps the compaction identity and %s outcome across the wire",
+  (outcome) => {
+    const item = {
+      type: "compaction",
+      status: "completed",
+      trigger: "auto",
+      operationId: "compact-1",
+      outcome,
+    };
+    expect(AgentTimelineItemPayloadSchema.parse(item)).toEqual(item);
+  },
+);

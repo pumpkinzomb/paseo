@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { paseoCompactionCeiling, compactionSetting } from "./context-compaction-policy.js";
+import {
+  canRetryAutomaticCompaction,
+  paseoCompactionCeiling,
+  compactionSetting,
+} from "./context-compaction-policy.js";
 import { resolveClaudeCompactionCeiling } from "./providers/claude/compaction-ceiling.js";
 it("resolves each conversation against current capacity without changing provider limits", () => {
   expect(paseoCompactionCeiling(1000000, 65)).toBe(617500);
@@ -57,4 +61,16 @@ it("binds the same window on resume and refresh without leaking it across thread
       resumeContextConfig({ ...config, model: "other" }, handle, source).resumedContextWindow,
     ).toBeUndefined();
   }
+});
+
+it("spaces retries after failure, shortens the gap near capacity and respects policy changes", () => {
+  const prior = { used: 470504, max: 828400, setting: 55 };
+  for (const used of [470504, 475867, 477609, 479926, 482258, 484332, 490577])
+    expect(canRetryAutomaticCompaction(prior, { ...prior, used })).toBe(false);
+  expect(canRetryAutomaticCompaction(prior, { ...prior, used: 511924 })).toBe(true);
+  expect(canRetryAutomaticCompaction(prior, { ...prior, setting: 50 })).toBe(true);
+  expect(canRetryAutomaticCompaction(prior, { ...prior, max: 600000 })).toBe(true);
+  const near = { ...prior, used: 828000 };
+  expect(canRetryAutomaticCompaction(near, { ...near, used: 828199 })).toBe(false);
+  expect(canRetryAutomaticCompaction(near, { ...near, used: 828200 })).toBe(true);
 });

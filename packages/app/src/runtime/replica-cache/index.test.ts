@@ -348,6 +348,28 @@ async function expectLegacyWorkspaceRefresh({
 }
 
 describe("ReplicaCache", () => {
+  it("preserves compaction results when reopening a conversation", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const entry = {
+      ...timeline(),
+      items: [
+        {
+          id: "compact",
+          kind: "compaction" as const,
+          status: "completed" as const,
+          operationId: "op",
+          outcome: "failed" as const,
+          timestamp: new Date(1000),
+        },
+      ],
+    };
+    writer.commitTimeline(SERVER_ID, "agent-1", entry);
+    await writer.flush();
+    expect((await createCache(storage).readTimeline(SERVER_ID, "agent-1"))?.items).toEqual(
+      entry.items,
+    );
+  });
   it("persists the complete newest turn beyond the cache item target", async () => {
     const storage = new MemoryStorage();
     const writer = createCache(storage);

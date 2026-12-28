@@ -20,3 +20,30 @@ export function reachedPaseoCompactionCeiling(
     ceiling !== undefined && typeof used === "number" && Number.isFinite(used) && used >= ceiling
   );
 }
+
+export function nativeCompactionOutcome(event: { aborted?: boolean; errorMessage?: string }): {
+  outcome?: "failed" | "canceled";
+} {
+  if (event.aborted) return { outcome: "canceled" };
+  if (event.errorMessage) return { outcome: "failed" };
+  return {};
+}
+
+export interface CompactionSample {
+  used: number;
+  max: number;
+  setting: unknown;
+}
+// If the user interrupted a compact turn, wait for meaningful growth.
+// Near the limit, shorten the retry distance to half of remaining headroom.
+export function canRetryAutomaticCompaction(
+  prior: CompactionSample | undefined,
+  current: CompactionSample,
+) {
+  if (!prior || prior.max !== current.max || prior.setting !== current.setting) return true;
+  const growth = Math.max(
+    1,
+    Math.min(Math.ceil(current.max * 0.05), Math.ceil((current.max - prior.used) / 2)),
+  );
+  return current.used >= prior.used + growth;
+}

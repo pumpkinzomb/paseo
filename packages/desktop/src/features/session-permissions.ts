@@ -94,10 +94,39 @@ export function resolveAppTrustedOrigin(input: {
   return extractOrigin(input.devServerUrl);
 }
 
+// Only the embedded verification frame on Google Support. Never extend this
+// to cross-site embeds, top-level access, or the desktop shell.
+function supportFrame(
+  guest: WebContents | null,
+  permission: string,
+  details: { isMainFrame: boolean; requestingUrl?: string },
+  origin?: string,
+) {
+  if (
+    permission !== "storage-access" ||
+    !guest ||
+    guest.getType() !== "webview" ||
+    details.isMainFrame !== false ||
+    guest.isDestroyed() ||
+    !details.requestingUrl
+  )
+    return false;
+  try {
+    const url = new URL(details.requestingUrl);
+    return (
+      extractOrigin(guest.getURL()) === "https://support.google.com" &&
+      url.origin === "https://www.google.com" &&
+      (!origin || extractOrigin(origin) === url.origin) &&
+      /^\/recaptcha\/(api2|enterprise)\/(anchor|bframe)$/.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Installs a deny-by-default permission policy on an embedded browser webview
- * session, allowing only non-sensitive UX permissions (`fullscreen`,
- * `clipboard-sanitized-write`). Safe to call repeatedly on the same session.
+ * session, with a narrow same-site exception for Google Support verification.
  */
 export function installBrowserWebviewSessionPermissions(
   targetSession: PermissionSessionLike,
@@ -107,11 +136,17 @@ export function installBrowserWebviewSessionPermissions(
   }
   configuredSessionPolicies.set(targetSession, "browser-webview");
 
-  targetSession.setPermissionCheckHandler((_webContents, permission) => {
-    return BROWSER_WEBVIEW_ALLOWED_PERMISSIONS.has(permission);
+  targetSession.setPermissionCheckHandler((guest, permission, origin, details) => {
+    return (
+      BROWSER_WEBVIEW_ALLOWED_PERMISSIONS.has(permission) ||
+      supportFrame(guest, permission, details, origin)
+    );
   });
-  targetSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    callback(BROWSER_WEBVIEW_ALLOWED_PERMISSIONS.has(permission));
+  targetSession.setPermissionRequestHandler((guest, permission, callback, details) => {
+    callback(
+      BROWSER_WEBVIEW_ALLOWED_PERMISSIONS.has(permission) ||
+        supportFrame(guest, permission, details),
+    );
   });
   installSharedDeviceDenyHandlers(targetSession);
 }
