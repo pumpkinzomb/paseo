@@ -926,6 +926,10 @@ export const ko: TranslationResources = {
         refresh: "새로고침",
         browserUrl: "브라우저 URL",
         enterUrl: "URL 입력",
+        chromeShare: "Chrome 탭 공유",
+        chromeView: "Chrome · 보기 전용",
+        chromeStop: "공유 중지",
+        chromeWaiting: "Chrome에서 로그인한 뒤 공유할 탭을 선택하세요.",
         openSiteHome: "기본 브라우저에서 {{site}} 열기 · 로그인은 공유되지 않아요",
         openDevTools: "브라우저 개발자 도구 열기",
         cancelSelector: "요소 선택기 취소",
@@ -5089,6 +5093,15 @@ export const ko: TranslationResources = {
       unknown: "전송 여부 확인 필요",
       closed: "추적 종료",
     },
+    connectDevice: "양방향 연결",
+    disconnectDevice: "역방향 접근 해제",
+    trustDevice:
+      "{{host}} ({{id}})에서 이 기기의 코디네이터와 모든 프로젝트에 소유자 권한으로 접근할 수 있어요. 신뢰하는 기기만 연결하세요.",
+    revokeDevice:
+      "{{host}} ({{id}})의 접근 권한을 회수할까요? 이 기기에서 상대 기기로 가는 연결은 유지돼요.",
+    pairProblem:
+      "연결을 확인하지 못했어요. 이 기기의 릴레이와 호스트 비밀번호 설정, 상대 기기의 기존 연결을 확인하세요.",
+    pairSaved: "연결을 등록했어요. 상대 기기에서 온라인 상태를 확인하세요.",
     coordinatorHint:
       "같은 대화와 기억을 이어가려면 기존 코디네이터를 선택하세요. 따로 쓰려면 원하는 호스트에서 새로 만드세요.",
     openCoordinatorChat: "{{name}}와 대화하기",

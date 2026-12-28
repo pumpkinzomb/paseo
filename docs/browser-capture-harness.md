@@ -129,3 +129,24 @@ when the capture budget expires without a painted one. A resized resident guest 
 while `capturePage()` leaves its surface-copy request pending; waiting for animation frames or
 retrying the copy does not repair that state. Full-page screenshots retain the CDP path with layout
 metrics and screenshot clip.
+
+## Optional Chrome tab sharing on macOS
+
+From a local shared browser pane, choose **Share a Chrome tab**. A helper tab
+opens in Google Chrome. Finish sign-in in Chrome before choosing a tab. Keep the
+helper open while sharing. The chosen tab stays shared across navigation.
+Chrome handles all interaction. The right pane mirrors the viewport at roughly
+one frame per second. Workspace agents can request viewport screenshots. They
+cannot use this bridge for DOM access, input, full-page capture or recording.
+
+The picker accepts only a browser surface, without audio. The loopback listener
+uses an ephemeral port and checks the host, origin and per-share secret. It only
+keeps the latest frame in memory. Explicit screenshot requests follow the usual
+agent result retention rules. Stop from Chrome or Neko to discard the mirror.
+The underlying Electron profile and the independent agent browser retain their
+own sessions. No Chrome credentials are imported.
+
+For release verification, share a non-sensitive fixture tab, compare the pane
+and browser_screenshot after changing its contents, then stop and verify the
+original pane is restored. Automated tests cover local transport, scope, stale
+target isolation and teardown. Chrome's native picker requires manual selection.

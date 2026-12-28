@@ -356,8 +356,11 @@ Claude 연결이 켜져 있고 사용자의 `~/.local/bin/claude`가 공식 네�
 ### Background public reading
 
 For one-off public text use `browser_read_page` from a bound workspace agent.
-On Apple silicon Macs, run `node scripts/install-obscura.mjs` once per user
-on the daemon host to install the pinned no-render engine. The installer
+On Apple silicon Macs, the packaged daemon checks the pinned no-render engine
+for its own user after listening, including the first start after an update.
+Missing, damaged or non-executable binaries are replaced atomically after both
+checksums pass. A failed installation logs a warning and retries at next startup.
+For development or offline repair, run `node scripts/install-obscura.mjs`. The installer
 also accepts a local release archive as its first argument. The daemon
 verifies the executable and runs each read in a fresh sandbox with a temporary
 home and a bounded output. The research queue respects the host workload budget.

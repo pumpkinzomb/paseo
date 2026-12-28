@@ -38,6 +38,7 @@ import {
 import { homedir } from "node:os";
 import { assertNoPendingHomeMigration } from "./migration-startup-barrier.js";
 import { UpdateAdmissionFence } from "./update-quiescence.js";
+import { ensureObscura } from "./browser-tools/obscura.js";
 import { startInstalledUpdateRuntime } from "./installed-update-runtime.js";
 import { getPidLockInfo } from "./pid-lock.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
@@ -3169,6 +3170,22 @@ async function assemblePaseoDaemon({
       // model loading doesn't block the server from accepting connections.
       speechService.start();
       scriptHealthMonitor.start();
+      // Provision per user on first install, updates and subsequent launches.
+      // Never block daemon registration or download from a browser tool call.
+      if (
+        import.meta.url.includes("/Contents/Resources/app.asar/") &&
+        process.platform === "darwin" &&
+        process.arch === "arm64"
+      ) {
+        void ensureObscura()
+          .then((status) => logger.info({ status }, "Obscura startup verification"))
+          .catch((err) =>
+            logger.warn(
+              { err },
+              "Obscura unavailable. Using isolated Chromium until the next daemon start.",
+            ),
+          );
+      }
       const lifecycle = config.onLifecycleIntent;
       const actualListen = boundListenTarget as ListenTarget | null;
       if (

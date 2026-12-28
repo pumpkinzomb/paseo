@@ -18,6 +18,9 @@ import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { assistantWorkspaceDirectory } from "../default-assistant/index.js";
+import { inspectWorkspaceCleanupPage } from "./tools/workspace-cleanup.js";
+import { symlink } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { access, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve as resolvePath } from "node:path";
@@ -2779,6 +2782,59 @@ describe("create_agent MCP tool", () => {
     }
   });
 
+  it("reports private assistant storage separately even with no worktree candidates", async () => {
+    const root = realpathSync.native(await mkdtemp(join(tmpdir(), "neko-assistant-cleanup-")));
+    try {
+      const paseoHome = join(root, "home");
+      for (const gitRoot of [null, join(root, "repo")]) {
+        const cwd = assistantWorkspaceDirectory({ paseoHome, gitRoot, requestKey: "shared" });
+        const source = createPersistedWorkspaceRecord({
+          workspaceId: "assistant",
+          projectId: "personal",
+          cwd,
+          kind: "directory",
+          displayName: "assistant",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+        const nested = join(cwd, "collection", "repo");
+        await mkdir(join(nested, ".git"), { recursive: true });
+        await writeFile(join(nested, "source"), "source");
+        const folder = join(cwd, "collection", "example");
+        await mkdir(folder);
+        await writeFile(join(folder, "original.mp4"), "preserve");
+        await mkdir(join(cwd, ".paseo-task-artifacts"));
+        await writeFile(join(cwd, ".paseo-task-artifacts", "managed"), "managed");
+        await symlink(root, join(cwd, "link"));
+        const input = {
+          paseoHome,
+          source,
+          registry: { listActive: async () => [source] },
+          limit: 8,
+          getRuntimeStatus: vi.fn(),
+        };
+        const page = await inspectWorkspaceCleanupPage(input);
+        expect(page.candidates).toEqual([]);
+        expect(page.assistantStorage).toMatchObject({
+          reviewOnly: true,
+          partial: false,
+          skipped: 3,
+          groups: [{ relativeDirectory: "collection/example", files: 1 }],
+        });
+        expect(
+          (await inspectWorkspaceCleanupPage({ ...input, paseoHome: root })).assistantStorage,
+        ).toBeUndefined();
+        expect(
+          (await inspectWorkspaceCleanupPage({ ...input, afterWorkspaceId: "task" }))
+            .assistantStorage,
+        ).toBeUndefined();
+        expect(await readFile(join(folder, "original.mp4"), "utf8")).toBe("preserve");
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("inspects same-project tasks and archives only an unchanged idle workspace record", async () => {
     const root = realpathSync.native(await mkdtemp(join(tmpdir(), "neko-cleanup-mcp-")));
     const { agentManager, agentStorage, spies } = createTestDeps();
@@ -2881,7 +2937,7 @@ describe("create_agent MCP tool", () => {
       const inspectFrom = (sourceWorkspaceId: string) =>
         mcp!.callTool({
           name: "inspect_workspace_cleanup",
-          arguments: { projectId: "study", sourceWorkspaceId },
+          arguments: { projectId: "study", sourceWorkspaceId, limit: 100 },
         });
       records.set("source", {
         ...source,

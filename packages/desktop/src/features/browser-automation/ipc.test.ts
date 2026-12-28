@@ -315,6 +315,66 @@ describe("browser automation IPC adapter", () => {
     expect(contents.endedFrameSubscriptions).toBe(1);
   });
 
+  test("requests a repaint with the listener already installed", async () => {
+    const contents = new FakeWebContents(7010);
+    contents.invalidate = () => contents.frameListener?.(new FakeImage());
+    const signal = new AbortController().signal;
+    await expect(adaptWebContents(contents).captureFrame(signal)).resolves.toBeInstanceOf(
+      FakeImage,
+    );
+    expect(contents.endedFrameSubscriptions).toBe(1);
+  });
+  test("uses a static guest surface when no frame arrives and ignores late copies after abort", async () => {
+    vi.useFakeTimers();
+    try {
+      const image = new FakeImage();
+      let finish!: (image: FakeImage) => void;
+      const copy = vi
+        .fn(async () => image)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        );
+      const contents = Object.assign(new FakeWebContents(7011), { capturePage: copy });
+      const tab = adaptWebContents(contents);
+      const controller = new AbortController();
+      const capture = tab.captureFrame(controller.signal);
+      await vi.advanceTimersByTimeAsync(400);
+      controller.abort();
+      await expect(capture).rejects.toThrow();
+      const second = tab.captureFrame(new AbortController().signal);
+      finish(image);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(contents.frameListener).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(await second).toBe(image);
+      expect(contents.endedFrameSubscriptions).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  test.each(["Page.captureScreenshot", "Page.getLayoutMetrics"])(
+    "frees the tab queue after %s hangs",
+    async (command) => {
+      vi.useFakeTimers();
+      try {
+        const contents = new FakeWebContents(command === "Page.captureScreenshot" ? 7012 : 7013);
+        contents.debugger.blockedCommandNames.add(command);
+        const tab = adaptWebContents(contents);
+        const failure = expect(tab.sendDebugCommand!(command)).rejects.toThrow("Chromium");
+        const next = tab.sendDebugCommand!("Runtime.evaluate", { expression: "true" });
+        await vi.advanceTimersByTimeAsync(5000);
+        await failure;
+        await expect(next).resolves.toBeDefined();
+        contents.debugger.finishNextCommand();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   test("cancels a pending frame subscription when the capture budget expires", async () => {
     const contents = new FakeWebContents(2001);
     const tab = adaptWebContents(contents);

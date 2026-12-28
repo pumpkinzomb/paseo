@@ -1,3 +1,4 @@
+import { confirmDialog } from "@/utils/confirm-dialog";
 import { useCoordinatorInbox, unreadCount } from "@/default-assistant/coordinator-unread";
 import { useCoordinatorFollowUps } from "./sidebar-proactive-suggestions";
 import { useFetchQueries } from "@/data/query";
@@ -436,6 +437,62 @@ function CoordinatorHosts({
     </>
   );
 }
+function ReverseAccess({ serverId, hostLabel }: Host) {
+  const { t } = useTranslation();
+  const localId = useLocalDaemonServerId();
+  const online = useHostRuntimeIsConnected(localId ?? "");
+  const client = localId && online ? getHostRuntimeStore().getClient(localId) : null;
+  const enabled = client?.getLastServerInfoMessage?.()?.features?.reciprocalHosts === true;
+  const directory = useFetchQuery({
+    queryKey: ["reciprocal-hosts", localId],
+    enabled,
+    dataShape: "value",
+    staleTimeMs: 0,
+    queryFn: async () => client!.listHosts(),
+  });
+  const target = directory.data?.hosts.find((h) => h.serverId === serverId);
+  const active = target?.reverseAccess === true;
+  const label = active
+    ? t("defaultAssistant.disconnectDevice")
+    : t("defaultAssistant.connectDevice");
+  const change = useMutation({
+    mutationFn: async () => {
+      if (!client || !localId || !target) return;
+      if (
+        !(await confirmDialog({
+          title: label,
+          message: t(active ? "defaultAssistant.revokeDevice" : "defaultAssistant.trustDevice", {
+            host: hostLabel,
+            id: serverId,
+          }),
+          confirmLabel: label,
+          destructive: active,
+        }))
+      )
+        return;
+      if (getHostRuntimeStore().getClient(localId) !== client) throw Error("host_changed");
+      const status = await client.setReciprocalHost(target.registrationId, serverId, !active);
+      if (status === "existing") throw Error("existing");
+      return status;
+    },
+    onSettled: () => {
+      void directory.refetch();
+    },
+  });
+  const submit = useCallback(() => change.mutate(), [change]);
+  if (!enabled || !target || (!active && target.status !== "online")) return null;
+  return (
+    <>
+      <Button variant="outline" disabled={change.isPending} onPress={submit}>
+        {label}
+      </Button>
+      {change.error && <Text style={styles.hint}>{t("defaultAssistant.pairProblem")}</Text>}
+      {change.data === "connecting" && (
+        <Text style={styles.hint}>{t("defaultAssistant.pairSaved")}</Text>
+      )}
+    </>
+  );
+}
 function HostChoices({
   serverId,
   hostLabel,
@@ -477,6 +534,7 @@ function HostChoices({
         )}
       </View>
       {!connected && <Text style={styles.hint}>{t("projectLeads.disconnected")}</Text>}
+      {!local && <ReverseAccess serverId={serverId} hostLabel={hostLabel} />}
       {personal.filter(isPersonalCoordinator).map((lead) => (
         <ExistingLead
           key={lead.id}

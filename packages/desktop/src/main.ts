@@ -1,3 +1,4 @@
+import { chromeShare, startChromeShare } from "./features/chrome-share.js";
 import { personalPreference } from "@getpaseo/protocol/personal-preferences";
 import { getPaseoHome } from "./daemon/daemon-manager.js";
 import { COMPATIBLE_DESKTOP_PROFILE, PRODUCT_DISPLAY_NAME } from "./product-brand.js";
@@ -684,6 +685,8 @@ ipcMain.handle("paseo:browser:unregister-workspace-browser", async (event, brows
       event.sender.id,
       normalizedBrowserId,
     );
+    const oldGuest = getPaseoBrowserWebContentsForHostWindow(normalizedBrowserId, event.sender.id);
+    if (oldGuest) chromeShare(oldGuest)?.stop();
     unregisterPaseoBrowserFromHost(event.sender.id, normalizedBrowserId);
     // COMPAT(browserProfile): added in v0.1.108; remove after 2027-01-15.
     const legacyProfile = hasOtherHost
@@ -717,6 +720,34 @@ ipcMain.handle("paseo:browser:set-workspace-active-browser", (event, rawInput: u
   }
 });
 
+ipcMain.handle("neko:chrome-tab", async (event, browserId: unknown, action: unknown) => {
+  if (process.platform !== "darwin" || typeof browserId !== "string" || !isTrustedAppFrame(event))
+    return null;
+  const guest = getPaseoBrowserWebContentsForHostWindow(browserId, event.sender.id);
+  if (
+    !guest ||
+    guest.isDestroyed() ||
+    agentBrowserSessions.has(guest.session) ||
+    browserProxy.manager.isProxiedSession(guest.session) ||
+    !getPaseoBrowserWebviewRegistry().canAutomate(event.sender.id, browserId)
+  )
+    return null;
+  if (action === "stop") {
+    chromeShare(guest)?.stop();
+    return null;
+  }
+  if (action === "start") {
+    await startChromeShare(guest, guest.getURL(), app.getLocale().startsWith("ko"), async (url) => {
+      await macControlAsync(execFile)("/usr/bin/open", ["-b", "com.google.Chrome", url], {
+        timeout: 8000,
+      });
+    });
+  }
+  const sharedTab = chromeShare(guest);
+  if (!sharedTab) return null;
+  const frame = sharedTab.frame();
+  return { image: frame ? "data:image/png;base64," + frame.dataBase64 : null };
+});
 ipcMain.handle("paseo:browser:focus", (event, browserId: unknown): boolean => {
   if (typeof browserId !== "string" || browserId.trim().length === 0) {
     return false;
@@ -1199,6 +1230,7 @@ async function createWindowImpl(
       }
     });
     contents.once("destroyed", () => {
+      chromeShare(contents)?.stop();
       pendingBrowserWindowOpenRequests.delete(contents.id);
     });
     if (agentBrowserSessions.has(contents.session)) {

@@ -139,6 +139,20 @@ exports.default = async function afterPack(context) {
     );
     buildGoogleKeychainHelper({ appOutDir: context.appOutDir, arch, bundleName });
     await buildMaintenanceRenameHelper({ appOutDir: context.appOutDir, arch, bundleName });
+    const server = path.join(__dirname, "../../server");
+    const esbuild = require(require.resolve("esbuild", { paths: [server] }));
+    await esbuild.build({
+      entryPoints: [path.join(__dirname, "installed-dependencies.cjs")],
+      bundle: true,
+      platform: "node",
+      target: "node22",
+      format: "cjs",
+      outfile: path.join(
+        context.appOutDir,
+        bundleName + ".app",
+        "Contents/Resources/neko-dependencies.cjs",
+      ),
+    });
   }
 
   if (platform === "linux") {

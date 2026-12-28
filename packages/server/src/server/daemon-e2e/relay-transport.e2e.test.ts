@@ -564,6 +564,71 @@ async function waitForCapturedLog(
     120000,
   );
 
+  test("connected hosts reciprocal registration uses the local owner, survives reconnect and revokes", async () => {
+    await startRelay({ useLocalRelay: true });
+    const a = await createTestPaseoDaemon({
+      relayEnabled: true,
+      relayEndpoint: "127.0.0.1:" + relayPort,
+      relayUseTls: false,
+      relayPublicUseTls: false,
+      auth: { password: hashSync("book-password", 4) },
+    });
+    const b = await createTestPaseoDaemon();
+    const book = createHostClient(a.ownerEndpoint!, { clientId: crypto.randomUUID() });
+    const mini = createHostClient(b.ownerEndpoint!, { clientId: crypto.randomUUID() });
+    const nonOwner = createHostClient("127.0.0.1:" + a.port, {
+      clientId: crypto.randomUUID(),
+      password: "book-password",
+    });
+    try {
+      await Promise.all([book.connect(), mini.connect(), nonOwner.connect()]);
+      const remote = (await mini.listHosts()).self.serverId;
+      const local = (await book.listHosts()).self.serverId;
+      const link = await book.addHost({
+        connection: "127.0.0.1:" + b.port,
+        expectedServerId: remote,
+      });
+      const change = (enabled: boolean) =>
+        book.setReciprocalHost(link.registrationId, remote, enabled);
+      const back = async () => (await mini.listHosts()).hosts.find((h) => h.serverId === local);
+      await expect.poll(async () => (await book.listHosts()).hosts[0]?.status).toBe("online");
+      await expect(nonOwner.setReciprocalHost(link.registrationId, remote, true)).rejects.toThrow();
+      expect(await back()).toBeUndefined();
+      await change(true);
+      await expect.poll(async () => (await back())?.status, { timeout: 15000 }).toBe("online");
+      const client = await createPaseoApi(mini).hosts.client(local);
+      try {
+        expect((await client.workspaces.list()).entries).toEqual([]);
+      } finally {
+        await client.dispose();
+      }
+      expect(await change(true)).toBe("online");
+      expect((await mini.listHosts()).hosts).toHaveLength(1);
+      expect(JSON.stringify(await book.listHosts())).not.toContain("deviceDigest");
+      expect(JSON.stringify(await mini.listHosts())).not.toContain("neko-device-");
+      const id = (await back())!.registrationId;
+      await mini.updateHost(id, { enabled: false });
+      await expect(change(true)).rejects.toThrow();
+      await mini.updateHost(id, { enabled: true });
+      await expect.poll(async () => (await back())?.status, { timeout: 15000 }).toBe("online");
+      expect(await change(false)).toBe("revoked");
+      await expect.poll(back).toBeUndefined();
+      await change(true);
+      await expect.poll(async () => (await back())?.status, { timeout: 15000 }).toBe("online");
+      await book.updateHost(link.registrationId, { enabled: false });
+      await expect.poll(async () => (await back())?.status).not.toBe("online");
+      await book.updateHost(link.registrationId, { enabled: true });
+      await expect.poll(async () => (await book.listHosts()).hosts[0]?.status).toBe("online");
+      await change(true);
+      await expect.poll(async () => (await back())?.status, { timeout: 15000 }).toBe("online");
+    } finally {
+      await Promise.all([book.close(), mini.close(), nonOwner.close()]);
+      await b.close();
+      await a.close();
+      await stopRelay();
+    }
+  }, 60000);
+
   test("password-protected daemon refuses a relay client without the password", async () => {
     let daemon: Awaited<ReturnType<typeof createTestPaseoDaemon>> | undefined;
     const clients: HostClient[] = [];

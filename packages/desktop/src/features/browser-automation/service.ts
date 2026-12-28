@@ -26,6 +26,7 @@ import {
 } from "./trusted-input.js";
 
 export interface TabContents {
+  chromeTab?: { frame: () => { dataBase64: string; width: number; height: number } | undefined };
   readonly id: number;
   getURL(): string;
   getTitle(): string;
@@ -150,9 +151,10 @@ function screenshotNoFrameFailure(
   return fail(requestId, "screenshot_no_frame", error.message, true);
 }
 
-async function withPixelCaptureTimeout<T>(
+export async function withPixelCaptureTimeout<T>(
   capture: Promise<T>,
   timeoutMs = PIXEL_CAPTURE_TIMEOUT_MS,
+  message?: string,
 ): Promise<T> {
   if (timeoutMs <= 0) {
     throw new ScreenshotNoFrameError();
@@ -160,7 +162,7 @@ async function withPixelCaptureTimeout<T>(
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timeoutId = setTimeout(() => {
-      reject(new ScreenshotNoFrameError());
+      reject(new ScreenshotNoFrameError(message));
     }, timeoutMs);
   });
 
@@ -291,8 +293,10 @@ function tabInfoFromContents(
   return {
     browserId,
     ...(workspaceId ? { workspaceId } : {}),
-    url: contents.getURL(),
-    title: contents.getTitle(),
+    url: contents.chromeTab ? "about:blank" : contents.getURL(),
+    title: contents.chromeTab
+      ? "Chrome · Shared tab (viewport screenshots only)"
+      : contents.getTitle(),
     isActive: activeBrowserId === browserId,
     isLoading: contents.isLoading(),
     canGoBack: contents.canGoBack(),
@@ -318,6 +322,39 @@ export function executeAutomationCommand(
   }
   const scope: BrowserWorkspaceScope = { serverId, workspaceId };
   const snapshotEngine = options?.snapshotEngine ?? defaultSnapshotEngine;
+  if (
+    "args" in command &&
+    command.args &&
+    "browserId" in command.args &&
+    typeof command.args.browserId === "string"
+  ) {
+    const browserId = command.args.browserId;
+    const registered = registry.getBrowserScope(browserId);
+    if (registered?.serverId === serverId && registered.workspaceId === workspaceId) {
+      const share = registry.getTabContents(browserId)?.chromeTab;
+      if (share) {
+        if (command.command !== "screenshot" || command.args.fullPage)
+          return fail(
+            requestId,
+            "browser_unsupported",
+            "Chrome tab is view-only. Use a viewport screenshot. Interact in Chrome.",
+          );
+        const frame = share.frame();
+        if (!frame)
+          return fail(
+            requestId,
+            "screenshot_no_frame",
+            "Waiting for a shared Chrome tab frame.",
+            true,
+          );
+        return {
+          requestId,
+          ok: true,
+          result: { command: "screenshot", browserId, mimeType: "image/png", ...frame },
+        };
+      }
+    }
+  }
   const handler = commandHandlers[command.command];
 
   return handler({
@@ -1457,6 +1494,10 @@ async function executeFullPageScreenshot(
         const metrics = await getCdpLayoutMetrics(target.contents);
         width = metrics.contentWidth;
         height = metrics.contentHeight;
+        if (width <= 0 || height <= 0)
+          throw new ScreenshotNoFrameError(
+            "The tab has no drawable page size. Expand the browser panel, then retry.",
+          );
         const result = (await sendDebugCommand("Page.captureScreenshot", {
           format: "png",
           captureBeyondViewport: true,

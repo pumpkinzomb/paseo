@@ -184,6 +184,12 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
   browser: {
     setShortcutPolicy: (input: BrowserKeyboardPolicy) =>
       ipcRenderer.invoke("paseo:browser:set-shortcut-policy", input),
+    ...(process.platform === "darwin"
+      ? {
+          chromeTab: (id: string, action: "start" | "stop" | "read") =>
+            ipcRenderer.invoke("neko:chrome-tab", id, action),
+        }
+      : {}),
     profilePartition: PASEO_BROWSER_PROFILE_PARTITION,
     listProfiles: () => ipcRenderer.invoke("paseo:browser:list-profiles"),
     createProfile: (input: unknown) => ipcRenderer.invoke("paseo:browser:create-profile", input),

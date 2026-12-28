@@ -1204,3 +1204,121 @@ test.skipIf(process.platform !== "darwin").each(["dot", "duet"] as const)(
     }
   },
 );
+
+test.each(["cursor", "claude", "codex", "opencode"])(
+  "background workspace jobs report once for %s",
+  async (provider) => {
+    const actor = {
+      id: "actor",
+      provider,
+      cwd: "/tmp/project",
+      workspaceId: "origin",
+      currentModeId: "agent",
+      labels: { "paseo.parent-agent-id": "manager" },
+    };
+    const enqueue = vi.fn(async (_message: unknown) => ({ dispatched: Promise.resolve() }));
+    const remove = vi.fn();
+    const set = vi.fn();
+    const manager = {
+      getAgent: () => actor,
+      getPluginTools: () => [],
+      setDaemonBackgroundWork: set,
+      removeDaemonBackgroundWork: remove,
+    } as unknown as AgentManager;
+    const catalog = createPaseoToolCatalog(
+      createMinimalDeps({
+        projectRetrospectives: (() => ({
+          searchMemory: async () => ({ found: true }),
+        })) as unknown as PaseoToolHostDependencies["projectRetrospectives"],
+        agentManager: manager,
+        callerAgentId: actor.id,
+        agentCallerBound: true,
+        agentMessages: (() => ({
+          enqueue,
+        })) as unknown as PaseoToolHostDependencies["agentMessages"],
+        workspaceRegistry: {
+          get: async () => ({ archivedAt: null, projectId: "project", cwd: actor.cwd }),
+        } as unknown as WorkspaceRegistry,
+        projectRegistry: { get: async () => ({ archivedAt: null }) } as unknown as ProjectRegistry,
+      }),
+    );
+    const run = vi.spyOn(runner, "runReviewedMacWorkspaceCommand");
+    onTestFinished(() => run.mockRestore());
+    const call = (args: Record<string, unknown>) =>
+      catalog.executeTool("run_reviewed_workspace_command", args);
+    const memory = (projectId: string) =>
+      catalog.executeTool("read_project_memory", {
+        query: "test",
+        projectId,
+        workspaceId: "origin",
+      });
+    await expect(memory("another")).rejects.toThrow();
+    expect((await memory("project")).structuredContent).toMatchObject({ found: true });
+    const args = {
+      command: "test",
+      run_in_background: true,
+      timeout: 7200000,
+      description: "test job",
+    };
+    await expect(call({ ...args, cmd: "other" })).rejects.toThrow();
+    await expect(call({ ...args, background: false })).rejects.toThrow();
+    await expect(
+      call({ fileAction: { action: "read", path: "x", startLine: 3, offset: 2 } }),
+    ).rejects.toThrow();
+    await expect(
+      call({
+        expectedSha256: "a".repeat(64),
+        fileAction: { action: "replace", path: "x", text: "edit", expectedSha256: "b".repeat(64) },
+      }),
+    ).rejects.toThrow();
+    await expect(call({ ...args, timeoutMs: 1 })).rejects.toThrow();
+    await expect(call({ ...args, run_in_background: false })).rejects.toThrow();
+    await expect(
+      call({ fileAction: { action: "read", path: "x" }, run_in_background: true }),
+    ).rejects.toThrow();
+    expect(run).not.toHaveBeenCalled();
+    for (const status of ["failed", "timed_out", "unknown", "stop_requested"]) {
+      run.mockImplementationOnce(async (input) => {
+        if (status === "unknown") throw Error("secret error");
+        if (status === "stop_requested")
+          await new Promise<void>((resolve) =>
+            input.signal!.addEventListener("abort", () => resolve(), { once: true }),
+          );
+        return {
+          exitCode: 1,
+          timedOut: status === "timed_out",
+          output: "secret output",
+          boundary: "workspace",
+          truncated: false,
+        };
+      });
+      const job = (
+        await call(
+          status === "failed"
+            ? { cmd: "test", runInBackground: true, timeout_ms: 7200000, description: "test job" }
+            : args,
+        )
+      ).structuredContent as { jobId: string };
+      if (status === "stop_requested") await set.mock.calls.at(-1)![0].stop();
+      await vi.waitFor(async () =>
+        expect((await call({ jobId: job.jobId })).structuredContent).toMatchObject({
+          status,
+          notification: "queued",
+        }),
+      );
+      expect(enqueue).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          recipientId: "actor",
+          messageId: job.jobId,
+          activeTurnBehavior: "queue",
+          unarchive: false,
+          text: expect.stringContaining(status),
+        }),
+      );
+    }
+    expect(JSON.stringify(enqueue.mock.calls)).not.toContain("secret");
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(enqueue).toHaveBeenCalledTimes(4);
+    expect(remove).toHaveBeenCalledTimes(4);
+  },
+);

@@ -1,10 +1,9 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { obscuraEngine } from "./obscura.js";
 import { lookup } from "node:dns/promises";
-import { createReadStream } from "node:fs";
-import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { BlockList, isIPv6 } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { isAgentBrowserId } from "@getpaseo/protocol/browser-automation/rpc-schemas";
@@ -13,28 +12,9 @@ import { hostWorkload } from "../host-workload.js";
 
 const sandbox =
   '(version 1)\n(deny default)\n(import "system.sb")\n(allow process-exec file-read* file-map-executable (literal (param "BIN")))\n(allow file-read* file-write* (subpath (param "TMP")))\n(allow file-read* (subpath "/private/etc") (subpath "/dev"))\n(allow sysctl-read network-outbound)\n(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.trustd.agent"))\n(allow process-info* (target self))';
-const digest = "f38b86b84c97e679f20ef814eeb26198bfbd6451fe7a7fcadf4c3049395b012f";
 const run = promisify(execFile);
-let verified: string | undefined;
-async function engine() {
-  if (process.platform !== "darwin" || process.arch !== "arm64") return;
-  const binary = join(
-    homedir(),
-    "Library/Application Support/Neko Agent/engines/obscura-0.2.9/obscura",
-  );
-  const st = await lstat(binary).catch(() => undefined);
-  if (!st?.isFile() || st.uid !== process.getuid?.() || st.mode & 0o022) return;
-  const key = [st.dev, st.ino, st.ctimeMs, st.size].join(":");
-  if (verified !== key) {
-    const hash = createHash("sha256");
-    for await (const part of createReadStream(binary)) hash.update(part);
-    if (hash.digest("hex") !== digest) return;
-    verified = key;
-  }
-  return binary;
-}
 async function extract(url: string, signal: AbortSignal) {
-  const binary = await engine();
+  const binary = await obscuraEngine();
   if (!binary) return;
   const dir = await mkdtemp(join(tmpdir(), "neko-obscura-"));
   try {

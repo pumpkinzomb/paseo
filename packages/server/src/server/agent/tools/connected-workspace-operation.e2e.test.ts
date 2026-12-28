@@ -176,9 +176,13 @@ PY`;
           name: "run_reviewed_workspace_command",
           arguments: {
             ...ids,
-            fileAction: { action: "replace", path: "check.txt", text: "edited" },
-            expectedSha256: (read.structuredContent as { result: { sha256: string } }).result
-              .sha256,
+            fileAction: {
+              action: "replace",
+              path: "check.txt",
+              text: "edited",
+              expectedSha256: (read.structuredContent as { result: { sha256: string } }).result
+                .sha256,
+            },
           },
         });
       const changed = await replace();
@@ -205,6 +209,17 @@ PY`;
       const digest = (largeCreated.structuredContent as { result: { sha256: string } }).result
         .sha256;
       const range = { action: "read", path: "./large.txt", startLine: 151, endLine: 151 };
+      expect(
+        (await file(bound, { action: "read", path: range.path, offset: 151, limit: 1 }))
+          .structuredContent,
+      ).toMatchObject({
+        result: {
+          startLine: 151,
+          text: long.split("\n")[150],
+          nextStartLine: null,
+          sha256: digest,
+        },
+      });
       expect((await file(bound, range)).structuredContent).toMatchObject({
         result: {
           startLine: 151,
@@ -289,7 +304,7 @@ PY`;
       });
       const timed = await bound.callTool({
         name: "run_reviewed_workspace_command",
-        arguments: { ...ids, command: "sleep 3", timeoutMs: 150 },
+        arguments: { ...ids, cmd: "sleep 3", description: "timeout fixture", timeout_ms: 150 },
       });
       expect(timed.structuredContent, JSON.stringify(timed)).toMatchObject({ timedOut: true });
       await mkdir(join(repo, ".fixtures"));
@@ -325,6 +340,45 @@ PY`;
         (await file(bound, { action: "create", path: "../outside", text: "bad" })).isError,
       ).toBe(true);
       await expect(readFile(join(leadDir, "check.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+
+      const background = {
+        name: "run_reviewed_workspace_command",
+        arguments: {
+          ...ids,
+          command: "sleep 1; printf finished >> once.txt; printf ready",
+          run_in_background: true,
+          timeout: 7200000,
+        },
+      };
+      const started = await bound.callTool(background);
+      expect(started.structuredContent, JSON.stringify(started)).toMatchObject({
+        status: "running",
+        reused: false,
+      });
+      const jobId = started.structuredContent!.jobId;
+      const lookup = { name: background.name, arguments: { jobId } };
+      expect((await bound.callTool(background)).structuredContent).toMatchObject({
+        jobId,
+        reused: true,
+      });
+      expect((await workerMcp.callTool(lookup)).isError).toBe(true);
+      await vi.waitFor(
+        async () => {
+          const result = await bound.callTool(lookup);
+          expect(result.structuredContent, JSON.stringify(result)).toMatchObject({
+            status: "succeeded",
+            notification: "queued",
+            result: { exitCode: 0, output: "ready", serverId, workspaceId: remote.id },
+          });
+        },
+        { timeout: 10000, interval: 250 },
+      );
+      expect(await readFile(join(repo, "once.txt"), "utf8")).toBe("finished");
+      expect(
+        book.daemon.agentManager
+          .listAgentBackgroundWork(lead.id)
+          .some((item) => item.id.includes(String(jobId))),
+      ).toBe(false);
     } finally {
       await Promise.allSettled(mcpClients.map((client) => client.close()));
       await Promise.allSettled([source.close(), destination.close(), api.dispose()]);

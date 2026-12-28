@@ -828,6 +828,10 @@ export const fr: TranslationResources = {
         refresh: "Actualiser",
         browserUrl: "URL du navigateur",
         enterUrl: "Saisir une URL",
+        chromeShare: "Partager un onglet Chrome",
+        chromeView: "Chrome · Lecture seule",
+        chromeStop: "Arrêter le partage",
+        chromeWaiting: "Connectez-vous dans Chrome et choisissez un onglet à partager.",
         openSiteHome: "Ouvrir {{site}} dans le navigateur par défaut · Connexion séparée",
         openDevTools: "Ouvrir les outils de développement du navigateur",
         cancelSelector: "Annuler la sélection d’élément",
@@ -4454,6 +4458,14 @@ export const fr: TranslationResources = {
       finished: "Terminé",
     },
     coordinator: "Coordinateur",
+    connectDevice: "Connexion bidirectionnelle",
+    disconnectDevice: "Révoquer l’accès inverse",
+    trustDevice:
+      "{{host}} ({{id}}) aura les droits du propriétaire sur le coordinateur et tous les projets de cet appareil. Connectez uniquement un appareil de confiance.",
+    revokeDevice: "Révoquer l’accès de {{host}} ({{id}}) ? La connexion sortante sera conservée.",
+    pairProblem:
+      "Vérifiez le relais, le mot de passe de l’hôte et les connexions de l’autre appareil.",
+    pairSaved: "Enregistré. Vérifiez la connexion sur l’autre appareil.",
     coordinatorHint:
       "Créez un coordinateur ou épinglez un responsable existant sur cet appareil. La conversation est hébergée sur un seul hôte et peut inclure des responsables liés sur d’autres hôtes.",
     openCoordinatorChat: "Discuter avec {{name}}",

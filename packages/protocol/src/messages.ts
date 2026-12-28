@@ -32,6 +32,7 @@ import {
 } from "./project-lead-reports.js";
 import {
   HostsListRequestSchema,
+  HostsReciprocalRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
   HostsRemoveRequestSchema,
@@ -42,6 +43,7 @@ import {
   HostsRouteCloseRequestSchema,
   HostsListResponseSchema,
   HostsChangedSchema,
+  HostsReciprocalResponseSchema,
   HostsAddResponseSchema,
   HostsUpdateResponseSchema,
   HostsRemoveResponseSchema,
@@ -4798,6 +4800,25 @@ export const WorkspaceCleanupPreviewInputSchema = WorkspaceCleanupScopeSchema.ex
 export const WorkspaceCleanupPreviewSchema = WorkspaceCleanupScopeSchema.extend({
   baseline: z.literal("local_remote_tracking_ref"),
   candidates: z.array(WorkspaceCleanupCandidateSchema).max(12),
+  assistantStorage: z
+    .object({
+      reviewOnly: z.literal(true),
+      partial: z.boolean(),
+      skipped: z.number().int().nonnegative(),
+      bytes: z.number().nonnegative(),
+      omittedGroups: z.number().int().nonnegative(),
+      groups: z
+        .array(
+          z.object({
+            relativeDirectory: z.string(),
+            files: z.number().int().nonnegative(),
+            bytes: z.number().nonnegative(),
+            latestMtimeMs: z.number(),
+          }),
+        )
+        .max(12),
+    })
+    .optional(),
   nextAfterWorkspaceId: z.string().nullable(),
 });
 export const WorkspaceCleanupPreviewRequestSchema = WorkspaceCleanupPreviewInputSchema.extend({
@@ -5853,6 +5874,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DevelopmentReviewCaptureRequestSchema,
   LeadReportsSyncRequestSchema,
   HostsListRequestSchema,
+  HostsReciprocalRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
   HostsRemoveRequestSchema,
@@ -6344,6 +6366,7 @@ export const ServerInfoStatusPayloadSchema = z
         backgroundAgents: z.boolean().optional(),
         providersSnapshot: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
+        reciprocalHosts: z.boolean().optional(),
         connectedHostIdentityPin: z.boolean().optional(),
         independentProjectLeadCreation: z.boolean().optional(),
         remoteProjectLeadLink: z.boolean().optional(),
@@ -6639,6 +6662,7 @@ export const ServerInfoStatusPayloadSchema = z
         roleIndependentWorkspaceRead: z.boolean().optional(),
         projectWorkspaceEdit: z.boolean().optional(),
         projectWorkspaceCommand: z.boolean().optional(),
+        longWorkspaceCommand: z.boolean().optional(),
         workspaceFilePages: z.boolean().optional(),
         managedWorkspaceReads: z.boolean().optional(),
         managedTaskObservation: z.boolean().optional(),
@@ -10717,6 +10741,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   LeadReportsSyncResponseSchema,
   HostsListResponseSchema,
   HostsChangedSchema,
+  HostsReciprocalResponseSchema,
   HostsAddResponseSchema,
   HostsUpdateResponseSchema,
   HostsRemoveResponseSchema,

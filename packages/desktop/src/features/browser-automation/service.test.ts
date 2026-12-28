@@ -2660,3 +2660,31 @@ describe("executeAutomationCommand", () => {
     expect(browser.tab.insertedText).toEqual([]);
   });
 });
+
+test("Chrome share exposes only the selected workspace viewport and never acts on the old guest", async () => {
+  const browser = new BrowserAutomationHarness();
+  const frame = { width: 810, height: 590, dataBase64: "YWJj" };
+  Object.assign(browser.tab, { chromeTab: { frame: () => frame } });
+  const capture = {
+    command: "screenshot",
+    args: { browserId: BROWSER_A, fullPage: false },
+  } as const;
+  expect(await browser.execute(capture)).toMatchObject({ ok: true, result: frame });
+  expect(await browser.execute(capture, { workspaceId: WORKSPACE_B })).toMatchObject({ ok: false });
+  expect(await browser.execute(capture, { serverId: SERVER_B })).toMatchObject({ ok: false });
+  expect(
+    await browser.execute({
+      command: "screenshot",
+      args: { browserId: BROWSER_A, fullPage: true },
+    }),
+  ).toMatchObject({ ok: false });
+  expect(await browser.snapshot()).toMatchObject({
+    ok: false,
+    error: { code: "browser_unsupported" },
+  });
+  expect(
+    await browser.execute({ command: "reload", args: { browserId: BROWSER_A } }),
+  ).toMatchObject({ ok: false });
+  expect(browser.tab.actions).toEqual([]);
+  expect(browser.tab.scripts).toEqual([]);
+});

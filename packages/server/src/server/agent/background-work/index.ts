@@ -17,7 +17,7 @@ export interface AgentBackgroundWorkItem extends AgentBackgroundWorkInput {
 
 export interface DaemonBackgroundWorkKey {
   agentId: string;
-  namespace: "heartbeat" | "change-request-watch";
+  namespace: "heartbeat" | "change-request-watch" | "workspace-command";
   id: string;
 }
 

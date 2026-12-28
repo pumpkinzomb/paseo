@@ -1,3 +1,4 @@
+import { inspectAssistantStorage } from "./assistant-cleanup.js";
 import { exactTaskReplay } from "../../task-integration.js";
 import { resolveTrackedBaseRef, taskIntegrationRef } from "../../../utils/worktree-base-ref.js";
 import { WorkspaceCleanupCandidateSchema } from "@getpaseo/protocol/messages";
@@ -348,6 +349,7 @@ export async function resolveRegisteredCleanupScope(
 }
 
 export async function inspectWorkspaceCleanupPage(input: {
+  paseoHome?: string;
   registry: Pick<WorkspaceRegistry, "listActive">;
   source: RecordForCleanup;
   afterWorkspaceId?: string;
@@ -374,7 +376,12 @@ export async function inspectWorkspaceCleanupPage(input: {
     );
   }
   if (!source.projectId) throw Error("Cleanup requires a registered project");
+  const assistantStorage =
+    input.paseoHome && !afterWorkspaceId && !source.untrustedSource && source.kind === "directory"
+      ? await inspectAssistantStorage(input.paseoHome, source.cwd, signal)
+      : undefined;
   return {
+    ...(assistantStorage ? { assistantStorage } : {}),
     projectId: source.projectId,
     sourceWorkspaceId: source.workspaceId,
     baseline: "local_remote_tracking_ref" as const,

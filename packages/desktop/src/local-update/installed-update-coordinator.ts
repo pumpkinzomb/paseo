@@ -574,6 +574,15 @@ export async function createInstalledUpdateCoordinator({
   }
   async function applyOnce() {
     const archive = await verifyArchive();
+    try {
+      const dependencies = require(path.join(process.resourcesPath, "neko-dependencies.cjs"));
+      await dependencies.checkArchive(path.join(archive.directory, "candidate.zip"));
+      log.info("Update dependencies ready", await dependencies.prepareHost());
+      await assertArchiveUnchanged(archive);
+    } catch (error) {
+      log.error("Update dependency check failed before shutdown", error);
+      throw new PrecommitUpdateRejected(error);
+    }
     await finalizeCompleted();
     const assertStopped = async () => {
       await verifyApproval();

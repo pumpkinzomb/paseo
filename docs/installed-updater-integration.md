@@ -334,3 +334,21 @@ required. Under the existing native fences, successor publication retains the
 entire prior archive and writes a distinct `successor-of-finalized-install` audit
 in `finalized-maintenance-successors-v1`. Never restore archive files into active
 state or register a fake offer merely to enter direct maintenance.
+
+## macOS dependency checks
+
+The signed candidate carries a standalone `Contents/Resources/neko-dependencies.cjs`.
+Developer ID packaging checks the required files and executable permissions.
+The signed maintenance queue runs the verified candidate helper on the target
+Mac before waiting for idle. For the Mac mini, use the repository's
+`bash scripts/signing/apply-mini.sh STAGE ZIP_SHA256 ASAR_SHA256 NEW_VERSION OLD_VERSION`
+on that host with an approved private stage. It verifies the candidate, runs
+the same helper and requires idle sessions and no terminals before stopping.
+Use the normal health and retirement steps afterwards. Avoid per-release copies
+of the installer. For native ZIP updates the running app checks the approved
+archive inventory and prepares the host using its installed helper.
+
+Apple silicon hosts verify Obscura ownership, mode, SHA-256 and version.
+A missing or damaged binary is staged and verified before atomic replacement.
+Failure stops the update before shutdown. The packaged daemon also checks
+after listening for first installs and repairs outside the updater.

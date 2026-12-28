@@ -929,6 +929,10 @@ export const en = {
         refresh: "Refresh",
         browserUrl: "Browser URL",
         enterUrl: "Enter URL",
+        chromeShare: "Share a Chrome tab",
+        chromeView: "Chrome · View only",
+        chromeStop: "Stop sharing",
+        chromeWaiting: "Sign in with Chrome, then choose a tab to share.",
         openSiteHome: "Open {{site}} in your default browser · Sign-in stays separate",
         openDevTools: "Open browser dev tools",
         cancelSelector: "Cancel element selector",
@@ -5187,6 +5191,14 @@ export const en = {
       unknown: "Delivery uncertain",
       closed: "Tracking ended",
     },
+    connectDevice: "Connect both ways",
+    disconnectDevice: "Revoke reverse access",
+    trustDevice:
+      "{{host}} ({{id}}) will have owner access to this device’s coordinator and all projects. Only connect a trusted device.",
+    revokeDevice: "Revoke access for {{host}} ({{id}})? Your outgoing connection will remain.",
+    pairProblem:
+      "Could not verify the connection. Check the local relay, host password and existing connections on the other device.",
+    pairSaved: "Registered. Check online status on the other device.",
     coordinatorHint:
       "Choose an existing coordinator to continue the same conversation and memory, or create a separate one on a host.",
     openCoordinatorChat: "Chat with {{name}}",

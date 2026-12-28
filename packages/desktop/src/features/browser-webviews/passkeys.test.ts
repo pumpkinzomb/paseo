@@ -1,6 +1,11 @@
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
-import { googlePasskeyChallenge, siteRoot, watchPasskeyChallenge } from "./passkeys.js";
+import {
+  googleSigninRejected,
+  googlePasskeyChallenge,
+  siteRoot,
+  watchPasskeyChallenge,
+} from "./passkeys.js";
 const challenge = "https://accounts.google.com/v3/signin/challenge/pk?state=secret";
 it("recognizes only Google HTTPS passkey challenges", () => {
   expect(googlePasskeyChallenge(challenge)).toBe(true);
@@ -57,6 +62,51 @@ it("only offers help for a persistent focused challenge and opens only the confi
     await vi.advanceTimersByTimeAsync(3000);
     expect(ask).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledWith("https://studio.example.com/");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("recognizes a Google refusal only by the actual sign-in origin and path", () => {
+  expect(googleSigninRejected("https://accounts.google.com/v3/signin/rejected?x=y")).toBe(true);
+  for (const url of [
+    "https://accounts.google.com.evil.test/signin/rejected",
+    "https://accounts.google.com/?next=/signin/rejected",
+    "https://accounts.google.com@evil.test/signin/rejected",
+    challenge,
+  ])
+    expect(googleSigninRejected(url)).toBe(false);
+});
+it("offers the original site once for same-tab rejection without forwarding OAuth data", async () => {
+  vi.useFakeTimers();
+  try {
+    let url = "https://app.example.com/login?secret=hidden";
+    const contents = Object.assign(new EventEmitter(), {
+      getURL: () => url,
+      isFocused: () => true,
+      isDestroyed: () => false,
+    });
+    const open = vi.fn();
+    const ask = vi.fn(async () => ({ response: 1 }));
+    watchPasskeyChallenge({
+      contents,
+      owner: contents,
+      sourceContents: contents,
+      korean: true,
+      open,
+      ask,
+    } as unknown as Parameters<typeof watchPasskeyChallenge>[0]);
+    url = "https://accounts.google.com/signin/rejected?state=hidden";
+    contents.emit("did-navigate");
+    await vi.advanceTimersByTimeAsync(3000);
+    contents.emit("focus");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://app.example.com/");
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledWith(
+      contents,
+      expect.objectContaining({ detail: expect.not.stringContaining("hidden") }),
+    );
   } finally {
     vi.useRealTimers();
   }

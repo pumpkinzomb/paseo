@@ -1,3 +1,5 @@
+import ScreenShare from "lucide-react-native/icons/screen-share";
+import ScreenShareOff from "lucide-react-native/icons/screen-share-off";
 import { externalSiteHome } from "./external-site";
 import { openExternalUrl } from "@/utils/open-external-url";
 import ExternalLink from "lucide-react-native/icons/external-link";
@@ -872,7 +874,42 @@ export function BrowserPane({
   const browserViewport = browser?.viewport ?? RESPONSIVE_BROWSER_VIEWPORT;
   const browserViewportRef = useRef(browserViewport);
   browserViewportRef.current = browserViewport;
-  const isPresented = useRetainedPanelActive();
+  const chromeTab =
+    !isAgentBrowser && !explicitHost && proxyState.effectiveRoutingMode !== "host"
+      ? getDesktopHost()?.browser?.chromeTab
+      : undefined;
+  const [mirror, setMirror] = useState<{ id: string; image: string | null } | null>(null);
+  const sharing = Boolean(chromeTab && mirror?.id === browserId);
+  const generation = useRef(0);
+  useEffect(() => {
+    if (!chromeTab) return;
+    const counter = generation;
+    return () => {
+      counter.current++;
+      void chromeTab(browserId, "stop").catch(() => {});
+    };
+  }, [browserId, chromeTab]);
+  useEffect(() => {
+    if (!sharing || !chromeTab) return;
+    let done = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      const result = await chromeTab(browserId, "read").catch(() => null);
+      if (done) return;
+      if (!result) {
+        setMirror(null);
+        return;
+      }
+      setMirror({ id: browserId, image: result.image });
+      timer = setTimeout(() => void read(), 1000);
+    };
+    void read();
+    return () => {
+      done = true;
+      clearTimeout(timer);
+    };
+  }, [sharing, browserId, chromeTab]);
+  const isPresented = useRetainedPanelActive() && !sharing;
   const isPresentedRef = useRef(isPresented);
   isPresentedRef.current = isPresented;
   const webviewRef = useRef<ElectronWebview | null>(null);
@@ -1596,6 +1633,14 @@ export function BrowserPane({
     setSelectorMode(null);
   }, []);
 
+  const toggleChrome = useCallback(async () => {
+    if (!chromeTab) return;
+    const version = ++generation.current;
+    const result = await chromeTab(browserId, sharing ? "stop" : "start").catch(() => null);
+    if (generation.current !== version) return;
+    if (!sharing && !result) toastRef.current.error(t("workspace.linkActions.openFailed"));
+    setMirror(result ? { id: browserId, image: result.image } : null);
+  }, [chromeTab, browserId, sharing, t]);
   const currentPageUrl = browser?.url ?? null;
   const siteHome = isAgentBrowser || explicitHost ? null : externalSiteHome(currentPageUrl);
   const openSiteHome = useCallback(() => {
@@ -1817,124 +1862,153 @@ export function BrowserPane({
   return (
     <View style={styles.container}>
       <View style={styles.chromeRow}>
-        <View style={styles.chromeLeft}>
-          <ToolbarButton
-            label={t("workspace.browser.controls.back")}
-            disabled={!browser?.canGoBack}
-            onPress={handleBack}
-            style={backIconButtonStyle}
-          >
-            <ArrowLeft size={16} color={theme.colors.foregroundMuted} />
-          </ToolbarButton>
-          <ToolbarButton
-            label={t("workspace.browser.controls.forward")}
-            disabled={!browser?.canGoForward}
-            onPress={handleForward}
-            style={forwardIconButtonStyle}
-          >
-            <ArrowRight size={16} color={theme.colors.foregroundMuted} />
-          </ToolbarButton>
-          <ToolbarButton
-            label={
-              browser?.isLoading
-                ? t("workspace.browser.controls.stopLoading")
-                : t("workspace.browser.controls.refresh")
-            }
-            onPress={handleRefresh}
-            style={baseIconButtonStyle}
-          >
-            <RotateCw size={16} color={theme.colors.foregroundMuted} />
-          </ToolbarButton>
-        </View>
-        {(proxyState.isRemoteHost || explicitHost) && !isAgentBrowser ? (
-          <BrowserRoutingButton
-            serverId={routingServerId}
-            state={proxyState}
-            style={baseIconButtonStyle}
-            onToggle={handleToggleRoutingMode}
-            onCopyHostAddress={explicitHost ? handleCopyHostAddress : undefined}
-          />
-        ) : null}
-        <View style={styles.urlBarWrap}>
-          <TextInput
-            accessibilityLabel={t("workspace.browser.controls.browserUrl")}
-            autoCapitalize="none"
-            autoCorrect={false}
-            onFocus={handleUrlBarFocus}
-            onSubmitEditing={handleSubmitUrlBar}
-            placeholder={t("workspace.browser.controls.enterUrl")}
-            ref={urlInputRef}
-            style={urlInputStyle}
-            initialValue={urlBarText}
-            resetKey={urlBarText}
-          />
-        </View>
-        {!isAgentBrowser ? (
-          <ProfileSelector
-            selectedSlug={profileSlug}
-            catalog={catalog.data ?? []}
-            triggerStyle={profileTriggerStyle}
-            onSelect={selectProfile}
-            refresh={refreshProfiles}
-          />
-        ) : null}
-        <View style={styles.chromeRight}>
-          {siteHome && (
+        {sharing ? (
+          <>
+            <Text numberOfLines={1} style={styles.chromeMirrorTitle}>
+              {t("workspace.browser.controls.chromeView")}
+            </Text>
             <ToolbarButton
-              label={t("workspace.browser.controls.openSiteHome", { site: siteHome })}
-              onPress={openSiteHome}
+              label={t("workspace.browser.controls.chromeStop")}
+              onPress={toggleChrome}
               style={baseIconButtonStyle}
             >
-              <ExternalLink size={16} color={theme.colors.foregroundMuted} />
+              <ScreenShareOff size={16} color={theme.colors.foreground} />
             </ToolbarButton>
-          )}
-          <DeviceSizeMenu
-            selectedId={selectedDeviceSizeId}
-            onSelect={handleSelectDeviceSize}
-            triggerStyle={baseIconButtonStyle}
-          />
-          <ToolbarButton
-            label={t("workspace.browser.controls.openDevTools")}
-            onPress={handleOpenDevTools}
-            style={baseIconButtonStyle}
-          >
-            <Wrench size={16} color={theme.colors.foregroundMuted} />
-          </ToolbarButton>
-          <ToolbarButton
-            label={
-              selectorMode === "annotate"
-                ? t("workspace.browser.controls.cancelSelector")
-                : t("workspace.browser.controls.annotateElement")
-            }
-            active={selectorMode === "annotate"}
-            onPress={handleToggleElementSelector}
-            style={annotateIconButtonStyle}
-          >
-            <MousePointer2
-              size={16}
-              color={
-                selectorMode === "annotate" ? theme.colors.accent : theme.colors.foregroundMuted
-              }
-            />
-          </ToolbarButton>
-          <ToolbarButton
-            label={
-              selectorMode === "screenshot"
-                ? t("workspace.browser.controls.cancelSelector")
-                : t("workspace.browser.controls.screenshotElement")
-            }
-            active={selectorMode === "screenshot"}
-            onPress={handleToggleScreenshot}
-            style={screenshotIconButtonStyle}
-          >
-            <Camera
-              size={16}
-              color={
-                selectorMode === "screenshot" ? theme.colors.accent : theme.colors.foregroundMuted
-              }
-            />
-          </ToolbarButton>
-        </View>
+          </>
+        ) : (
+          <>
+            <View style={styles.chromeLeft}>
+              <ToolbarButton
+                label={t("workspace.browser.controls.back")}
+                disabled={!browser?.canGoBack}
+                onPress={handleBack}
+                style={backIconButtonStyle}
+              >
+                <ArrowLeft size={16} color={theme.colors.foregroundMuted} />
+              </ToolbarButton>
+              <ToolbarButton
+                label={t("workspace.browser.controls.forward")}
+                disabled={!browser?.canGoForward}
+                onPress={handleForward}
+                style={forwardIconButtonStyle}
+              >
+                <ArrowRight size={16} color={theme.colors.foregroundMuted} />
+              </ToolbarButton>
+              <ToolbarButton
+                label={
+                  browser?.isLoading
+                    ? t("workspace.browser.controls.stopLoading")
+                    : t("workspace.browser.controls.refresh")
+                }
+                onPress={handleRefresh}
+                style={baseIconButtonStyle}
+              >
+                <RotateCw size={16} color={theme.colors.foregroundMuted} />
+              </ToolbarButton>
+            </View>
+            {(proxyState.isRemoteHost || explicitHost) && !isAgentBrowser ? (
+              <BrowserRoutingButton
+                serverId={routingServerId}
+                state={proxyState}
+                style={baseIconButtonStyle}
+                onToggle={handleToggleRoutingMode}
+                onCopyHostAddress={explicitHost ? handleCopyHostAddress : undefined}
+              />
+            ) : null}
+            <View style={styles.urlBarWrap}>
+              <TextInput
+                accessibilityLabel={t("workspace.browser.controls.browserUrl")}
+                autoCapitalize="none"
+                autoCorrect={false}
+                onFocus={handleUrlBarFocus}
+                onSubmitEditing={handleSubmitUrlBar}
+                placeholder={t("workspace.browser.controls.enterUrl")}
+                ref={urlInputRef}
+                style={urlInputStyle}
+                initialValue={urlBarText}
+                resetKey={urlBarText}
+              />
+            </View>
+            {!isAgentBrowser ? (
+              <ProfileSelector
+                selectedSlug={profileSlug}
+                catalog={catalog.data ?? []}
+                triggerStyle={profileTriggerStyle}
+                onSelect={selectProfile}
+                refresh={refreshProfiles}
+              />
+            ) : null}
+            <View style={styles.chromeRight}>
+              {chromeTab && (
+                <ToolbarButton
+                  disabled={selectorActive}
+                  label={t("workspace.browser.controls.chromeShare")}
+                  onPress={toggleChrome}
+                  style={baseIconButtonStyle}
+                >
+                  <ScreenShare size={16} color={theme.colors.foregroundMuted} />
+                </ToolbarButton>
+              )}
+              {siteHome && (
+                <ToolbarButton
+                  label={t("workspace.browser.controls.openSiteHome", { site: siteHome })}
+                  onPress={openSiteHome}
+                  style={baseIconButtonStyle}
+                >
+                  <ExternalLink size={16} color={theme.colors.foregroundMuted} />
+                </ToolbarButton>
+              )}
+              <DeviceSizeMenu
+                selectedId={selectedDeviceSizeId}
+                onSelect={handleSelectDeviceSize}
+                triggerStyle={baseIconButtonStyle}
+              />
+              <ToolbarButton
+                label={t("workspace.browser.controls.openDevTools")}
+                onPress={handleOpenDevTools}
+                style={baseIconButtonStyle}
+              >
+                <Wrench size={16} color={theme.colors.foregroundMuted} />
+              </ToolbarButton>
+              <ToolbarButton
+                label={
+                  selectorMode === "annotate"
+                    ? t("workspace.browser.controls.cancelSelector")
+                    : t("workspace.browser.controls.annotateElement")
+                }
+                active={selectorMode === "annotate"}
+                onPress={handleToggleElementSelector}
+                style={annotateIconButtonStyle}
+              >
+                <MousePointer2
+                  size={16}
+                  color={
+                    selectorMode === "annotate" ? theme.colors.accent : theme.colors.foregroundMuted
+                  }
+                />
+              </ToolbarButton>
+              <ToolbarButton
+                label={
+                  selectorMode === "screenshot"
+                    ? t("workspace.browser.controls.cancelSelector")
+                    : t("workspace.browser.controls.screenshotElement")
+                }
+                active={selectorMode === "screenshot"}
+                onPress={handleToggleScreenshot}
+                style={screenshotIconButtonStyle}
+              >
+                <Camera
+                  size={16}
+                  color={
+                    selectorMode === "screenshot"
+                      ? theme.colors.accent
+                      : theme.colors.foregroundMuted
+                  }
+                />
+              </ToolbarButton>
+            </View>
+          </>
+        )}
       </View>
       {(!isAgentBrowser && catalog.error) || browser?.lastError ? (
         <View style={styles.errorRow}>
@@ -1957,8 +2031,23 @@ export function BrowserPane({
           <>
             {createElement("div", {
               ref: setWebviewHostNode,
-              style: webviewHostStyle,
+              style: sharing
+                ? { ...webviewHostStyle, visibility: "hidden", pointerEvents: "none" }
+                : webviewHostStyle,
             })}
+            {sharing && (
+              <View style={styles.chromeMirror}>
+                {mirror?.image ? (
+                  createElement("img", {
+                    src: mirror.image,
+                    alt: t("workspace.browser.controls.chromeView"),
+                    style: { objectFit: "contain", height: "100%", width: "100%" },
+                  })
+                ) : (
+                  <Text style={subtitleStyle}>{t("workspace.browser.controls.chromeWaiting")}</Text>
+                )}
+              </View>
+            )}
             {pendingSelection ? (
               <BrowserElementAnnotationCard
                 anchor={webviewClipRef.current}
@@ -2158,6 +2247,15 @@ const styles = StyleSheet.create((theme) => ({
   metaError: {
     flex: 1,
     fontSize: theme.fontSize.sm,
+  },
+  chromeMirrorTitle: { flex: 1, color: theme.colors.foreground },
+  chromeMirror: {
+    position: "absolute",
+    inset: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+    backgroundColor: theme.colors.surface0,
   },
   webviewWrap: {
     flex: 1,

@@ -2,14 +2,17 @@ import { expect, it } from "vitest";
 import { paseoCompactionCeiling, compactionSetting } from "./context-compaction-policy.js";
 import { resolveClaudeCompactionCeiling } from "./providers/claude/compaction-ceiling.js";
 it("resolves each conversation against current capacity without changing provider limits", () => {
-  expect(paseoCompactionCeiling(1000000)).toBe(522500);
-  expect(paseoCompactionCeiling(872000)).toBe(455620);
-  expect(paseoCompactionCeiling(828400, undefined, "codex")).toBe(455620);
-  expect(paseoCompactionCeiling(258400, undefined, "codex")).toBe(142120);
+  expect(paseoCompactionCeiling(1000000, 65)).toBe(617500);
+  expect(paseoCompactionCeiling(258400, 65, "codex")).toBe(167960);
+  expect(paseoCompactionCeiling(1000000, 55)).toBe(522500);
+  expect(paseoCompactionCeiling(1000000)).toBe(570000);
+  expect(paseoCompactionCeiling(872000)).toBe(497040);
+  expect(paseoCompactionCeiling(828400, undefined, "codex")).toBe(497040);
+  expect(paseoCompactionCeiling(258400, undefined, "codex")).toBe(155040);
   expect(paseoCompactionCeiling(200000, 50, "codex")).toBe(100000);
   expect(paseoCompactionCeiling(1000000, 500000)).toBe(500000);
   expect(paseoCompactionCeiling(400000, 256000)).toBe(256000);
-  expect(paseoCompactionCeiling(256000)).toBe(133760);
+  expect(paseoCompactionCeiling(256000)).toBe(145920);
   expect(paseoCompactionCeiling(200000, 50)).toBe(95000);
   expect(paseoCompactionCeiling(200000, 128000)).toBe(128000);
   expect(paseoCompactionCeiling(200000, 256000)).toBeUndefined();
@@ -29,10 +32,10 @@ it("uses Claude native session settings without overwriting explicit provider pr
   };
   expect(
     await resolveClaudeCompactionCeiling({ ...input, maxTokens: 1_000_000, threshold: undefined }),
-  ).toBe(522500);
+  ).toBe(570000);
   expect(
     await resolveClaudeCompactionCeiling({ ...input, maxTokens: 200000, threshold: undefined }),
-  ).toBe(104500);
+  ).toBe(114000);
   expect(await resolveClaudeCompactionCeiling(input)).toBe(228000);
   expect(
     await resolveClaudeCompactionCeiling({ ...input, settings: { autoCompactWindow: 70000 } }),

@@ -1,5 +1,5 @@
 // Keep policy separate from the model's actual context capacity and usage telemetry.
-export const PASEO_COMPACTION_CEILING = 55;
+export const PASEO_COMPACTION_CEILING = 60;
 
 export const COMPACTION_KEY = "neko.compactionThreshold";
 // 10..95 is a percentage, 10,000..2,000,000 an absolute token budget.

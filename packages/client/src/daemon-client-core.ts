@@ -2371,6 +2371,15 @@ export class DaemonClientCore {
       return snapshot;
     });
   }
+  async setReciprocalHost(registrationId: string, serverId: string, enabled: boolean) {
+    this.requireConnectedHosts();
+    return (
+      await this.sendCorrelatedSessionRequest({
+        message: { type: "hosts.reciprocal.request", registrationId, serverId, enabled },
+        responseType: "hosts.reciprocal.response",
+      })
+    ).status;
+  }
   async addHost(input: HostAdd) {
     this.requireConnectedHosts();
     return (
@@ -10163,7 +10172,8 @@ export class DaemonClientCore {
       throw new Error("The destination requires a Mac with project command support.");
     return this.sendNamespacedCorrelatedSessionRequest<"workspace.linked.command.response">({
       message: { type: "workspace.linked.command.request", ...input },
-      timeout: workspaceLimits.maximumMs + workspaceLimits.replyGraceMs,
+      timeout:
+        Math.max(workspaceLimits.foregroundMs, input.timeoutMs ?? 0) + workspaceLimits.replyGraceMs,
     });
   }
 

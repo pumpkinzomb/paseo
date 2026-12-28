@@ -17,6 +17,7 @@ export const HostUpdateSchema = z.object({
   replaceIdentity: z.boolean().optional(),
 });
 export const HostSummarySchema = z.object({
+  reverseAccess: z.boolean().optional(),
   registrationId: z.string(),
   serverId: z.string().nullable(),
   label: z.string().nullable(),
@@ -46,6 +47,20 @@ export const HostsListRequestSchema = z.object({
   type: z.literal("hosts.list.request"),
   requestId: z.string(),
   observe: z.boolean().optional(),
+});
+export const HostsReciprocalRequestSchema = z.object({
+  type: z.literal("hosts.reciprocal.request"),
+  requestId: z.string(),
+  registrationId: z.string().min(1),
+  serverId: z.string().min(1),
+  enabled: z.boolean(),
+});
+export const HostsReciprocalResponseSchema = z.object({
+  type: z.literal("hosts.reciprocal.response"),
+  payload: z.object({
+    requestId: z.string(),
+    status: z.enum(["online", "connecting", "revoked", "existing"]),
+  }),
 });
 export const HostsAddRequestSchema = z.object({
   type: z.literal("hosts.add.request"),

@@ -34,6 +34,8 @@ export class ConnectedHostSession {
     private readonly routed: () => boolean,
     private readonly originSessionId: string,
     private readonly bufferedAmount: (source: object) => number | null,
+    private readonly reciprocal?: import("./reciprocal.js").ReciprocalAction,
+    private readonly isOwner?: (source: object) => boolean,
   ) {}
   binary(frame: HostRouteFrame, source: object): void {
     const route = this.routes.get(frame.routeId);
@@ -99,6 +101,32 @@ export class ConnectedHostSession {
   private async execute(message: SessionInboundMessage): Promise<void> {
     const actor = { ...this.actor, manageSources: this.permissions().includes("access.manage") };
     switch (message.type) {
+      case "hosts.reciprocal.request": {
+        const source = this.delivery.currentSource;
+        const authorized = () =>
+          Boolean(
+            source &&
+            this.isOwner?.(source) &&
+            !this.routed() &&
+            this.permissions().includes("access.manage") &&
+            this.permissions().includes("daemon.manage") &&
+            this.permissions().includes("tunnel.manage"),
+          );
+        if (!authorized() || !this.reciprocal)
+          throw new HostError("permission_denied", "A direct native owner connection is required");
+        const status = await this.reciprocal(
+          message.registrationId,
+          message.serverId,
+          message.enabled,
+          authorized,
+          this.permissions(),
+        );
+        this.emit({
+          type: "hosts.reciprocal.response",
+          payload: { requestId: message.requestId, status },
+        });
+        return;
+      }
       case "hosts.list.request":
         return this.list(message);
       case "hosts.add.request":

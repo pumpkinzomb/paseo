@@ -111,3 +111,15 @@ both the integration tip and the reviewed task tip. Only a successful checkout
 removal permits branch cleanup. An interrupted manual archive resumes from its
 pending record, with at most three delayed retries on Git errors. A retained
 checkout, a changed task tip or an unproven merge leaves the branch intact.
+
+## Private assistant storage
+
+The first page of inspect_workspace_cleanup includes assistantStorage for a
+registered private assistant directory, even with no task worktrees. Select the
+assistant workspace itself, not a nested Git project. Groups count allocated
+file bytes by up to two directory levels. A group covers files at that level
+or deeper at the two-level limit. Only the largest 12 groups are returned.
+Check partial, skipped and omittedGroups before claiming a complete inventory.
+Nested Git checkouts, linked files and managed artifact directories are excluded.
+These groups never authorize deletion. Keep original or resumable media and
+active work. Use turn storage for new intermediate files.

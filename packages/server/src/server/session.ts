@@ -770,6 +770,7 @@ export interface SessionOptions {
   }) => boolean;
   hasPendingTaskDelivery?: (agentId: string) => boolean;
   connectedHosts?: ConnectedHosts;
+  reciprocal?: import("./connected-hosts/reciprocal.js").ReciprocalAction;
   tunnelManager?: TunnelManager;
   mcpServer?: PaseoMcpServer;
   sourceId?: string;
@@ -7910,6 +7911,7 @@ export class Session {
       request,
     );
     const result = await inspectWorkspaceCleanupPage({
+      paseoHome: this.paseoHome,
       registry: this.workspaceRegistry,
       source: scope,
       limit: request.limit,
@@ -17493,6 +17495,8 @@ function createHostSession(options: SessionOptions, session: Session): Connected
     () => session.isRouted(),
     session.getSessionId(),
     () => options.getConnectedHostBufferedAmount?.() ?? 0,
+    options.reciprocal,
+    options.isOwnerTaskSourceCurrent,
   );
 }
 

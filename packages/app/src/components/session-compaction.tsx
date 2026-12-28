@@ -67,7 +67,7 @@ export function SessionCompaction({
     </Text>
   );
   if (!editable) return heading;
-  const options = [0, 50, 70, 128000, 256000, 400000, 512000];
+  const options = [0, 50, 65, 70, 128000, 256000, 400000, 512000];
   if (!options.includes(selected)) options.push(selected);
   return (
     <View style={styles.summary}>

@@ -60,7 +60,13 @@ export class HostError extends Error {
     super(message);
   }
 }
-const SavedSchema = HostSummarySchema.extend({ connection: z.string() });
+const SavedSchema = HostSummarySchema.extend({
+  connection: z.string(),
+  deviceDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+});
 type Saved = z.infer<typeof SavedSchema>;
 export interface HostActor {
   sourceId: string;
@@ -86,6 +92,12 @@ export interface ConnectedHostsOptions {
   logger?: Logger;
 }
 
+function restartsHost(patch: HostUpdate) {
+  return patch.connection !== undefined || patch.enabled !== undefined || patch.replaceIdentity;
+}
+function invalidateAccess(patch: HostUpdate) {
+  return patch.replaceIdentity || patch.connection !== undefined || patch.enabled === false;
+}
 export class ConnectedHosts {
   private readonly budget = new HostTransportBudget();
   private rows: Saved[] = [];
@@ -154,8 +166,30 @@ export class ConnectedHosts {
     this.queue = result.catch(() => {});
     return result;
   }
+  acceptsDevice(digest: string, clientId: string) {
+    return this.rows.some(
+      (r) =>
+        r.serverId &&
+        r.enabled &&
+        r.deviceDigest === digest &&
+        clientId.startsWith("host-link-" + r.serverId + "-hst_"),
+    );
+  }
+  setDeviceDigest(id: string, serverId: string, digest: string | undefined) {
+    return this.mutate(async () => {
+      const row = this.require(id);
+      if (row.serverId !== serverId || (digest && (!row.enabled || row.status !== "online")))
+        throw new HostError("host_offline", "Device connection changed");
+      await this.persist(
+        this.rows.map((entry) => (entry === row ? { ...entry, deviceDigest: digest } : entry)),
+      );
+      row.deviceDigest = digest;
+      this.changed();
+    });
+  }
   private summary(row: Saved): HostSummary {
-    const { connection: _secret, ...summary } = row;
+    const { connection: _secret, deviceDigest, ...summary } = row;
+    summary.reverseAccess = Boolean(deviceDigest);
     const live = this.live.get(row.registrationId);
     const enriched =
       live?.accepted && row.status === "online"
@@ -246,9 +280,9 @@ export class ConnectedHosts {
         row.connection = patch.connection;
         row.targetDescription = parseHostTarget(patch.connection).description;
       }
+      if (invalidateAccess(patch)) row.deviceDigest = undefined;
       if (patch.replaceIdentity) row.serverId = null;
-      const restart =
-        patch.connection !== undefined || patch.enabled !== undefined || patch.replaceIdentity;
+      const restart = restartsHost(patch);
       if (restart) {
         row.status = row.enabled ? "connecting" : "disabled";
         row.error = null;

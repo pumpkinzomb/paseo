@@ -73,7 +73,16 @@ use the destination user's terminal access. Project-scoped commands stay isolate
 The shared policy in `packages/protocol/src/workspace-limits.ts` accepts 128 KiB
 of UTF-8 command text. Ordinary commands default to 60 seconds and recognized
 builds, tests, installs, renders and container jobs to five minutes. Set
-`timeoutMs` up to 600000 for a command. Clients may enforce shorter deadlines.
+`timeoutMs` (or `timeout`, milliseconds) up to 600000 for a foreground command.
+For a long command, set `run_in_background: true`. The default and maximum
+background timeout are two hours. Both hosts must support long commands for
+requests over ten minutes. Keep the initiating daemon and host connection alive.
+The caller gets a job ID and a single queued completion event without raw output.
+Use the same tool with just `jobId` in the originating session for details.
+Identical concurrent submissions reuse the active job. Completed results are
+kept in memory for up to an hour and can be evicted under capacity pressure.
+Stop from the background work list. A disconnect, stop request or daemon restart
+does not prove rollback. Check the destination before resubmitting.
 Use `{ action: "read", path: "src/main.ts", startLine: 40, endLine: 65 }`
 for an inclusive, one-based range. Either endpoint may be omitted. Registered
 workspace reads stream UTF-8 files up to 64 MiB in chunks and hash the full
@@ -203,3 +212,22 @@ subscription demand is rebuilt by its owning client on reconnect.
 See the [SDK reference](../public-docs/reference/sdk.md#clienthosts),
 [CLI reference](../public-docs/reference/cli.md#paseo-host), and
 [plugin reference](../public-docs/reference/plugins.md#connected-hosts).
+
+### Reciprocal desktop pairing
+
+In Coordinator settings on the original computer, use **Connect both ways**
+under a registered device. Confirm its name and server ID. This grants that
+device owner access to the original host, including other projects. It does
+not copy conversations or create a second coordinator. The original host
+must have its relay and password configured. Its native owner session sends
+a pinned return connection over the existing confidential host link. The
+other daemon retains an opaque device credential in its private registry,
+never the user's password. The original registry keeps only a digest bound
+to its current password hash. Only a relay host link with the expected
+source server ID can use the credential.
+
+Revoke reverse access on the original host to invalidate the credential and
+disconnect that link. When reachable, the peer also removes the automatically
+registered return route. Removing, replacing or disabling the outbound
+registration invalidates the reverse grant. A disabled registration on the
+other device is respected. Independent registrations remain independent.

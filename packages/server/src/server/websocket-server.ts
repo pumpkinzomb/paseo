@@ -82,6 +82,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage, Server as HTTPServer } from "http";
 import { join } from "path";
 import { getCachedHostMachineKind } from "./host-machine-kind.js";
+import { reciprocalAction, deviceDigest } from "./connected-hosts/reciprocal.js";
 import { getHostName } from "./host-name.js";
 import { randomUUID } from "node:crypto";
 import { monitorEventLoopDelay } from "node:perf_hooks";
@@ -2618,6 +2619,12 @@ export class VoiceAssistantWebSocketServer {
   private createSocketSession(options: SocketSessionOptions): Session {
     return new Session({
       connectedHosts: this.connectedHosts,
+      reciprocal: reciprocalAction(
+        this.connectedHosts,
+        this.paseoHome,
+        this.daemonRuntimeConfig,
+        () => this.passwordStore.getPasswordHash(),
+      ),
       tunnelManager: this.tunnelManager ?? undefined,
       mcpServer: this.mcpServer,
       getSourceLocalEndpoint: (source) => this.socketLocalEndpoints.get(source),
@@ -3001,6 +3008,22 @@ export class VoiceAssistantWebSocketServer {
     });
   }
 
+  private deviceCredential(
+    message: WSHelloMessage,
+    pending: PendingConnection,
+    hash: string | undefined,
+  ) {
+    const digest =
+      hash &&
+      pending.identity.transport === "relay" &&
+      message.hostLink &&
+      !message.routed &&
+      message.auth?.kind === "password" &&
+      /^neko-device-[a-f0-9]{64}$/.test(message.auth.password)
+        ? deviceDigest(message.auth.password, hash)
+        : undefined;
+    return digest;
+  }
   private async admitPendingHello(
     ws: WebSocketLike,
     message: WSHelloMessage,
@@ -3009,10 +3032,21 @@ export class VoiceAssistantWebSocketServer {
     if (pending.admission) return true;
     try {
       const versionBefore = this.passwordStore.getVersion();
+      const hash = this.passwordStore.getPasswordHash();
+      const digest = this.deviceCredential(message, pending, hash);
+      const current = () =>
+        Boolean(
+          digest &&
+          this.passwordStore.getPasswordHash() === hash &&
+          this.connectedHosts.acceptsDevice(digest, message.clientId),
+        );
       const resolved = await resolveSessionAdmission({
         credential: message.auth,
         passwordHash: this.passwordStore.getPasswordHash(),
-        verifyPassword: (candidate) => this.passwordStore.verify(candidate),
+        verifyPassword: (candidate) =>
+          current()
+            ? Promise.resolve({ ok: true, throttled: false })
+            : this.passwordStore.verify(candidate),
       });
       if (this.pendingConnections.get(ws) !== pending) return false;
       if ("rejection" in resolved) {
@@ -3039,6 +3073,20 @@ export class VoiceAssistantWebSocketServer {
           accepts: ["password"],
         });
         return false;
+      }
+      if (digest) {
+        if (!current()) {
+          this.clearPendingConnection(ws);
+          ws.close(1008, "Device approval revoked");
+          return false;
+        }
+        const release = this.connectedHosts.observe(() => {
+          if (!current()) {
+            release();
+            ws.close(1008, "Device approval revoked");
+          }
+        });
+        ws.once("close", release);
       }
       pending.admission = resolved.admission;
       return true;
@@ -3185,6 +3233,7 @@ export class VoiceAssistantWebSocketServer {
       features: {
         connectedHosts: true,
         connectedHostIdentityPin: true,
+        reciprocalHosts: true,
         independentProjectLeadCreation: true,
         remoteProjectLeadLink: true,
         hostMultiplexing: true,
@@ -3234,6 +3283,7 @@ export class VoiceAssistantWebSocketServer {
         roleIndependentWorkspaceRead: true,
         projectWorkspaceEdit: process.platform === "darwin",
         projectWorkspaceCommand: process.platform === "darwin",
+        longWorkspaceCommand: process.platform === "darwin",
         managedWorkspaceOperations: true,
         workspaceFilePages: true,
         managedWorkspaceReads: true,

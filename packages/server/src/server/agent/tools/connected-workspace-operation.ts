@@ -1,3 +1,4 @@
+import { workspaceLimits } from "@getpaseo/protocol/workspace-limits";
 import {
   resolvePinnedWorkspace,
   inspectDelegatedWorkspaceFiles,
@@ -221,6 +222,7 @@ export async function runConnectedWorkspaceOperation(
     async (client) => {
       // Older strict schemas reject unknown fields. Never retry a mutation to probe support.
       const features = client.getLastServerInfoMessage()?.features;
+      checkLongCommand(input.timeoutMs, features?.longWorkspaceCommand);
       const wire = connectedOperation(operation, features?.workspaceFilePages);
       const managed =
         (reading ? features?.managedWorkspaceReads : features?.managedWorkspaceWrites) &&
@@ -264,4 +266,9 @@ export async function runConnectedWorkspaceOperation(
     signal,
     reading ? ["workspace.read"] : ["workspace.read", "workspace.write"],
   );
+}
+
+function checkLongCommand(timeoutMs: number | undefined, supported?: boolean) {
+  if ((timeoutMs ?? 0) > workspaceLimits.foregroundMs && !supported)
+    throw new PaseoToolInputError("Update the connected host before starting a long command.");
 }

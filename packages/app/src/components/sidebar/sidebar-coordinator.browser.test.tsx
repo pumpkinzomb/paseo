@@ -14,6 +14,9 @@ import { SidebarCoordinator } from "./sidebar-coordinator";
 const state = vi.hoisted(() => ({
   sessions: {} as Record<string, unknown>,
   offline: new Set<string>(),
+  listHosts: vi.fn(),
+  setReciprocalHost: vi.fn(),
+  getLastServerInfoMessage: vi.fn(),
   demand: vi.fn(() => vi.fn()),
   hosts: [{ serverId: "home", label: "Mac" }],
   storage: new Map<string, string>(),
@@ -1030,4 +1033,28 @@ it("shows unread replies beside the name independently of briefing issues", asyn
   } finally {
     useCoordinatorInbox.setState({ rooms: {} });
   }
+});
+
+it("pairs only a confirmed registered host and never creates a replacement lead", async () => {
+  const { confirmDialog } = await import("@/utils/confirm-dialog");
+  state.hosts.push({ serverId: "mini", label: "Mac mini" });
+  state.getLastServerInfoMessage.mockReturnValue({ features: { reciprocalHosts: true } });
+  state.listHosts.mockResolvedValue({
+    hosts: [{ registrationId: "reg", serverId: "mini", status: "online", reverseAccess: false }],
+  });
+  state.setReciprocalHost.mockResolvedValue("connecting");
+  vi.mocked(confirmDialog).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  mount();
+  await screen.findByText("Nova");
+  fireEvent.click(screen.getByTestId("coordinator-settings"));
+  const button = await screen.findByText("defaultAssistant.connectDevice");
+  fireEvent.click(button);
+  await waitFor(() => expect(confirmDialog).toHaveBeenCalledTimes(1));
+  expect(state.setReciprocalHost).not.toHaveBeenCalled();
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(button);
+  await screen.findByText("defaultAssistant.pairSaved");
+  expect(state.setReciprocalHost).toHaveBeenCalledWith("reg", "mini", true);
+  expect(state.updateAgent).not.toHaveBeenCalled();
+  state.getLastServerInfoMessage.mockReset();
 });

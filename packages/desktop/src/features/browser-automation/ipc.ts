@@ -1,3 +1,4 @@
+import { chromeShare } from "../chrome-share.js";
 import { updateActivity } from "../../dev-update/activity.js";
 import { beginBrowserAutomation } from "../../dev-update/browser-guard.js";
 import { ipcMain, nativeImage } from "electron";
@@ -27,6 +28,7 @@ import {
   captureBrowserPreview,
   executeAutomationCommand,
   hasPaintedPixels,
+  withPixelCaptureTimeout,
 } from "./service.js";
 import {
   guardHostPointerFocus,
@@ -130,6 +132,7 @@ interface BrowserAutomationWebContents extends ConsoleMessageEmitter {
   goBack(): void;
   goForward(): void;
   reload(): void;
+  capturePage?(): Promise<TabImage>;
   beginFrameSubscription(onlyDirty: boolean, callback: (image: TabImage) => void): void;
   endFrameSubscription(): void;
   invalidate(): void;
@@ -185,6 +188,7 @@ export function adaptWebContents(
   const dialogMonitor = getDialogMonitor(contents, contentsId, cdpQueue);
   return {
     id: contentsId,
+    chromeTab: chromeShare(contents),
     getURL: () => contents.getURL(),
     getTitle: () => contents.getTitle(),
     canGoBack: () => contents.canGoBack(),
@@ -254,7 +258,8 @@ export function adaptWebContents(
         if (expectedMouse) dispatchingMouseDown.set(contentsId, expectedMouse);
         let result: unknown;
         try {
-          result = await contents.debugger.sendCommand(command, params ?? {});
+          const pending = contents.debugger.sendCommand(command, params ?? {});
+          result = await boundedCaptureCommand(command, pending);
         } finally {
           if (expectedMouse && dispatchingMouseDown.get(contentsId) === expectedMouse)
             dispatchingMouseDown.delete(contentsId);
@@ -279,13 +284,34 @@ export function adaptWebContents(
   };
 }
 
+// A stuck native copy must not accumulate additional requests on every retry.
+const copying = new WeakSet<BrowserAutomationWebContents>();
+async function copySurface(
+  contents: BrowserAutomationWebContents,
+  accept: (image: TabImage) => void,
+) {
+  if (!contents.capturePage || contents.isDestroyed() || copying.has(contents)) return;
+  copying.add(contents);
+  try {
+    accept(await contents.capturePage());
+  } catch {
+    /* The live frame subscription is still active. */
+  } finally {
+    copying.delete(contents);
+  }
+}
+
 function captureViewportFrame(
   contents: BrowserAutomationWebContents,
   signal: AbortSignal,
 ): Promise<TabImage> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
+    let finished = false;
+    let backup: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
+      finished = true;
+      clearTimeout(backup);
       signal.removeEventListener("abort", abort);
       contents.removeListener("destroyed", destroyed);
       if (!contents.isDestroyed()) contents.endFrameSubscription();
@@ -301,15 +327,18 @@ function captureViewportFrame(
     signal.addEventListener("abort", abort, { once: true });
     contents.once("destroyed", destroyed);
     try {
-      // A resized resident guest can paint while capturePage's surface-copy
-      // request remains pending. Subscribe to its rendered frames instead.
-      contents.beginFrameSubscription(false, (image) => {
-        // Keep the subscription open until the page has painted; the capture
-        // budget turns a page that never paints into screenshot_no_frame.
-        if (!hasPaintedPixels(image)) return;
+      const accept = (image: TabImage) => {
+        if (finished || !hasPaintedPixels(image)) return;
         stop();
         resolve(image);
-      });
+      };
+      // Subscribe before requesting a repaint. Static guests may deliver
+      // only one frame, or retain a drawable surface without any new frame.
+      contents.beginFrameSubscription(false, accept);
+      if (!finished) {
+        backup = setTimeout(() => void copySurface(contents, accept), 350);
+        contents.invalidate();
+      }
     } catch (error) {
       stop();
       reject(error);
@@ -657,6 +686,7 @@ export function registerBrowserAutomationIpc(options?: {
       }
       const guest = getPaseoBrowserWebContentsForHostWindow(browserId, hostId);
       if (!guest || guest.isDestroyed()) return null;
+      if (chromeShare(guest)) return null;
       const url = guest.getURL();
       if (!/^https?:\/\//i.test(url)) return null;
       const frame = await captureBrowserPreview(adaptWebContents(guest));
@@ -777,4 +807,16 @@ function readRequestId(rawRequest: unknown): string {
   }
   const requestId = (rawRequest as Record<string, unknown>).requestId;
   return typeof requestId === "string" && requestId.length > 0 ? requestId : "unknown";
+}
+
+function boundedCaptureCommand(command: string, pending: Promise<unknown>) {
+  // Bound the command inside the queue. A timeout only in the caller
+  // would leave dialog cleanup and subsequent commands stuck behind it.
+  return command === "Page.captureScreenshot" || command === "Page.getLayoutMetrics"
+    ? withPixelCaptureTimeout(
+        pending,
+        4500,
+        "Chromium did not return a page image in time. Retry a viewport screenshot.",
+      )
+    : pending;
 }

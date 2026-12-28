@@ -149,7 +149,11 @@ if (process.platform === "darwin") {
           mkdirSync(bin, { mode: 0o700 });
           // Apple Git locates templates relative to argv[0]. A symlink into
           // scratch breaks git init and silently omits .git/info/exclude.
-          writeFileSync(join(bin, "git"), "#!/bin/sh\nexec '" + binary.replaceAll("'", "'\\''") + "' \"$@\"\n", {mode: 0o700, flag: "wx"});
+          writeFileSync(
+            join(bin, "git"),
+            "#!/bin/sh\nexec '" + binary.replaceAll("'", "'\\''") + '\' "$@"\n',
+            { mode: 0o700, flag: "wx" },
+          );
           const sample = join(dir, "git-template-check");
           const init = probe(join(bin, "git"), ["init", "--quiet", sample]);
           if (init.status === 0 && existsSync(join(sample, ".git/info/exclude"))) {
@@ -206,7 +210,19 @@ function runTests() {
       fileURLToPath(new URL("./managed-dependency-package.test.mjs", import.meta.url)),
       fileURLToPath(new URL("./regression-receipt.test.mjs", import.meta.url)),
       fileURLToPath(new URL("./queue-signed-maintenance.test.mjs", import.meta.url)),
-      fileURLToPath(new URL("./launch-signed-maintenance-in-login-session.test.mjs", import.meta.url)),
+      ...(process.platform === "darwin"
+        ? [
+            fileURLToPath(
+              new URL(
+                "../packages/desktop/scripts/installed-dependencies.test.cjs",
+                import.meta.url,
+              ),
+            ),
+          ]
+        : []),
+      fileURLToPath(
+        new URL("./launch-signed-maintenance-in-login-session.test.mjs", import.meta.url),
+      ),
     ],
     { env, stdio: "inherit" },
   );

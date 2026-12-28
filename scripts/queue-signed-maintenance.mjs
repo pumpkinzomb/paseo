@@ -40,6 +40,7 @@ export function updateBlocker({ agents, permits, terminals }) {
 const ids = (rows) => rows.map(({ id }) => id).sort();
 
 export async function finishQueuedMaintenance(port) {
+  await port.preflight();
   let previous = "";
   while (true) {
     await port.assertCurrentPlan();
@@ -298,6 +299,14 @@ async function run(token, digest) {
   const open = () => exec("/usr/bin/open", [app], { timeout: 15000 });
   await finishQueuedMaintenance({
     report,
+    async preflight() {
+      const { stdout } = await exec(
+        process.execPath,
+        [path.join(candidate, "Contents/Resources/neko-dependencies.cjs")],
+        { timeout: 320000 },
+      );
+      report({ dependencies: JSON.parse(stdout) });
+    },
     async assertCurrentPlan() {
       await exactPlan(token, digest);
       if ((await fs.readFile(path.join(root, "daemon.json"), "utf8")) !== plan.registration.bytes)

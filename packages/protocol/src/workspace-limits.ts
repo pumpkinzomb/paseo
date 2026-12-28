@@ -17,7 +17,8 @@ export const workspaceLimits = {
   outputBytes: 32 * 1024,
   normalMs: 60_000,
   heavyMs: 300_000,
-  maximumMs: 600_000,
+  foregroundMs: 600_000,
+  maximumMs: 2 * 60 * 60 * 1000,
   replyGraceMs: 30_000,
 } as const;
 

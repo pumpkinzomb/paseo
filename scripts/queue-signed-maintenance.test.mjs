@@ -23,6 +23,7 @@ function fixture(snapshots) {
     calls,
     events,
     port: {
+      preflight: async () => calls.push("preflight"),
       assertCurrentPlan: async () => calls.push("assert"),
       inventory: async () => snapshots[i++],
       report: (event) => events.push(event),
@@ -48,7 +49,16 @@ test("does not shut down its requesting agent; quits then applies exactly once a
   const f = fixture([{ ...idle, agents: [{ id: "lead", status: "running" }] }, idle, idle]);
   assert.equal(await finishQueuedMaintenance(f.port), ready);
   assert.deepEqual(f.events, [{ state: "waiting", kind: "active sessions", count: 1 }]);
-  assert.deepEqual(f.calls, ["assert", "assert", "quit", "stop", "apply", "open", "verify"]);
+  assert.deepEqual(f.calls, [
+    "preflight",
+    "assert",
+    "assert",
+    "quit",
+    "stop",
+    "apply",
+    "open",
+    "verify",
+  ]);
 });
 
 test("retained terminal blocks before GUI quit without trying to close it", async () => {
@@ -58,13 +68,13 @@ test("retained terminal blocks before GUI quit without trying to close it", asyn
     () => finishQueuedMaintenance(f.port),
     /Deferred before shutdown: terminals/,
   );
-  assert.deepEqual(f.calls, ["assert"]);
+  assert.deepEqual(f.calls, ["preflight", "assert"]);
 });
 
 test("new work after GUI quit leaves the existing daemon running and reopens the old app", async () => {
   const f = fixture([idle, { ...idle, permits: [{}] }]);
   await assert.rejects(() => finishQueuedMaintenance(f.port), /Work changed before shutdown/);
-  assert.deepEqual(f.calls, ["assert", "quit", "open"]);
+  assert.deepEqual(f.calls, ["preflight", "assert", "quit", "open"]);
 });
 
 test("unavailable inventory and pending review fail closed", () => {
@@ -85,7 +95,7 @@ test("an ambiguous native result is not retried, reopened, or reported as comple
     throw Error("Inspect journal");
   };
   await assert.rejects(() => finishQueuedMaintenance(f.port), /Inspect journal/);
-  assert.deepEqual(f.calls, ["assert", "quit", "stop", "apply"]);
+  assert.deepEqual(f.calls, ["preflight", "assert", "quit", "stop", "apply"]);
 });
 
 test("require the verified candidate on canonical local and remote main before queueing", async () => {
@@ -144,10 +154,32 @@ test("refreshes the installed app last even when the candidate was already unreg
 test("observe a job without invoking the installed CLI during exchange", async () => {
   const frame = JSON.stringify(ready);
   const snapshots = ["", '{"state":"waiting"}\n', frame, frame + "\n"];
-  const result = await waitForQueuedResult(async () => snapshots.shift(), "exact", async () => {});
+  const result = await waitForQueuedResult(
+    async () => snapshots.shift(),
+    "exact",
+    async () => {},
+  );
   assert.deepEqual(result, ready);
   assert.equal(snapshots.length, 0);
-  await assert.rejects(waitForQueuedResult(async () => frame + "\n", "other"), /revision/);
-  await assert.rejects(waitForQueuedResult(async () => '{"state":"failed"}\n', "exact"), /failed/);
-  await assert.rejects(waitForQueuedResult(async () => "", "exact", undefined, 0), /unconfirmed/);
+  await assert.rejects(
+    waitForQueuedResult(async () => frame + "\n", "other"),
+    /revision/,
+  );
+  await assert.rejects(
+    waitForQueuedResult(async () => '{"state":"failed"}\n', "exact"),
+    /failed/,
+  );
+  await assert.rejects(
+    waitForQueuedResult(async () => "", "exact", undefined, 0),
+    /unconfirmed/,
+  );
+});
+
+test("dependency failure leaves both daemon and application running", async () => {
+  const f = fixture([idle]);
+  f.port.preflight = async () => {
+    throw Error("missing dependency");
+  };
+  await assert.rejects(() => finishQueuedMaintenance(f.port), /missing dependency/);
+  assert.deepEqual(f.calls, []);
 });

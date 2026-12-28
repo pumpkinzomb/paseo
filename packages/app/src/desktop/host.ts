@@ -263,6 +263,10 @@ export interface DesktopBrowserProxyTicketRequestEvent {
 }
 
 export interface DesktopBrowserBridge {
+  chromeTab?: (
+    id: string,
+    action: "start" | "stop" | "read",
+  ) => Promise<{ image: string | null } | null>;
   readonly profilePartition?: string;
   listProfiles?: () => Promise<BrowserProfileCatalogEntry[]>;
   createProfile?: (input: {
