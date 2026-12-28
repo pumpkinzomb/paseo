@@ -23,6 +23,10 @@ it("binds one Chrome picker to one guest, strips login parameters and forgets th
       html.split("<script nonce=")[1]!.split('">')[1]!.split("</script>")[0]!,
     );
     expect(script).toBeDefined();
+    expect(html).toContain("chromeMediaSourceId:data.stream,maxFrameRate:2");
+    expect(html).toContain("frameRate:{max:2}");
+    expect(html).toContain("if(canvas.width!==width)");
+    expect(html).toContain("if(canvas.height!==height)");
     const send = (path: string, key = hash.slice(1), source = origin, body?: Buffer) =>
       fetch(origin + path, {
         method: "POST",

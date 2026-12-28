@@ -81,7 +81,7 @@ control.onclick=()=>{
  }else if(data.stream){
  if(!ready)return stop();
  clearInterval(keepAlive);
- const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:"tab",chromeMediaSourceId:data.stream}}});
+ const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:"tab",chromeMediaSourceId:data.stream,maxFrameRate:2}}});
  if(ended){stream.getTracks().forEach(t=>t.stop());return}
  try{await post("/control",undefined,data.origin);await display(stream,true)}finally{stream.getTracks().forEach(t=>t.stop())}
  }else calls.get(data.seq)?.(data.result)
@@ -144,7 +144,9 @@ async function display(stream,connected){
  if(connected&&!before?.ok)break;
  if(track.muted||!video.videoWidth||!video.videoHeight)break;
  const scale=Math.min(1,1440/video.videoWidth,1080/video.videoHeight);
- canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+ const width=Math.max(1,Math.round(video.videoWidth*scale)),height=Math.max(1,Math.round(video.videoHeight*scale));
+ if(canvas.width!==width)canvas.width=width;
+ if(canvas.height!==height)canvas.height=height;
  ctx.drawImage(video,0,0,canvas.width,canvas.height);
  const frame=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
  if(ended||!frame)break;

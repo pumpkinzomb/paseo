@@ -92,7 +92,11 @@ function allowedChromiumArguments(command: string, helper: string, profile: stri
   if (raw.split(profileArgument).length !== 2) return false;
   const args = raw.replace(profileArgument, "--user-data-dir=OWNED").split(/\s+/);
   const permitted = gpu
-    ? ["--type=gpu-process", /^--gpu-preferences=[A-Za-z0-9+/=]+$/]
+    ? [
+        "--type=gpu-process",
+        /^--gpu-recent-crash-count=(?:0|[1-9][0-9]{0,9})$/,
+        /^--gpu-preferences=[A-Za-z0-9+/=]+$/,
+      ]
     : [
         "--type=utility",
         "--utility-sub-type=network.mojom.NetworkService",

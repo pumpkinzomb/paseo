@@ -51,8 +51,12 @@ const state = vi.hoisted(() => ({
     }>
   >(async () => null),
 }));
-vi.mock("../profile/registered-port-vacancy.js", () => ({ assertRegisteredPortVacant: state.verifyOfflinePort }));
-vi.mock("electron-log/main", () => ({ default: { warn: state.warn, info: state.info } }));
+vi.mock("../profile/registered-port-vacancy.js", () => ({
+  assertRegisteredPortVacant: state.verifyOfflinePort,
+}));
+vi.mock("electron-log/main", () => ({
+  default: { warn: state.warn, info: state.info, error: vi.fn() },
+}));
 vi.mock("electron", () => ({
   app: {
     isPackaged: true,
@@ -116,11 +120,17 @@ vi.mock("@getpaseo/server/daemon-control", async () => ({
   InstalledUpdateFinalizationBusy: (
     await import("../../../server/src/server/installed-update-finalization.js")
   ).InstalledUpdateFinalizationBusy,
-  finalizeCompletedInstalledUpdate: async (input: Parameters<
-    typeof import("../../../server/src/server/installed-update-finalization.js").finalizeCompletedInstalledUpdate
-  >[0], ports: unknown) => input.releasedOfflineRecovery
-    ? await state.finalizeOffline(input, ports)
-    : await (await import("../../../server/src/server/installed-update-finalization.js")).finalizeCompletedInstalledUpdate(input),
+  finalizeCompletedInstalledUpdate: async (
+    input: Parameters<
+      typeof import("../../../server/src/server/installed-update-finalization.js").finalizeCompletedInstalledUpdate
+    >[0],
+    ports: unknown,
+  ) =>
+    input.releasedOfflineRecovery
+      ? await state.finalizeOffline(input, ports)
+      : await (
+          await import("../../../server/src/server/installed-update-finalization.js")
+        ).finalizeCompletedInstalledUpdate(input),
 }));
 vi.mock("./installed-backup-retirement.js", async (original) => ({
   ...(await original<typeof import("./installed-backup-retirement.js")>()),
@@ -154,6 +164,7 @@ import {
   createLiveInstalledUpdateCoordinator,
 } from "./installed-update-coordinator.js";
 let approval: Record<string, unknown>;
+const originalResources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
 beforeEach(async () => {
   vi.clearAllMocks();
   state.cleanupHistory = false;
@@ -167,6 +178,12 @@ beforeEach(async () => {
   state.home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "paseo-coordinator-")));
   state.appPath = path.join(state.home, "Paseo.app", "Contents", "Resources", "app.asar");
   await fs.mkdir(state.appPath, { recursive: true });
+  const resources = path.dirname(state.appPath);
+  Object.defineProperty(process, "resourcesPath", { configurable: true, value: resources });
+  await fs.writeFile(
+    path.join(resources, "neko-dependencies.cjs"),
+    "exports.checkArchive = async file => require('node:fs/promises').access(file); exports.prepareHost = async () => ({});",
+  );
   await fs.writeFile(
     path.join(state.appPath, "package.json"),
     JSON.stringify({
@@ -200,6 +217,8 @@ beforeEach(async () => {
   };
 });
 afterEach(async () => {
+  if (originalResources) Object.defineProperty(process, "resourcesPath", originalResources);
+  else Reflect.deleteProperty(process, "resourcesPath");
   await fs.rm(state.home, { recursive: true, force: true });
 });
 async function approve() {
@@ -858,9 +877,12 @@ it("official cold startup sends a verified offline native handoff through finali
   state.finalizeOffline.mockResolvedValueOnce(true);
   const coordinator = (await createLiveInstalledUpdateCoordinator())!;
   await coordinator.resumeIfPending();
-  expect(state.finalizeOffline).toHaveBeenCalledWith(expect.objectContaining({
-    releasedOfflineRecovery: binding,
-  }), expect.objectContaining({ assertRecoverySafe: expect.any(Function) }));
+  expect(state.finalizeOffline).toHaveBeenCalledWith(
+    expect.objectContaining({
+      releasedOfflineRecovery: binding,
+    }),
+    expect.objectContaining({ assertRecoverySafe: expect.any(Function) }),
+  );
   expect(state.verifyOfflineTerminals).toHaveBeenCalledWith(f.c.original.home);
   expect(state.verifyOfflinePort).toHaveBeenCalledWith(f.c.original.listen);
   expect(state.resume).not.toHaveBeenCalled();
@@ -875,10 +897,12 @@ it("does not start historical cleanup until the installed update's ZIP exists", 
   await fs.unlink(zip);
   const coordinator = (await createLiveInstalledUpdateCoordinator())!;
   await coordinator.resumeIfPending();
-  await vi.waitFor(() => expect(state.info).toHaveBeenCalledWith(
-    "Installed update cleanup waiting for the current archive",
-    { version: f.c.nextVersion },
-  ));
+  await vi.waitFor(() =>
+    expect(state.info).toHaveBeenCalledWith(
+      "Installed update cleanup waiting for the current archive",
+      { version: f.c.nextVersion },
+    ),
+  );
   expect(state.retireBackups).not.toHaveBeenCalled();
   expect(state.candidates).not.toHaveBeenCalled();
   await fs.writeFile(zip, contents, { mode: 0o600 });
@@ -969,8 +993,7 @@ it.each(["dev", "ino"] as const)(
     state.candidates.mockClear();
     state.read.mockResolvedValue(null);
     const coordinator = (await createLiveInstalledUpdateCoordinator())!;
-    if (field === "dev")
-      await expect(coordinator.resumeIfPending()).resolves.toBeUndefined();
+    if (field === "dev") await expect(coordinator.resumeIfPending()).resolves.toBeUndefined();
     else
       await expect(coordinator.resumeIfPending()).rejects.toThrow(
         "Finalization directory identity changed",
@@ -991,15 +1014,23 @@ it("verifies an intact UUID-bound archive after remount without rewriting it", a
   const formerDev = actualDev + 1;
   const simulateOldDevice = (value: unknown): unknown => {
     if (!value || typeof value !== "object") return value;
-    return Object.fromEntries(Object.entries(value).map(([key, item]) =>
-      [key, key === "dev" && item === actualDev ? formerDev : simulateOldDevice(item)]));
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        key === "dev" && item === actualDev ? formerDev : simulateOldDevice(item),
+      ]),
+    );
   };
   const previous = { ...(simulateOldDevice(archived) as object), volumeUuid };
   const prior = JSON.stringify(previous);
   await fs.writeFile(proof, prior);
-  const mount = vi.spyOn(mountedArchive, "readInstalledArchiveVolume").mockResolvedValue(volumeUuid);
+  const mount = vi
+    .spyOn(mountedArchive, "readInstalledArchiveVolume")
+    .mockResolvedValue(volumeUuid);
   try {
-    await expect(readFinalizedInstalledHandoff(state.home)).resolves.toMatchObject({ receipt: f.receipt });
+    await expect(readFinalizedInstalledHandoff(state.home)).resolves.toMatchObject({
+      receipt: f.receipt,
+    });
     expect(await fs.readFile(proof, "utf8")).toBe(prior);
     mount.mockResolvedValue("f382793e-38f1-4d7f-9658-b807d477ca48");
     await expect(readFinalizedInstalledHandoff(state.home)).rejects.toMatchObject({

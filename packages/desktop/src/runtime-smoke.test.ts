@@ -338,6 +338,29 @@ it("allows only the exact owner Chromium GPU/network intersection and rejects fo
   const check = (m = metrics, p = processes) =>
     maintenanceChromiumChildren(m, p, owner, helper, profile);
   expect(check()).toEqual([11, 12]);
+  const gpuWith = (extra: string) => ({
+    ...processes[0],
+    command: processes[0].command.replace("--type=gpu-process", "--type=gpu-process " + extra),
+  });
+  for (const count of ["0", "1", "10"]) {
+    expect(check(metrics, [gpuWith("--gpu-recent-crash-count=" + count), processes[1]])).toEqual([
+      11, 12,
+    ]);
+  }
+  for (const extra of [
+    "--gpu-recent-crash-count=-1",
+    "--gpu-recent-crash-count=1.5",
+    "--gpu-recent-crash-count=0 --no-sandbox",
+    "--gpu-recent-crash-count=0 --gpu-recent-crash-count=1",
+  ]) {
+    expect(check(metrics, [gpuWith(extra), processes[1]])).toEqual([12]);
+  }
+  expect(
+    check(metrics, [
+      processes[0],
+      { ...processes[1], command: processes[1].command + " --gpu-recent-crash-count=0" },
+    ]),
+  ).toEqual([11]);
   for (const patch of [
     { parentPid: 99 },
     { executable: "/installed.app/Helper" },

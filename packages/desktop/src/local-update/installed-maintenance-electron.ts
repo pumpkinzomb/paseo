@@ -237,6 +237,18 @@ async function chromiumSnapshot() {
     allowed,
   };
 }
+async function inspectChromiumCompatibility(candidateOrigin: string) {
+  // Probe this build's actual Chromium arguments while the installed app is still running.
+  await witnessMaintenanceChromium(candidateOrigin);
+  const snapshot = await chromiumSnapshot();
+  for (const child of snapshot.processes) {
+    if (child.parentPid === process.pid && !snapshot.allowed.includes(child.pid)) {
+      throw Error(
+        "Candidate Chromium helper incompatible with maintenance inventory. Keep the installed app running.",
+      );
+    }
+  }
+}
 async function assertNoBundleConsumers(plan: InstalledMaintenancePlan) {
   const p = maintenancePaths(os.homedir(), plan.approval.capability.token);
   const owned = await chromiumSnapshot();
@@ -541,6 +553,7 @@ export async function runInstalledMaintenanceElectron(
       },
       mode.precommit === true,
     );
+    await inspectChromiumCompatibility(candidateOrigin);
     process.stdout.write(
       `${JSON.stringify({ operation: "inspect", candidateOrigin, ...result })}\n`,
     );
