@@ -68,7 +68,15 @@ export function listWorkspaceExplorerDirectory(
       }
       const client = useSessionStore.getState().sessions[tree.workspace.serverId]?.client;
       if (!client) throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
-      return client.listDirectory(workspaceRoot, normalizedPath);
+      const directory = await client.listDirectory(workspaceRoot, normalizedPath);
+      // Older hosts could trim a filename containing CR into a reference to its parent.
+      const prefix = directory.path === "." ? "" : directory.path + "/";
+      return {
+        ...directory,
+        entries: directory.entries.filter(
+          (entry) => entry.path !== "." && entry.path.startsWith(prefix),
+        ),
+      };
     },
   });
 }

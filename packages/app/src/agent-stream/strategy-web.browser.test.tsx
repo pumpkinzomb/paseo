@@ -537,22 +537,28 @@ describe("web virtualizer reconcile stability", () => {
     expect(timeline.rowTop("assistant-700")).toBe(readingTop - 200);
   });
 
-  it("resumes following when a layout commit precedes the scroll event at the bottom", async () => {
-    const mounted = Array.from({ length: 10 }, (_, index) => row(index, 40));
-    const timeline = mountTimeline(mounted, { viewportHeight: 200 });
-    await timeline.settle();
-    timeline.scrollUp(120);
-    await timeline.settle();
+  it.each([
+    { input: "wheel", delta: 180, gap: 0 },
+    { input: "programmatic", delta: undefined, gap: 40 },
+  ])(
+    "preserves $input intent when layout precedes the scroll event at the bottom",
+    async ({ delta, gap }) => {
+      const mounted = Array.from({ length: 10 }, (_, index) => row(index, 40));
+      const timeline = mountTimeline(mounted, { viewportHeight: 200 });
+      await timeline.settle();
+      timeline.scrollUp(120);
+      await timeline.settle();
 
-    timeline.scrollTo(1000);
-    timeline.render({ historyMounted: [...mounted] });
-    await timeline.settle();
+      timeline.scrollTo(1000, delta);
+      timeline.render({ historyMounted: [...mounted] });
+      await timeline.settle();
 
-    timeline.render({ liveHead: [row(10, 40)] });
-    await timeline.settle();
+      timeline.render({ liveHead: [row(10, 40)] });
+      await timeline.settle();
 
-    expect(timeline.distanceFromEnd()).toBe(0);
-  });
+      expect(timeline.distanceFromEnd()).toBe(gap);
+    },
+  );
 
   it("mounts the top of a newly virtualized block when all history fits in the viewport", async () => {
     const timeline = mountTimeline([row(99, 40)], {

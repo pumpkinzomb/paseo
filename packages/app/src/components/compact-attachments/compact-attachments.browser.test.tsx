@@ -513,3 +513,37 @@ function scrollableAncestor(element: HTMLElement): HTMLElement {
   }
   throw new Error("The list has no scrolling ancestor");
 }
+
+function wrappableTypeEntries(onRemove: (() => void) | null): AttachmentEntry[] {
+  function entry(name: string, id: string): AttachmentEntry {
+    return {
+      ...fileEntry(name, onRemove),
+      key: id,
+      type: `quote-${id}`,
+      kind: { type: "other", name },
+    };
+  }
+  return [
+    entry("a.md", "335d2812-6dbb-423d-bce8-c87a12345678"),
+    entry("b.md", "fad620c7-a340-414c-b673-a44112345678"),
+    entry("c.txt", "e87a016e-01bc-4f2a-9c12-987612345678"),
+  ];
+}
+
+async function expectStablyCollapsed(frames = 15) {
+  await collapsed();
+  for (let i = 0; i < frames; i++) {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(isCollapsed()).toBe(true);
+  }
+}
+
+it("keeps overflowing composer chips collapsed when type labels can wrap", async () => {
+  mount(inRow(700, <CompactAttachments entries={wrappableTypeEntries(noop)} />));
+  await expectStablyCollapsed();
+});
+
+it("keeps overflowing sent message chips collapsed when type labels can wrap", async () => {
+  mount(<CompactAttachments entries={wrappableTypeEntries(null)} availableWidth={700} />);
+  await expectStablyCollapsed();
+});
