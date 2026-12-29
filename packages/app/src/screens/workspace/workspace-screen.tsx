@@ -130,6 +130,7 @@ import type { CheckoutStatusPayload } from "@/git/use-status-query";
 import { useWorkspaceArchiveUndoRunning } from "@/workspace/archive-undo";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { createWorkspaceBrowser } from "@/desktop/browser/store";
+import { exactChromeHome, queueChromeHome } from "@/desktop/browser/pane/external-site";
 import { getDesktopHost } from "@/desktop/host";
 import { buildProviderCommand } from "@/utils/provider-command-templates";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
@@ -1916,11 +1917,18 @@ function WorkspaceScreenContent({
         return;
       }
       if (!getIsElectron()) return;
+      const chromeHome =
+        !selection.routingServerId &&
+        selection.routingMode !== "host" &&
+        getDesktopHost()?.browser?.chromeTab
+          ? exactChromeHome(selection.initialUrl)
+          : null;
       const { browserId } = createWorkspaceBrowser({
-        initialUrl: selection.initialUrl,
+        initialUrl: chromeHome ? "about:blank" : selection.initialUrl,
         routingServerId: selection.routingServerId,
-        routingMode: selection.routingMode,
+        routingMode: chromeHome ? "local" : selection.routingMode,
       });
+      if (chromeHome) queueChromeHome(browserId, chromeHome);
       openTarget({ kind: "browser", browserId });
     },
     [commands, createTerminal],

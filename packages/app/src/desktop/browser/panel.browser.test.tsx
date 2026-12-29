@@ -1,3 +1,6 @@
+import { useBrowserStore } from "./store";
+import { createBrowserRecord } from "./store/state";
+import { renderHook } from "@testing-library/react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -8,8 +11,7 @@ const state = vi.hoisted(() => ({ workspace: true, pane: false }));
 
 vi.mock("@/panels/pane-context", () => ({
   usePaneContext: () => ({
-    serverId: "local",
-    workspaceId: "room",
+    workspace: { serverId: "local", workspaceId: "room", key: "local:room" },
     target: { kind: "browser", browserId: "browser" },
   }),
   usePaneFocus: () => ({
@@ -51,5 +53,41 @@ it("parks a retained browser on workspace switch without requiring browser keybo
   } finally {
     await act(() => root.unmount());
     node.remove();
+  }
+});
+
+it("keeps the browser icon stable when the tab rail republishes the same tab", () => {
+  const { result, rerender, unmount } = renderHook(() =>
+    browserPanelRegistration.useDescriptor(
+      { kind: "browser", browserId: "fixture" },
+      { serverId: "local", workspaceId: "room", tabId: "tab" },
+    ),
+  );
+  try {
+    const first = result.current.icon;
+    rerender();
+    expect(result.current.icon).toBe(first);
+  } finally {
+    unmount();
+  }
+});
+
+it("shows extracted text without interpreting markup or mounting the live pane", async () => {
+  const original = useBrowserStore.getState().browsersById;
+  const browser = {
+    ...createBrowserRecord({ browserId: "browser", initialUrl: "https://example.org/", now: 1 }),
+    reading: { id: "read", text: "<button>원문</button>", truncated: true },
+  };
+  const node = document.createElement("div");
+  const root = createRoot(node);
+  const Panel = browserPanelRegistration.component;
+  try {
+    useBrowserStore.setState({ browsersById: { ...original, browser } });
+    await act(() => root.render(<Panel />));
+    expect(node.textContent).toContain("<button>원문</button>…");
+    expect(node.querySelector("button,[data-presented]")).toBeNull();
+  } finally {
+    await act(() => root.unmount());
+    useBrowserStore.setState({ browsersById: original });
   }
 });

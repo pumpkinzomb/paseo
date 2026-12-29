@@ -23,6 +23,7 @@ export interface BrowserRecord {
   routingMode?: BrowserRoutingMode;
   routingServerId?: string;
   createdAt: number;
+  reading?: { id: string; text: string; truncated: boolean };
   /** Agent browser records are live-only, never restored into the personal partition. */
   agentScopeKey?: string;
   agentNetworkMode?: "remote-loopback" | "remote-public";
@@ -204,6 +205,7 @@ export function applyBrowserPatch<S extends BrowserIndexState>(
   };
 
   if (
+    nextRecord.reading === existing.reading &&
     nextRecord.url === existing.url &&
     nextRecord.profileSlug === existing.profileSlug &&
     nextRecord.title === existing.title &&

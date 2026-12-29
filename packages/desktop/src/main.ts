@@ -784,6 +784,59 @@ async function connectChromeTab(
   const tab = chromeShare(guest);
   if (tab && !tab.browserName && typeof target === "string") tab.browserName = target;
 }
+function chromePanelAction(
+  sharedTab: NonNullable<ReturnType<typeof chromeShare>>,
+  action: unknown,
+  target: unknown,
+) {
+  const frame = sharedTab.frame();
+  if (action === "panelKey")
+    return frame && sharedTab.control ? sharedTab.control.panelKey(target) : false;
+  if (
+    action === "panelText" &&
+    frame &&
+    sharedTab.control &&
+    typeof target === "object" &&
+    target
+  ) {
+    const { editor, value } = target as { editor: unknown; value: unknown };
+    return sharedTab.control.panelText(editor, value);
+  }
+  if (action === "panelText") return false;
+  if (action === "panel") {
+    if (!frame || !sharedTab.control || !sharedTab.frameId || typeof target !== "object" || !target)
+      return false;
+    const { frameId, x, y, deltaY } = target as {
+      frameId: string;
+      x: number;
+      y: number;
+      deltaY?: number;
+    };
+    if (typeof frameId !== "string" || !/^[a-f0-9-]{36}$/.test(frameId)) return false;
+    // The display may trail capture by a frame. The selected document checks its own short-lived frame IDs.
+    return sharedTab.control.panel(frameId, x, y, deltaY);
+  }
+  return panelFrame(sharedTab, action, target);
+}
+function panelFrame(
+  sharedTab: NonNullable<ReturnType<typeof chromeShare>>,
+  action: unknown,
+  target: unknown,
+) {
+  const frame = sharedTab.frame();
+  const unchanged =
+    !!frame && !!sharedTab.revision && action === "read" && target === sharedTab.revision;
+  return {
+    revision: frame ? sharedTab.revision : undefined,
+    unchanged,
+    browserName: sharedTab.browserName,
+    frameId: frame ? sharedTab.frameId : undefined,
+    code: sharedTab.code,
+    controlled: Boolean(sharedTab.control),
+    connectedSite: frame && sharedTab.control ? sharedTab.connectedSite : undefined,
+    image: frame && !unchanged ? "data:image/png;base64," + frame.dataBase64 : null,
+  };
+}
 ipcMain.handle(
   "neko:chrome-tab",
   async (event, browserId: unknown, action: unknown, target?: unknown, savedSite?: unknown) => {
@@ -817,14 +870,7 @@ ipcMain.handle(
     }
     const sharedTab = chromeShare(guest);
     if (!sharedTab) return null;
-    const frame = sharedTab.frame();
-    return {
-      browserName: sharedTab.browserName,
-      code: sharedTab.code,
-      controlled: Boolean(sharedTab.control),
-      connectedSite: frame && sharedTab.control ? sharedTab.connectedSite : undefined,
-      image: frame ? "data:image/png;base64," + frame.dataBase64 : null,
-    };
+    return chromePanelAction(sharedTab, action, target);
   },
 );
 ipcMain.handle("paseo:browser:focus", (event, browserId: unknown): boolean => {

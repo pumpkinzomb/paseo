@@ -194,6 +194,14 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
             };
           },
           tabBrowsers: () => ipcRenderer.invoke("neko:tab-browsers"),
+          chromePanelKey: (id: string, target: unknown) =>
+            ipcRenderer.invoke("neko:chrome-tab", id, "panelKey", target),
+          chromePanelText: (id: string, editor: string, value: string) =>
+            ipcRenderer.invoke("neko:chrome-tab", id, "panelText", { editor, value }),
+          chromePanelInput: (
+            id: string,
+            point: { frameId: string; x: number; y: number; deltaY?: number },
+          ) => ipcRenderer.invoke("neko:chrome-tab", id, "panel", point),
           chromeTab: (
             id: string,
             action: "start" | "stop" | "read" | "extension",

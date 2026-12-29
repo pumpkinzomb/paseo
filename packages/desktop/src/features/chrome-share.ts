@@ -35,16 +35,42 @@ function picker(korean: boolean, nonce: string, google: boolean) {
 const token=location.hash.slice(1);
 history.replaceState(null,"","/");
 const btn=document.querySelector("button"),msg=document.querySelector("#status"),site=document.querySelector("#site");
-const post=(path,body,origin)=>fetch(path,{method:"POST",headers:{"X-Neko-Share":token,...(origin?{"X-Neko-Site":origin}:{})},body,cache:"no-store",signal:AbortSignal.timeout(8000)}).then(r=>{if(!r.ok)throw Error();return r});
+const post=(path,body,origin,frameId)=>fetch(path,{method:"POST",headers:{"X-Neko-Share":token,...(frameId?{"X-Neko-Frame":frameId}:{}),...(origin?{"X-Neko-Site":origin}:{})},body,cache:"no-store",signal:AbortSignal.timeout(8000)}).then(r=>{if(!r.ok)throw Error();return r});
 let track,ended=false;
 const labels=${JSON.stringify(labels)};
 const hint=${JSON.stringify(korean ? "로그인을 마친 사이트에서 Neko Agent 확장을 누르세요. 이 탭은 열어 두세요." : "After sign-in, click the Neko Agent extension on the site tab. Leave this tab open.")};
 const install=${JSON.stringify(korean ? "네코 오른쪽 패널의 확장 프로그램 폴더를 열고 chrome://extensions에서 개발자 모드 → 압축해제된 확장 프로그램 로드로 추가하세요." : "Open the extension folder from Neko. In chrome://extensions enable Developer mode and choose Load unpacked.")};
 const update=${JSON.stringify(korean ? "기존 확장이 실행 중이에요. 브라우저 확장 프로그램 관리에서 Neko Agent를 새로고침한 뒤 여기서 다시 연결하세요." : "Reload Neko Agent in your browser’s extensions manager, then reconnect here.")};
-const busy=${JSON.stringify(korean ? "다른 탭이 연결 중이에요. 기존 공유를 중지한 뒤 다시 연결하세요." : "Another connection is active. Stop the previous share and try again.")};
+const busy=${JSON.stringify(korean ? "다른 탭의 연결 설정을 마친 뒤 다시 시도하세요." : "Finish pairing the other tab first, then retry.")};
 let port,keepAlive,seq=0,expectedSite=null;
-const calls=new Map();
+const calls=new Map(),reconnect=crypto.randomUUID();
+let restoring=false;
+function restorePort(){
+ if(ended||restoring)return;
+ restoring=true;
+ for(const resolve of calls.values())resolve({error:true});
+ post("/pause").catch(()=>{});
+ setTimeout(()=>{
+  if(ended||track?.readyState!=="live")return stop();
+  try{
+   const next=chrome.runtime.connect("bcaiilbiflfcaemfffajbbhcpjpifhec",{name:"neko-resume:"+reconnect});
+   port=next;
+   const timeout=setTimeout(stop,3000);
+   next.onDisconnect.addListener(()=>{
+    clearTimeout(timeout);
+    if(ended||port!==next)return;
+    if(restoring)stop();else restorePort();
+   });
+   next.onMessage.addListener(data=>{
+    if(ended||port!==next)return;
+    if(data.resumed){clearTimeout(timeout);restoring=false;return}
+    if(!restoring)calls.get(data.seq)?.(data.result);
+   });
+  }catch{stop()}
+ },250);
+}
 const verify=(task,epoch)=>new Promise((resolve,reject)=>{
+ if(restoring)return resolve(task?{error:true}:{paused:true});
  const id=++seq;
  const timer=setTimeout(()=>{calls.delete(id);reject(Error())},3000);
  calls.set(id,result=>{clearTimeout(timer);calls.delete(id);resolve(result)});
@@ -64,6 +90,7 @@ control.onclick=()=>{
  port.onDisconnect.addListener(()=>{
    const failure=chrome.runtime.lastError;
    if(port!==active)return;
+   if(ready&&track?.readyState==="live")return restorePort();
    if(ready)stop();else missing(failure&&expectedSite?install:update+" "+install);
  });
  port.onMessage.addListener(async data=>{
@@ -81,13 +108,13 @@ control.onclick=()=>{
  }else if(data.stream){
  if(!ready)return stop();
  clearInterval(keepAlive);
- const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:"tab",chromeMediaSourceId:data.stream,maxFrameRate:2}}});
+ const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:"tab",chromeMediaSourceId:data.stream,maxFrameRate:5}}});
  if(ended){stream.getTracks().forEach(t=>t.stop());return}
  try{await post("/control",undefined,data.origin);await display(stream,true)}finally{stream.getTracks().forEach(t=>t.stop())}
  }else calls.get(data.seq)?.(data.result)
  }catch{stop()}
  });
- port.postMessage({code:token.slice(0,6),site:expectedSite});
+ port.postMessage({code:token.slice(0,6),site:expectedSite,reconnect});
 };
 function missing(reason=install){
  if(ended)return;
@@ -101,10 +128,25 @@ function stop(){
  ended=true;clearInterval(keepAlive);track?.stop();try{port?.disconnect()}catch{}control.disabled=true;btn.disabled=true;msg.textContent="${labels[7]}";
  post("/stop").catch(()=>{});
 }
+async function watchLifetime(){
+ let failures=0;
+ while(!ended){
+  try{
+   const r=await fetch("/lifetime",{method:"POST",headers:{"X-Neko-Share":token},cache:"no-store"});
+   if(!r.ok)return stop();
+   failures=0;
+   await r.text();
+   return stop();
+  }catch{
+   if(++failures>5)return stop();
+   await new Promise(resolve=>setTimeout(resolve,150*2**failures));
+  }
+ }
+}
 window.addEventListener("pagehide",stop);
 post("/start").then(r=>r.text()).then(root=>{
  // A single response stays open until Neko stops the share, even before the first frame.
- fetch("/lifetime",{method:"POST",headers:{"X-Neko-Share":token},cache:"no-store"}).then(r=>r.text()).then(stop,stop);
+ void watchLifetime();
  if(root)expectedSite=new URL(root).origin;
  control.hidden=false;
  document.querySelector("#notice").hidden=false;
@@ -132,14 +174,16 @@ async function display(stream,connected){
  const video=document.createElement("video");video.muted=true;video.srcObject=stream;await video.play();
  const canvas=document.createElement("canvas"),ctx=canvas.getContext("2d");
  control.hidden=true;btn.disabled=false;btn.textContent="${labels[4]}";msg.textContent="${labels[6]}";
- let pausedAt=0;
+ let pausedAt=0,activeUntil=0,previous="",lastFull=0,failures=0;
  async function pause(){
-   if(!pausedAt){pausedAt=Date.now();await post("/pause")}
+   previous="";
+   if(!pausedAt){await post("/pause");pausedAt=Date.now()}
    if(Date.now()-pausedAt>60000)throw Error();
    await new Promise(resolve=>setTimeout(resolve,300));
  }
  while(!ended&&track.readyState==="live"){
- const before=connected?await verify(null):null;
+ try{
+ const before=connected?await verify(null).catch(()=>({paused:true})):null;
  if(connected&&(before?.paused||track.muted)){await pause();continue}
  if(connected&&!before?.ok)break;
  if(track.muted||!video.videoWidth||!video.videoHeight)break;
@@ -151,19 +195,34 @@ async function display(stream,connected){
  const frame=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
  if(ended||!frame)break;
  if(connected){
-   const after=await verify(null);
+   const after=await verify(null).catch(()=>null);
    if(!after?.ok||before.epoch!==after.epoch){await pause();continue}
    pausedAt=0;
  }
- const response=await post("/frame",frame);
+ // Only reuse pixels that were acknowledged for this document. Refresh
+ // the hit targets even when the image does not need to cross the bridge.
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await frame.arrayBuffer()))).join(".");
+ const signature=String(before?.epoch)+":"+digest;
+ const same=previous===signature && Date.now()-lastFull<4000;
+ if(ended)break;
+ const response=await post(same?"/same":"/frame",same?undefined:frame,undefined,before?.frameId);
+ if(!same)lastFull=Date.now();
+ previous=signature;
+ failures=0;
  if(connected){
   const job=await response.json();
   if(job && !ended && job.deadline>Date.now()){
-   const result=await verify(job.task,before.epoch);
-   await post("/result",JSON.stringify({id:job.id,result}));
+   activeUntil=Date.now()+3000;
+   const result=await verify(job.task,before.epoch).catch(()=>({error:true}));
+   if(!restoring && Date.now()<job.deadline)await post("/result",JSON.stringify({id:job.id,result}));
   }
  }
- await new Promise(resolve=>setTimeout(resolve,900));
+ await new Promise(resolve=>setTimeout(resolve,Date.now()<activeUntil?200:same?850:450));
+ }catch{
+   previous="";
+   if(ended||++failures>4)break;
+   await new Promise(resolve=>setTimeout(resolve,150*2**failures));
+ }
  }
  stop();
 
@@ -203,6 +262,8 @@ async function receive(req: IncomingMessage) {
 
 export interface Share {
   code: string;
+  revision?: string;
+  frameId?: string;
   browserName?: string;
   connectedSite?: string;
   control?: ReturnType<typeof chromeControl>;
@@ -282,6 +343,9 @@ export async function startChromeShare(
     if (req.url === "/lifetime") {
       if (lifetime) return reject();
       lifetime = res;
+      res.once("close", () => {
+        if (lifetime === res) lifetime = undefined;
+      });
       res.writeHead(200, { "Content-Type": "text/plain" });
       res.flushHeaders();
       return;
@@ -296,6 +360,7 @@ export async function startChromeShare(
     }
     if (req.url === "/pause" && share.control) {
       latest = undefined;
+      share.control.pause();
       clearTimeout(timer);
       timer = setTimeout(share.stop, 65000);
       res.end();
@@ -322,18 +387,34 @@ export async function startChromeShare(
       });
       return;
     }
+    receiveFrame(req, res, reject);
+  });
+  function receiveFrame(req: IncomingMessage, res: ServerResponse, reject: () => void) {
+    if (req.url === "/same") {
+      if (!latest || Date.now() - received >= 5000) return reject();
+      return publish(req, res);
+    }
     if (req.url !== "/frame" || req.headers["content-type"] !== "image/png") return reject();
     void receive(req)
       .then((frame) => {
         if (!frame || shares.get(guest) !== share) return reject();
         latest = frame;
-        received = Date.now();
-        clearTimeout(timer);
-        timer = setTimeout(share.stop, 15000);
-        return res.end(share.control ? JSON.stringify(share.control.take() ?? null) : undefined);
+        share.revision = randomBytes(12).toString("hex");
+        return publish(req, res);
       })
       .catch(reject);
-  });
+  }
+  function publish(req: IncomingMessage, res: ServerResponse) {
+    const marker = req.headers["x-neko-frame"];
+    share.frameId =
+      share.control && typeof marker === "string" && /^[a-f0-9-]{36}$/.test(marker)
+        ? marker
+        : undefined;
+    received = Date.now();
+    clearTimeout(timer);
+    timer = setTimeout(share.stop, 15000);
+    return res.end(share.control ? JSON.stringify(share.control.take() ?? null) : undefined);
+  }
   const share: Share = {
     code: key.slice(0, 6),
     frame: () => (Date.now() - received < 5000 ? latest : undefined),

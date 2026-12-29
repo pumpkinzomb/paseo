@@ -1,5 +1,6 @@
 import { readPublicPage } from "./public-page.js";
-import { describe, expect, test } from "vitest";
+import * as reader from "./public-page.js";
+import { describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import type { BrowserToolsExecuteInput } from "./broker.js";
 import type { BrowserToolsResponsePayload } from "./errors.js";
@@ -92,6 +93,31 @@ class BrowserToolHarness {
     return tool;
   }
 }
+
+test("routes by work purpose without opening visible tabs for private work", async () => {
+  const h = new BrowserToolHarness(undefined, "agent-1", true);
+  h.broker.setResponse(newTabPayload());
+  const url = "https://example.com/";
+  await h.execute("browser_new_tab", { purpose: "interactive", url });
+  await h.execute("browser_new_tab", { purpose: "together", url });
+  await h.execute("browser_new_tab", { purpose: "together", url: "http://localhost:8787/" });
+  await h.execute("browser_new_tab", { purpose: "together", previewAddress: "@mini:8787" });
+  expect(h.broker.calls[0]).toMatchObject({
+    agentBrowserIsolation: true,
+    command: { args: { url } },
+  });
+  expect(h.broker.calls[1]?.command.args).toEqual({ chromeSite: url });
+  expect(h.broker.calls[2]?.command.args).toEqual({ url: "http://localhost:8787/" });
+  expect(h.broker.calls[3]?.command.args).toEqual({ previewAddress: "@mini:8787" });
+  for (const input of [
+    { purpose: "research", url: "http://localhost/" },
+    { purpose: "interactive", previewAddress: "@mini:8787" },
+    { purpose: "research", url, profile: "chrome" },
+  ]) {
+    expect((await h.execute("browser_new_tab", input)).isError).toBe(true);
+  }
+  expect(h.broker.calls).toHaveLength(4);
+});
 
 test("external Chrome requests use a shared picker and send only the site origin", async () => {
   const h = new BrowserToolHarness(undefined, "agent-1", true);
@@ -983,12 +1009,40 @@ describe("registerBrowserTools", () => {
     expect(h.broker.calls[0]?.agentBrowserIsolation).toBe(true);
     await h.execute("browser_new_tab", { url: "https://example.com", profile: "agent" });
     expect(h.broker.calls[1]?.agentBrowserIsolation).toBe(true);
-    const denied = await h.execute("browser_snapshot", {
-      browserId: "agent-browser-" + BROWSER_ID,
-      showBeside: true,
+    const browserId = "agent-browser-" + BROWSER_ID;
+    await h.execute("browser_snapshot", { browserId, showBeside: true });
+    expect(h.broker.calls[2]).toMatchObject({
+      agentBrowserIsolation: true,
+      agentId: "agent-1",
+      command: { command: "snapshot", args: { browserId, showBeside: true } },
     });
-    expect(denied.structuredContent).toMatchObject({ ok: false, shownBeside: false });
-    expect(h.broker.calls).toHaveLength(2);
+    expect(h.broker.calls).toHaveLength(3);
+  });
+  test("reads an explicitly shown agent tab through its own profile", async () => {
+    const h = new BrowserToolHarness(undefined, "agent-1", true);
+    const browserId = "agent-browser-" + BROWSER_ID;
+    h.broker.execute = async (input) => {
+      h.broker.calls.push(input);
+      if (input.command.command === "snapshot") {
+        const read = snapshotPayload();
+        if (read.result.command === "snapshot")
+          Object.assign(read.result, { browserId, shownBeside: true });
+        return read;
+      }
+      const payload = listTabsPayload();
+      if (payload.result.command === "list_tabs")
+        Object.assign(payload.result.tabs[0]!, {
+          browserId,
+          shownBeside: Boolean(input.agentBrowserIsolation),
+        });
+      return payload;
+    };
+    const response = await h.execute("browser_snapshot", { browserId: "beside" });
+    expect(JSON.stringify(response.content)).toContain("browserId=" + browserId);
+    expect(h.broker.calls[2]).toMatchObject({
+      agentBrowserIsolation: true,
+      command: { command: "snapshot", args: { browserId } },
+    });
   });
   test("reads the visible shared tab in one model call without moving it", async () => {
     const h = new BrowserToolHarness(undefined, "agent-1", true);
@@ -1413,4 +1467,50 @@ describe("background public reading", () => {
       expect(calls[2]?.command.args).toEqual({ browserId });
     },
   );
+});
+
+test("reveals the exact isolated reading only to its originating agent without a second request", async () => {
+  const extract = vi
+    .spyOn(reader, "readPublicPage")
+    .mockResolvedValue({ engine: "obscura", text: "<b>원문</b>", truncated: false });
+  try {
+    const h = new BrowserToolHarness(undefined, "agent-1", true);
+    const read = await h.execute("browser_read_page", { url: "https://example.org/path" });
+    const { readId } = read.structuredContent as { readId: string };
+    const foreign = new BrowserToolHarness(
+      { id: "other", cwd: "/repo", workspaceId: "wks_workspace_a" },
+      "other",
+      true,
+    );
+    expect((await foreign.execute("browser_read_page", { readId, showBeside: true })).isError).toBe(
+      true,
+    );
+    expect(foreign.broker.calls).toHaveLength(0);
+    h.broker.setResponse(newTabPayload());
+    await h.execute("browser_read_page", { readId, showBeside: true });
+    expect(h.broker.calls[0]).toMatchObject({
+      agentBrowserIsolation: true,
+      command: { args: { reading: { id: readId, text: "<b>원문</b>", engine: "obscura" } } },
+    });
+    const next = { readId, purpose: "interactive" };
+    expect((await foreign.execute("browser_new_tab", next)).isError).toBe(true);
+    for (const extra of [
+      { url: "https://wrong.org/" },
+      { purpose: "together" },
+      { profile: "shared" },
+      { browserHostId: "other" },
+    ]) {
+      expect((await h.execute("browser_new_tab", { ...next, ...extra })).isError).toBe(true);
+    }
+    expect(foreign.broker.calls).toHaveLength(0);
+    await h.execute("browser_new_tab", next);
+    expect(h.broker.calls).toHaveLength(2);
+    expect(h.broker.calls[1]).toMatchObject({
+      agentBrowserIsolation: true,
+      command: { command: "new_tab", args: { url: "https://example.org/path" } },
+    });
+    expect(extract).toHaveBeenCalledOnce();
+  } finally {
+    extract.mockRestore();
+  }
 });

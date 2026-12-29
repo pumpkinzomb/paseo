@@ -1,8 +1,10 @@
+import { MirrorCrop } from "./mirror-crop.electron";
+import { mirrorShortcut, mirrorPoint } from "./mirror-input";
 import Bookmark from "lucide-react-native/icons/bookmark";
 import ScreenShare from "lucide-react-native/icons/screen-share";
 import ScreenShareOff from "lucide-react-native/icons/screen-share-off";
 import { useChromeReconnect } from "./use-chrome-reconnect";
-import { externalSiteHome, savedSiteRoots } from "./external-site";
+import { externalSiteHome, savedSiteRoots, exactChromeHome, takeChromeHome } from "./external-site";
 import { openExternalUrl } from "@/utils/open-external-url";
 import ExternalLink from "lucide-react-native/icons/external-link";
 import { resolveExplicitHostAddress } from "@/desktop/browser/explicit-host-address";
@@ -42,6 +44,8 @@ import ChevronDown from "lucide-react-native/icons/chevron-down";
 import Maximize from "lucide-react-native/icons/maximize";
 import Monitor from "lucide-react-native/icons/monitor";
 import MousePointer2 from "lucide-react-native/icons/mouse-pointer-2";
+import type { ChromePanelReply } from "@/desktop/host";
+import SearchIcon from "lucide-react-native/icons/search";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
 import Smartphone from "lucide-react-native/icons/smartphone";
 import Tablet from "lucide-react-native/icons/tablet";
@@ -1021,6 +1025,7 @@ export function BrowserPane({
       : undefined;
   const [mirror, setMirror] = useState<{
     id: string;
+    frameId?: string;
     browserName?: string;
     connectedSite?: string;
     controlled?: boolean;
@@ -1053,6 +1058,157 @@ export function BrowserPane({
     void chromeTab?.(browserId, "extension");
   }, [browserId, chromeTab]);
   const sharing = Boolean(chromeTab && mirror?.id === browserId);
+  const panelActive = useRetainedPanelActive();
+  const panelInput =
+    sharing && panelActive && mirror?.controlled && mirror.frameId
+      ? getDesktopHost()?.browser?.chromePanelInput
+      : undefined;
+  type Field = Extract<ChromePanelReply, object> & { tab: string };
+  const [editor, setEditor] = useState<Field | null>(null);
+  const [searching, setSearching] = useState(false);
+  const inputPending = useRef(false);
+  const panelImage = useRef<HTMLImageElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const acceptEditor = useCallback(
+    (result: ChromePanelReply) => {
+      if (typeof result === "string")
+        setEditor({ tab: browserId, id: result, text: "", button: false, multiline: false });
+      else if (result && typeof result === "object") setEditor({ tab: browserId, ...result });
+      else setEditor(null);
+    },
+    [browserId],
+  );
+  useEffect(() => {
+    if (!panelInput || (editor && editor.tab !== browserId)) {
+      setEditor(null);
+      setSearching(false);
+    }
+  }, [panelInput, editor, browserId]);
+  useEffect(() => {
+    if (searching) searchRef.current?.focus();
+    else if (editor?.button) panelImage.current?.focus();
+    else if (editor) inputRef.current?.focus();
+  }, [searching, editor]);
+  const dismissField = useCallback(() => {
+    setSearching(false);
+    if (!searching) setEditor(null);
+    if (searching && editor) return false;
+    panelImage.current?.focus();
+    return true;
+  }, [searching, editor]);
+  const panelCommand = useCallback(
+    (key: string) => {
+      if (!panelInput || !mirror?.frameId || inputPending.current) return;
+      if (key === "search") {
+        setSearching(true);
+        searchRef.current?.select();
+        return;
+      }
+      const find = ["find", "previous"].includes(key);
+      const value = find ? searchRef.current?.value : inputRef.current?.value;
+      if (find && !value) return;
+      if (key === "escape" && !dismissField()) return;
+      if (key === "enter" && !editor) return;
+      const version = generation.current;
+      const send = getDesktopHost()?.browser?.chromePanelKey;
+      if (!send) return;
+      inputPending.current = true;
+      const editing = ["enter", "nextField", "previousField"].includes(key);
+      const frameId = mirror.frameId;
+      const deliver = () =>
+        key === "up" || key === "down"
+          ? panelInput(browserId, {
+              frameId,
+              x: 0.5,
+              y: 0.5,
+              deltaY: key === "up" ? -120 : 120,
+            })
+          : send(browserId, {
+              frameId,
+              key,
+              ref: editing ? editor?.id : undefined,
+              value: editing || find ? value : undefined,
+            });
+      void deliver()
+        .catch(() => false)
+        .then((result) => {
+          if (version === generation.current) {
+            if (!result && find)
+              toastRef.current.error(t("workspace.browser.controls.chromeNoMatch"));
+            if (!result && editing)
+              toastRef.current.error(t("workspace.browser.controls.chromeEditFailed"));
+            if (editing || key === "reload") {
+              acceptEditor(result);
+              if (!result || result === true) panelImage.current?.focus();
+            }
+          }
+          return undefined;
+        })
+        .finally(() => {
+          inputPending.current = false;
+        });
+    },
+    [panelInput, mirror?.frameId, dismissField, editor, browserId, acceptEditor, t],
+  );
+  const toggleFind = useCallback(
+    () => panelCommand(searching ? "escape" : "search"),
+    [panelCommand, searching],
+  );
+  const reloadChrome = useCallback(() => panelCommand("reload"), [panelCommand]);
+  const panelKeyboard = useCallback(
+    (event: React.KeyboardEvent<HTMLElement>) => {
+      if (!event.nativeEvent.isTrusted || !panelInput) return;
+      const key = mirrorShortcut(event.nativeEvent, keyboardMode(searching, editor));
+      if (!key) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat || key === "up" || key === "down") panelCommand(key);
+    },
+    [panelInput, searching, editor, panelCommand],
+  );
+  function keyboardMode(finding: boolean, field: Field | null) {
+    if (finding) return "search";
+    if (!field || field.button) return "page";
+    return field.multiline ? "multi" : "edit";
+  }
+  function sendPanelInput(event: React.MouseEvent<HTMLImageElement>, deltaY?: number) {
+    if (!panelInput || !mirror?.frameId || !event.nativeEvent.isTrusted || inputPending.current)
+      return;
+    const image = event.currentTarget;
+    if (!image.complete || image.currentSrc !== mirror.image) return;
+    const point = mirrorPoint(
+      image.getBoundingClientRect(),
+      image.naturalWidth,
+      image.naturalHeight,
+      event.clientX,
+      event.clientY,
+    );
+    if (!point) return;
+    inputPending.current = true;
+    const version = generation.current;
+    if (deltaY === undefined) {
+      setEditor(null);
+      setSearching(false);
+      image.focus();
+      onFocusPane?.();
+    }
+    void panelInput(browserId, { frameId: mirror.frameId, ...point, deltaY })
+      .then((result) => {
+        if (deltaY === undefined && version === generation.current) acceptEditor(result);
+        return undefined;
+      })
+      .catch(() => false)
+      .finally(() => {
+        inputPending.current = false;
+      });
+  }
+  const [crop, setCrop] = useState<{
+    mode: "annotate" | "screenshot";
+    image: string;
+    site: string;
+    id: string;
+  } | null>(null);
   const generation = useRef(0);
   useEffect(() => {
     if (!chromeTab) return;
@@ -1063,33 +1219,52 @@ export function BrowserPane({
     };
   }, [browserId, chromeTab]);
   useEffect(() => {
-    if (!sharing || !chromeTab) return;
+    if (!sharing || !chromeTab || !panelActive) return;
     let done = false;
     let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    let revision: string | undefined;
+    let pixels: string | null = null;
     const read = async () => {
-      const result = await chromeTab(browserId, "read").catch(() => null);
+      const result = await chromeTab(browserId, "read", revision).catch(() => undefined);
       if (done) return;
+      if (result === undefined && ++failures <= 5) {
+        setMirror({ id: browserId, image: null });
+        timer = setTimeout(() => void read(), Math.min(4000, 250 * 2 ** failures));
+        return;
+      }
+      failures = 0;
       if (!result) {
         setMirror(null);
         return;
       }
+      if (!result.unchanged) pixels = result.image;
+      revision = result.revision;
       setMirror({
         id: browserId,
         browserName: result.browserName,
+        frameId: result.frameId,
         connectedSite: result.connectedSite,
         controlled: result.controlled,
         code: result.code,
-        image: result.image,
+        image: pixels,
       });
-      timer = setTimeout(() => void read(), 1000);
+      timer = setTimeout(() => void read(), result.controlled ? 200 : 600);
     };
     void read();
     return () => {
       done = true;
       clearTimeout(timer);
     };
-  }, [sharing, browserId, chromeTab]);
-  const isPresented = useRetainedPanelActive() && !sharing;
+  }, [sharing, browserId, chromeTab, panelActive]);
+  useEffect(() => {
+    if (!panelActive || !sharing || !panelInput || crop) {
+      generation.current++;
+      setEditor(null);
+      setSearching(false);
+    }
+  }, [panelActive, sharing, panelInput, crop]);
+  const isPresented = panelActive && !sharing;
   const isPresentedRef = useRef(isPresented);
   isPresentedRef.current = isPresented;
   const webviewRef = useRef<ElectronWebview | null>(null);
@@ -1138,6 +1313,23 @@ export function BrowserPane({
   const subtitleStyle = useMemo(
     () => [styles.unavailableSubtitle, { color: theme.colors.foregroundMuted }],
     [theme.colors.foregroundMuted],
+  );
+  const fieldStyle = useMemo<React.CSSProperties>(
+    () => ({
+      flex: 1,
+      minWidth: 0,
+      resize: "none",
+      border: 0,
+      borderRadius: 6,
+      padding: "5px 8px",
+      font: "inherit",
+      fontSize: 13,
+      lineHeight: "17px",
+      backgroundColor: theme.colors.surface0,
+      color: theme.colors.foreground,
+      outlineColor: theme.colors.accent,
+    }),
+    [theme.colors.surface0, theme.colors.foreground, theme.colors.accent],
   );
   const urlInputStyle = useMemo(
     () => [
@@ -1559,7 +1751,7 @@ export function BrowserPane({
   }, [browser?.isLoading, browserId, updateBrowser]);
 
   useEffect(() => {
-    if (!isElectronRuntime() || !isInteractive) {
+    if (!isElectronRuntime() || !isInteractive || sharing) {
       return;
     }
 
@@ -1583,7 +1775,7 @@ export function BrowserPane({
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [focusUrlBar, handleRefresh, isInteractive]);
+  }, [focusUrlBar, handleRefresh, isInteractive, sharing]);
 
   useEffect(() => {
     if (!isElectronRuntime()) {
@@ -1614,10 +1806,127 @@ export function BrowserPane({
     };
   }, [focusUrlBar, isInteractive]);
 
-  const handleSubmitUrlBar = useCallback(() => {
-    navigate(urlInputRef.current?.getText() ?? "");
-  }, [navigate]);
+  const changeShare = useCallback(
+    async (target?: string, savedSite?: string) => {
+      if (!chromeTab) return;
+      const version = ++generation.current;
+      const result = await chromeTab(
+        browserId,
+        sharing ? "stop" : "start",
+        target,
+        savedSite,
+      ).catch(() => null);
+      if (generation.current !== version) return;
+      if (!sharing && !result) toastRef.current.error(t("workspace.linkActions.openFailed"));
+      setMirror(
+        result
+          ? {
+              id: browserId,
+              browserName: result.browserName,
+              controlled: result.controlled,
+              code: result.code,
+              image: result.image,
+            }
+          : null,
+      );
+    },
+    [chromeTab, browserId, sharing, t],
+  );
+  const currentPageUrl = browser?.url ?? null;
+  useEffect(() => {
+    if (!chromeTab || !panelActive || sharing) return;
+    const webview = webviewRef.current;
+    if (!webview) return;
+    const start = () => {
+      if (!webview.isConnected || !webview.dataset.registeredPartition) return;
+      const site = takeChromeHome(browserId);
+      if (site) void changeShare("Chrome", site);
+    };
+    webview.addEventListener("paseo-profile-registered", start);
+    start();
+    return () => webview.removeEventListener("paseo-profile-registered", start);
+  }, [browserId, activePartition, chromeTab, changeShare, panelActive, sharing]);
 
+  const handleSubmitUrlBar = useCallback(() => {
+    const raw = urlInputRef.current?.getText()?.trim();
+    if (!raw) return;
+    const url = normalizeWorkspaceBrowserUrl(raw);
+    const root = exactChromeHome(url);
+    // Only an explicit address submission can start a new Chrome connection.
+    // Preserve full URLs, local service paths and the partition of existing work.
+    if (
+      chromeTab &&
+      !sharing &&
+      root &&
+      (browserRef.current?.url === "about:blank" || !browserRef.current?.url)
+    ) {
+      void changeShare("Chrome", root);
+      return;
+    }
+    navigate(raw);
+  }, [navigate, chromeTab, sharing, changeShare]);
+
+  useEffect(() => {
+    if (!crop) return;
+    if (
+      !sharing ||
+      crop.id !== browserId ||
+      !panelActive ||
+      !mirror?.image ||
+      crop.site !== mirror.connectedSite
+    ) {
+      setCrop(null);
+      return;
+    }
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCrop(null);
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [crop, browserId, sharing, panelActive, mirror?.connectedSite, mirror?.image]);
+  const finishCrop = useCallback(
+    (dataUrl: string, rect: BrowserElementSelection["boundingRect"]) => {
+      if (!crop) return;
+      setCrop(null);
+      const version = generation.current;
+      const save = async () => {
+        if (crop.mode === "screenshot") {
+          const ok = await getDesktopHost()?.browser?.copyElement?.({
+            text: crop.site,
+            imageDataUrl: dataUrl,
+          });
+          if (!ok) throw Error("Copy failed");
+          toastRef.current?.show(t("workspace.browser.controls.screenshotCopied"), {
+            variant: "success",
+          });
+          return;
+        }
+        const screenshot = await persistAttachmentFromDataUrl({
+          dataUrl,
+          mimeType: "image/png",
+          fileName: "chrome-region.png",
+        });
+        if (generation.current !== version || browserIdRef.current !== browserId) return;
+        pendingScreenshotRef.current = screenshot;
+        setPendingSelection({
+          url: crop.site,
+          selector: "viewport region (" + rect.x + ", " + rect.y + ")",
+          tag: "region",
+          text: "",
+          outerHTML: "",
+          computedStyles: {},
+          boundingRect: rect,
+          reactSource: null,
+          parentChain: [],
+          children: [],
+        });
+      };
+      void save().catch(() =>
+        toastRef.current.error(t("workspace.browser.controls.screenshotFailed")),
+      );
+    },
+    [browserId, crop, t],
+  );
   const addElementAttachment = useCallback(
     (
       selection: BrowserElementSelection,
@@ -1813,33 +2122,6 @@ export function BrowserPane({
     setSelectorMode(null);
   }, []);
 
-  const changeShare = useCallback(
-    async (target?: string, savedSite?: string) => {
-      if (!chromeTab) return;
-      const version = ++generation.current;
-      const result = await chromeTab(
-        browserId,
-        sharing ? "stop" : "start",
-        target,
-        savedSite,
-      ).catch(() => null);
-      if (generation.current !== version) return;
-      if (!sharing && !result) toastRef.current.error(t("workspace.linkActions.openFailed"));
-      setMirror(
-        result
-          ? {
-              id: browserId,
-              browserName: result.browserName,
-              controlled: result.controlled,
-              code: result.code,
-              image: result.image,
-            }
-          : null,
-      );
-    },
-    [chromeTab, browserId, sharing, t],
-  );
-  const currentPageUrl = browser?.url ?? null;
   const siteHome = isAgentBrowser || explicitHost ? null : externalSiteHome(currentPageUrl);
   const reconnect = useChromeReconnect(
     profileSlug,
@@ -1854,6 +2136,24 @@ export function BrowserPane({
   const savedKey = "neko.browser.shortcuts." + profileSlug;
   const activeRoot =
     sharing && mirror?.image && mirror.controlled ? mirror.connectedSite : undefined;
+  const toggleAnnotationCrop = useCallback(() => {
+    if (activeRoot && mirror?.image)
+      setCrop((current) =>
+        current?.mode === "annotate"
+          ? null
+          : { mode: "annotate", image: mirror.image!, site: activeRoot, id: browserId },
+      );
+  }, [activeRoot, mirror?.image, browserId]);
+  const toggleCopyCrop = useCallback(() => {
+    if (activeRoot && mirror?.image)
+      setCrop((current) =>
+        current?.mode === "screenshot"
+          ? null
+          : { mode: "screenshot", image: mirror.image!, site: activeRoot, id: browserId },
+      );
+  }, [activeRoot, mirror?.image, browserId]);
+  const cropping = crop && crop.id === browserId && activeRoot === crop.site;
+
   const [pinnedSite, setPinnedSite] = useState<string | null>(null);
   useEffect(() => {
     try {
@@ -2103,9 +2403,81 @@ export function BrowserPane({
       <View style={styles.chromeRow}>
         {sharing ? (
           <>
-            <Text numberOfLines={1} style={styles.chromeMirrorTitle}>
-              {t(chromeLabel).replace("Chrome", mirror?.browserName ?? "Chrome")}
-            </Text>
+            {searching && panelInput && (
+              <View style={styles.urlBarWrap}>
+                <input
+                  ref={searchRef}
+                  type="search"
+                  maxLength={512}
+                  placeholder={t("workspace.browser.controls.chromeFind")}
+                  aria-label={t("workspace.browser.controls.chromeFind")}
+                  style={fieldStyle}
+                  onKeyDown={panelKeyboard}
+                />
+              </View>
+            )}
+            {editor && !editor.button && editor.tab === browserId && panelInput && (
+              <textarea
+                key={editor.id}
+                hidden={searching}
+                ref={inputRef}
+                rows={1}
+                style={fieldStyle}
+                maxLength={32000}
+                defaultValue={editor.text}
+                placeholder={t("workspace.browser.controls.chromeEdit")}
+                aria-label={t("workspace.browser.controls.chromeEdit")}
+                onKeyDown={panelKeyboard}
+              />
+            )}
+            {!searching && (!editor || editor.button) && (
+              <Text numberOfLines={1} style={styles.chromeMirrorTitle}>
+                {t(chromeLabel).replace("Chrome", mirror?.browserName ?? "Chrome")}
+              </Text>
+            )}
+            {panelInput && !cropping && (
+              <>
+                <ToolbarButton
+                  label={t("workspace.browser.controls.chromeFind")}
+                  onPress={toggleFind}
+                  style={baseIconButtonStyle}
+                >
+                  <SearchIcon size={16} color={theme.colors.foregroundMuted} />
+                </ToolbarButton>
+                <ToolbarButton
+                  label={t("workspace.browser.controls.refresh")}
+                  onPress={reloadChrome}
+                  style={baseIconButtonStyle}
+                >
+                  <RotateCw size={16} color={theme.colors.foregroundMuted} />
+                </ToolbarButton>
+              </>
+            )}
+            {activeRoot &&
+              mirror?.image &&
+              (["annotate", "screenshot"] as const).map((mode) => {
+                const Icon = mode === "annotate" ? MousePointer2 : Camera;
+                const active = crop?.mode === mode;
+                const label =
+                  mode === "annotate"
+                    ? t("workspace.browser.controls.annotateElement")
+                    : t("workspace.browser.controls.screenshotElement");
+                return (
+                  <ToolbarButton
+                    key={mode}
+                    active={active}
+                    disabled={mode === "annotate" && !workspaceAttachmentScopeKey}
+                    label={active ? t("workspace.browser.controls.cancelSelector") : label}
+                    onPress={mode === "annotate" ? toggleAnnotationCrop : toggleCopyCrop}
+                    style={baseIconButtonStyle}
+                  >
+                    <Icon
+                      size={16}
+                      color={active ? theme.colors.accent : theme.colors.foregroundMuted}
+                    />
+                  </ToolbarButton>
+                );
+              })}
             {activeRoot ? (
               <ToolbarButton
                 label={t(
@@ -2309,34 +2681,62 @@ export function BrowserPane({
             })}
             {sharing && (
               <View style={styles.chromeMirror}>
-                {mirror?.image ? (
-                  createElement("img", {
-                    src: mirror.image,
-                    alt: t(
-                      mirror?.controlled
-                        ? "workspace.browser.controls.chromeConnected"
-                        : "workspace.browser.controls.chromeView",
-                    ),
-                    style: { objectFit: "contain", height: "100%", width: "100%" },
-                  })
-                ) : (
-                  <View style={styles.chromeWait}>
-                    <Text style={subtitleStyle}>
-                      {t("workspace.browser.controls.chromeWaiting").replace(
-                        "Chrome",
-                        mirror?.browserName ?? "Chrome",
-                      )}
-                    </Text>
-                    {mirror?.code && (
-                      <Text style={styles.chromeCode}>Neko Agent · {mirror.code}</Text>
-                    )}
-                    <Pressable accessibilityRole="button" onPress={showExtension}>
-                      <Text style={styles.chromeLink}>
-                        {t("workspace.browser.controls.chromeFolder")}
-                      </Text>
-                    </Pressable>
-                  </View>
+                {crop && cropping && (
+                  <MirrorCrop
+                    key={crop.mode}
+                    image={crop.image}
+                    color={theme.colors.accent}
+                    alt={t(chromeLabel)}
+                    onCrop={finishCrop}
+                  />
                 )}
+                {!cropping &&
+                  (mirror?.image ? (
+                    createElement("img", {
+                      ref: panelImage,
+                      tabIndex: panelInput ? 0 : undefined,
+                      onKeyDown: panelKeyboard,
+                      src: mirror.image,
+                      draggable: false,
+                      onClick: panelInput
+                        ? (e: React.MouseEvent<HTMLImageElement>) => sendPanelInput(e)
+                        : undefined,
+                      onWheel: panelInput
+                        ? (e: React.WheelEvent<HTMLImageElement>) => {
+                            if (e.ctrlKey || !e.deltaY) return;
+                            e.stopPropagation();
+                            const magnitude = Math.min(
+                              1200,
+                              Math.max(100, Math.abs(e.deltaY) * (e.deltaMode ? 40 : 1)),
+                            );
+                            sendPanelInput(e, Math.sign(e.deltaY) * magnitude);
+                          }
+                        : undefined,
+                      alt: t(
+                        mirror?.controlled
+                          ? "workspace.browser.controls.chromeConnected"
+                          : "workspace.browser.controls.chromeView",
+                      ),
+                      style: { objectFit: "contain", height: "100%", width: "100%" },
+                    })
+                  ) : (
+                    <View style={styles.chromeWait}>
+                      <Text style={subtitleStyle}>
+                        {t("workspace.browser.controls.chromeWaiting").replace(
+                          "Chrome",
+                          mirror?.browserName ?? "Chrome",
+                        )}
+                      </Text>
+                      {mirror?.code && (
+                        <Text style={styles.chromeCode}>Neko Agent · {mirror.code}</Text>
+                      )}
+                      <Pressable accessibilityRole="button" onPress={showExtension}>
+                        <Text style={styles.chromeLink}>
+                          {t("workspace.browser.controls.chromeFolder")}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ))}
               </View>
             )}
             {pendingSelection ? (

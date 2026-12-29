@@ -34,6 +34,17 @@ export function browserIsBeside(workspaceKey: string, browserId: string) {
 
 export function showBrowserBeside(workspaceKey: string, browserId: string) {
   if (isAgentBrowserId(browserId) || getBrowserRecord(browserId)?.agentScopeKey) return false;
+  return placeBeside(workspaceKey, browserId);
+}
+
+// Only the automation handler can reveal an already running, scope-checked agent guest.
+export function showAgentGuestBeside(workspaceKey: string, browserId: string, scopeKey: string) {
+  if (!isAgentBrowserId(browserId) || getBrowserRecord(browserId)?.agentScopeKey !== scopeKey)
+    return false;
+  return placeBeside(workspaceKey, browserId);
+}
+
+function placeBeside(workspaceKey: string, browserId: string) {
   const store = useWorkspaceLayoutStore.getState();
   if (store.layoutMode !== "split-panes") return false;
   const existing = store

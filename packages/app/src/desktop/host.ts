@@ -265,13 +265,25 @@ export interface DesktopBrowserProxyTicketRequestEvent {
 export interface DesktopBrowserBridge {
   onChromeStarted?: (callback: (id: string) => void) => () => void;
   tabBrowsers?: () => Promise<string[]>;
+  chromePanelKey?: (
+    id: string,
+    target: { frameId: string; key: string; ref?: string; value?: string },
+  ) => Promise<ChromePanelReply>;
+  chromePanelText?: (id: string, editor: string, value: string) => Promise<boolean | null>;
+  chromePanelInput?: (
+    id: string,
+    point: { frameId: string; x: number; y: number; deltaY?: number },
+  ) => Promise<ChromePanelReply>;
   chromeTab?: (
     id: string,
     action: "start" | "stop" | "read" | "extension",
     target?: string,
     savedSite?: string,
   ) => Promise<{
+    revision?: string;
+    unchanged?: boolean;
     browserName?: string;
+    frameId?: string;
     connectedSite?: string;
     controlled?: boolean;
     code?: string;
@@ -486,3 +498,9 @@ type CalendarChange =
       | { action: "create" }
       | { action: "update"; version: string }
     ));
+
+export type ChromePanelReply =
+  | boolean
+  | string
+  | null
+  | { id: string; text: string; multiline: boolean; button: boolean };

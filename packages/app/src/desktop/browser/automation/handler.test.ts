@@ -281,9 +281,10 @@ function currentBrowserTabs() {
 function newTabResultFrom(
   payload: BrowserAutomationResponsePayload,
   expectedUrl = "https://example.com",
+  requestId = "req-new",
 ) {
   expect(payload).toMatchObject({
-    requestId: "req-new",
+    requestId,
     ok: true,
     result: { command: "new_tab", workspaceId: "wks_workspace_a", url: expectedUrl },
   });
@@ -675,6 +676,101 @@ describe("mountBrowserAutomationHandler", () => {
     expect(workspaceBrowserTabs(workspaceKey, browserId)).toHaveLength(1);
     expect(browser.resident.ensuredWebviews).toHaveLength(1);
     browser.unmount();
+  });
+
+  test("reveals one text panel without creating a live webview", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    const workspaceKey = buildWorkspaceTabPersistenceKey({
+      serverId: "server-1",
+      workspaceId: "wks_workspace_a",
+    })!;
+    const store = useWorkspaceLayoutStore.getState();
+    store.openTab({ workspaceKey, target: { kind: "draft", draftId: "chat" }, intent: "reveal" });
+    browser.mount({ serverId: "server-1" });
+
+    const reading = {
+      id: crypto.randomUUID(),
+      origin: "https://example.org/",
+      text: "원문",
+      truncated: false,
+      engine: "obscura" as const,
+    };
+    let first = "";
+    for (const index of [0, 1]) {
+      const requestId = crypto.randomUUID();
+      browser.receive({
+        ...browserNewTabRequest(),
+        requestId,
+        agentBrowserIsolation: true,
+        command: { command: "new_tab", args: { reading } },
+      });
+      await vi.waitFor(() => expect(browser.client.sentResponses).toHaveLength(index + 1));
+      const payload = browser.client.payloadAt(index);
+      expect(payload).toMatchObject({ ok: true, result: { shownBeside: true } });
+      const { browserId } = newTabResultFrom(payload, reading.origin, requestId);
+      if (index === 0) first = browserId;
+      expect(browserId).toBe(first);
+      expect(workspaceBrowserTabs(workspaceKey, browserId)).toHaveLength(1);
+    }
+    expect(browser.resident.ensuredWebviews).toHaveLength(0);
+  });
+  test("explicit reveal reuses a live agent tab and keeps its scope", async () => {
+    const browser = new BrowserAutomationHandlerHarness();
+    const workspaceKey = buildWorkspaceTabPersistenceKey({
+      serverId: "server-1",
+      workspaceId: "wks_workspace_a",
+    })!;
+    const store = useWorkspaceLayoutStore.getState();
+    store.openTab({ workspaceKey, target: { kind: "draft", draftId: "chat" }, intent: "reveal" });
+    browser.mount({ serverId: "server-1" });
+    const url = "https://console.cloud.google.com/projectselector2/home/dashboard";
+    browser.receive({ ...browserNewTabRequest({ url }), agentBrowserIsolation: true });
+    await vi.waitFor(() => expect(browser.client.sentResponses).toHaveLength(1));
+    const { browserId } = newTabResultFrom(browser.client.payloadAt(0), url);
+    expect(workspaceBrowserTabs(workspaceKey, browserId)).toHaveLength(0);
+    browser.browser.response = {
+      requestId: "snap",
+      ok: true,
+      result: {
+        command: "snapshot",
+        browserId,
+        title: "Sign in",
+        url: "https://accounts.google.com/",
+        format: "aria-yaml",
+        snapshot: "",
+        truncated: false,
+        stats: { nodeCount: 0, refCount: 0, textLength: 0 },
+      },
+    };
+    const live = vi.spyOn(resident, "getResidentBrowserWebview").mockReturnValue(null);
+    try {
+      for (const [index, agentId, showBeside, shown] of [
+        [1, "agent-1", true, false],
+        [2, "other", true, false],
+        [3, "agent-1", false, false],
+        [4, "agent-1", true, true],
+        [5, "agent-1", true, true],
+      ] as const) {
+        if (index === 2) live.mockReturnValue({ isConnected: true } as HTMLElement);
+        browser.receive({
+          ...browserNewTabRequest(),
+          agentId,
+          agentBrowserIsolation: true,
+          requestId: "snap-" + index,
+          command: { command: "snapshot", args: { browserId, showBeside } },
+        });
+        await vi.waitFor(() => expect(browser.client.sentResponses).toHaveLength(index + 1));
+        expect(browser.client.payloadAt(index)).toMatchObject(
+          agentId === "other" ? { ok: false } : { ok: true, result: { shownBeside: shown } },
+        );
+        expect(workspaceBrowserTabs(workspaceKey, browserId)).toHaveLength(shown ? 1 : 0);
+      }
+      expect(browser.resident.ensuredWebviews).toHaveLength(1);
+      expect(useBrowserStore.getState().browsersById[browserId]?.agentScopeKey).toBeDefined();
+    } finally {
+      live.mockRestore();
+      browser.unmount();
+    }
   });
 
   test("list distinguishes same-site tabs, manual moves and a hidden right panel without revealing it", async () => {

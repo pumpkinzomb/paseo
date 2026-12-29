@@ -1,16 +1,5 @@
-// Start a fresh navigation. Never forward a challenge URL, callback path or login parameters.
-export function externalSiteHome(value: string | null): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
-    if (!/\.[a-z]{2,}$/i.test(url.hostname) || /\.(local|internal|localhost)$/i.test(url.hostname))
-      return null;
-    return url.origin + "/";
-  } catch {
-    return null;
-  }
-}
+import { chromeSiteRoot } from "@getpaseo/protocol/browser-automation/routing";
+export const externalSiteHome = chromeSiteRoot;
 
 // Only accept a canonical root supplied by the sharing bridge or externalSiteHome.
 export async function chromeHintKey(profile: string, site: string) {
@@ -39,4 +28,22 @@ export function savedSiteRoots(raw: string | null): string[] {
   } catch {
     return [];
   }
+}
+
+// Only fresh user actions can start the picker. Never persist or infer that
+// intent from a restored tab, an agent URL, a page redirect or a popup.
+const freshSites = new Map<string, string>();
+export function exactChromeHome(raw?: string) {
+  const root = externalSiteHome(raw);
+  return raw && root && new URL(raw).href === root ? root : null;
+}
+export function queueChromeHome(browserId: string, site: string) {
+  if (!exactChromeHome(site)) return;
+  freshSites.set(browserId, site);
+  setTimeout(() => freshSites.delete(browserId), 15000);
+}
+export function takeChromeHome(browserId: string) {
+  const site = freshSites.get(browserId);
+  freshSites.delete(browserId);
+  return site;
 }

@@ -36,7 +36,17 @@ export function chromeControl(site: string) {
       },
     };
   }
-  function request(task: { command: string; ref?: string; value?: string }) {
+  function request(task: {
+    command: string;
+    key?: string;
+    ref?: string;
+    value?: string;
+    frameId?: string;
+    x?: number;
+    y?: number;
+    deltaX?: number;
+    deltaY?: number;
+  }) {
     const id = randomUUID(),
       deadline = Date.now() + 5000;
     let dispatched = false;
@@ -64,8 +74,72 @@ export function chromeControl(site: string) {
     };
     return response;
   }
+  function succeeded(data: unknown) {
+    return !stopped && !!data && typeof data === "object" && "ok" in data && data.ok === true;
+  }
+  function panelResult(data: unknown) {
+    if (!succeeded(data)) return false;
+    const response = data as Record<string, unknown>;
+    if (typeof response.editor !== "string") return true;
+    if (!/^[a-f0-9-]{36}$/.test(response.editor)) return false;
+    if (typeof response.text !== "string") return response.editor;
+    if (response.text.length > 32000) return false;
+    return {
+      id: response.editor,
+      text: response.text,
+      multiline: response.multiline === true,
+      button: response.button === true,
+    };
+  }
   return {
     take: () => pending?.take(),
+    async panel(frameId: string, x: number, y: number, deltaY?: number) {
+      if (
+        stopped ||
+        pending ||
+        !Number.isFinite(x) ||
+        !Number.isFinite(y) ||
+        x < 0 ||
+        x >= 1 ||
+        y < 0 ||
+        y >= 1 ||
+        (deltaY !== undefined && (!Number.isFinite(deltaY) || Math.abs(deltaY) > 1200))
+      )
+        return false;
+      const data = await request({ command: "panel", frameId, x, y, deltaY });
+      return panelResult(data);
+    },
+    async panelKey(target: unknown) {
+      if (stopped || pending || !target || typeof target !== "object") return false;
+      const { key, frameId, ref, value } = target as Record<string, unknown>;
+      if (
+        typeof key !== "string" ||
+        !["nextField", "previousField", "enter", "escape", "find", "previous", "reload"].includes(
+          key,
+        )
+      )
+        return false;
+      if (typeof frameId !== "string" || !/^[a-f0-9-]{36}$/.test(frameId)) return false;
+      if (ref !== undefined && (typeof ref !== "string" || !/^[a-f0-9-]{36}$/.test(ref)))
+        return false;
+      if (value !== undefined && (typeof value !== "string" || value.length > 32000)) return false;
+      return panelResult(await request({ command: "panelKey", key, frameId, ref, value }));
+    },
+    async panelText(ref: unknown, value: unknown) {
+      if (
+        stopped ||
+        pending ||
+        typeof ref !== "string" ||
+        !/^[a-f0-9-]{36}$/.test(ref) ||
+        typeof value !== "string" ||
+        value.length > 32000
+      )
+        return false;
+      return succeeded(await request({ command: "panelText", ref, value }));
+    },
+    pause() {
+      pending?.finish(null);
+    },
     stop() {
       stopped = true;
       pending?.finish(null);
@@ -77,6 +151,12 @@ export function chromeControl(site: string) {
     },
     async execute(action: BrowserAutomationCommand): Promise<BrowserAutomationResult | null> {
       if (stopped || pending) return null;
+      if (action.command === "scroll") {
+        const { browserId, ref, deltaX, deltaY } = action.args;
+        const data = await request({ command: "scroll", ref, deltaX, deltaY });
+        if (!succeeded(data)) return null;
+        return { command: "scroll", browserId, ref, deltaX, deltaY };
+      }
       if (!supported(action)) return null;
       const browserId = action.args.browserId;
       const ref = action.command === "snapshot" ? undefined : action.args.ref;

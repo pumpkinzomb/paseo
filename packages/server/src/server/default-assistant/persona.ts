@@ -46,6 +46,9 @@ export function historicalLeadPersonaLength(prompt: string): number {
 
 // Match only complete generated defaults. Keep edited instructions and appended context intact.
 const HISTORICAL_ASSISTANT_BODIES = [
+  [9183, "5762b104cc9853204ceb674a045ef2722e06d39df97ae9a7efcfddbd108a19b6"],
+  [9140, "5273b81098d454fb0a580dabd468e5209aba033f551f182da1b973a528e50c46"],
+  [9110, "45ef0bda030dc7b502f0a16efb0d5740e593b815aa97320d0ee743015a32e0d8"],
   [9041, "8784aa92aca6f6cfa5099ac9755ad7cb142388f3a9e4ba804bfd9f44aaa0b0d4"],
   [8998, "9c511d7930ceb9a5436793c08ac5f0924785543f270dd0257fa63b831c749914"],
 ] as const;

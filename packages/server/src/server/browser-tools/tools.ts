@@ -1,3 +1,5 @@
+import { browserRoute, chromeSiteRoot } from "@getpaseo/protocol/browser-automation/routing";
+import { randomUUID } from "node:crypto";
 import { readPublicPage } from "./public-page.js";
 import { z } from "zod";
 import {
@@ -82,21 +84,38 @@ const BrowserProfileInput = z
     "agent is this agent's separate browser for independent work. shared is the existing workspace browser with its existing tabs and login. Agent tabs open in the background by default. Select shared only for a requested visible page or shared login.",
   );
 
+function selectPurpose({
+  purpose,
+  profile,
+  previewAddress,
+  url,
+  browserHostId,
+}: {
+  purpose?: Parameters<typeof browserRoute>[0];
+  profile?: "agent" | "shared" | "chrome";
+  previewAddress?: string;
+  url?: string;
+  browserHostId?: string;
+}) {
+  if (!purpose) return profile;
+  const preview = previewAddress || url?.startsWith("@");
+  if (
+    profile ||
+    (preview && purpose !== "together") ||
+    (purpose === "research" && (!url || browserHostId))
+  )
+    return "invalid";
+  return preview ? "shared" : browserRoute(purpose, url);
+}
+
 async function openExternalChrome(
   options: RegisterBrowserToolsOptions,
   url?: string,
   browserHostId?: string,
   previewAddress?: string,
 ): Promise<PaseoToolResult> {
-  const site = url && URL.canParse(url) ? new URL(url) : null;
-  if (
-    previewAddress ||
-    !site ||
-    site.protocol !== "https:" ||
-    site.username ||
-    site.password ||
-    site.port
-  ) {
+  const site = chromeSiteRoot(url);
+  if (previewAddress || !site) {
     return {
       content: [
         {
@@ -110,9 +129,25 @@ async function openExternalChrome(
   return executeWorkspaceBrowserTool(options, {
     ...(browserHostId ? { browserHostId } : {}),
     profile: "shared",
-    command: { command: "new_tab", args: { chromeSite: site.origin + "/" } },
+    command: { command: "new_tab", args: { chromeSite: site } },
   });
 }
+// Only retain a bounded number of public extracts. Never persist navigation state.
+const readings = new Map<
+  string,
+  {
+    agentId: string;
+    workspaceId: string;
+    sourceUrl: string;
+    reading: {
+      id: string;
+      origin: string;
+      engine: "obscura" | "chromium";
+      text: string;
+      truncated: boolean;
+    };
+  }
+>();
 export function registerBrowserTools(options: RegisterBrowserToolsOptions): void {
   options.registerTool(
     "browser_list_hosts",
@@ -155,53 +190,161 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     },
   );
 
+  async function readPage(
+    { url, readId, showBeside }: { url?: string; readId?: string; showBeside?: boolean },
+    execution: PaseoToolExecutionContext,
+  ): Promise<PaseoToolResult> {
+    const context = resolveBrowserToolContext(options);
+    const { agentId, workspaceId } = context;
+    if (!options.preferAgentBrowser || !agentId || !workspaceId)
+      return {
+        isError: true,
+        content: [{ type: "text", text: "A bound workspace agent is required." }],
+      };
+    if (readId) {
+      const saved = readings.get(readId);
+      if (
+        url ||
+        !showBeside ||
+        !saved ||
+        saved.workspaceId !== workspaceId ||
+        saved.agentId !== agentId
+      )
+        return {
+          isError: true,
+          content: [{ type: "text", text: "This reading is unavailable. No page was reopened." }],
+        };
+      const payload = await options.broker.execute({
+        ...context,
+        agentBrowserIsolation: true,
+        command: { command: "new_tab", args: { reading: saved.reading } },
+      });
+      if (!payload.ok) return browserToolResult({ payload, context });
+      const shownBeside =
+        payload.result.command === "new_tab" && payload.result.shownBeside === true;
+      return {
+        content: [
+          {
+            type: "text",
+            text: shownBeside
+              ? "Showing the original read-only text beside chat. No live page was opened."
+              : "Reading not visible.",
+          },
+        ],
+        structuredContent: { readId, shownBeside },
+      };
+    }
+    if (!url || showBeside)
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: "Use url to read in the background, or readId and showBeside to reveal an earlier extract.",
+          },
+        ],
+      };
+    try {
+      const page = await readPublicPage(url, {
+        agentId,
+        workspaceId,
+        cwd: context.cwd,
+        signal: execution.signal,
+        broker: options.broker,
+      });
+      const id = randomUUID();
+      const origin = new URL(url).origin + "/";
+      const engine = page.engine === "obscura" ? "obscura" : "chromium";
+      readings.set(id, {
+        agentId,
+        workspaceId,
+        sourceUrl: url,
+        reading: { ...page, engine, id, origin },
+      });
+      if (readings.size > 64) readings.delete(readings.keys().next().value!);
+      const output = { ...page, readId: id };
+      return {
+        content: [{ type: "text", text: JSON.stringify(output) }],
+        structuredContent: output,
+      };
+    } catch {
+      execution.signal?.throwIfAborted();
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: "Public page unavailable. Check the public URL or try another source. Do not open a visible browser.",
+          },
+        ],
+      };
+    }
+  }
+
   options.registerTool(
     "browser_read_page",
     {
       title: "Read public page",
       description:
-        "Preferred for one-off public HTTP(S) research. Returns untrusted page text without a visible window. No credentials, local sites, login or shared tabs. For interactions or screenshots use browser_new_tab with profile agent.",
-      inputSchema: { url: BrowserHttpUrlInputSchema },
+        "Preferred for one-off public HTTP(S) research. Returns untrusted page text without a visible window. No credentials, local sites, login or shared tabs. To show an existing extract only when requested, omit url and pass readId plus showBeside=true. For interactions or screenshots pass this readId to browser_new_tab with purpose interactive. This loads the original URL afresh in hidden Chromium.",
+      inputSchema: {
+        url: BrowserHttpUrlInputSchema.optional(),
+        readId: z.string().uuid().optional(),
+        showBeside: z.boolean().optional(),
+      },
     },
-    async ({ url }, execution) => {
-      const context = resolveBrowserToolContext(options);
-      const { agentId, workspaceId } = context;
-      if (!options.preferAgentBrowser || !agentId || !workspaceId)
-        return {
-          isError: true,
-          content: [{ type: "text", text: "A bound workspace agent is required." }],
-        };
-      try {
-        const page = await readPublicPage(url, {
-          agentId,
-          workspaceId,
-          cwd: context.cwd,
-          signal: execution.signal,
-          broker: options.broker,
-        });
-        return { content: [{ type: "text", text: JSON.stringify(page) }], structuredContent: page };
-      } catch {
-        execution.signal?.throwIfAborted();
-        return {
-          isError: true,
-          content: [
-            {
-              type: "text",
-              text: "Public page unavailable. Check the public URL or try another source. Do not open a visible browser.",
-            },
-          ],
-        };
-      }
-    },
+    readPage,
   );
 
+  function continueReading(
+    readId: string,
+    interactiveOnly: boolean,
+    execution: PaseoToolExecutionContext,
+  ): Promise<PaseoToolResult> | PaseoToolResult {
+    const saved = readings.get(readId);
+    const caller = resolveBrowserToolContext(options);
+    if (
+      !options.preferAgentBrowser ||
+      !saved ||
+      caller.agentId !== saved.agentId ||
+      caller.workspaceId !== saved.workspaceId ||
+      !interactiveOnly
+    )
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: "Use your own current readId with purpose interactive only. No browser opened.",
+          },
+        ],
+      };
+    execution.signal?.throwIfAborted();
+    return executeWorkspaceBrowserTool(options, {
+      profile: "agent",
+      command: { command: "new_tab", args: { url: saved.sourceUrl } },
+    });
+  }
   options.registerTool(
     "browser_new_tab",
     {
       title: "Create browser tab",
       description:
-        "Open an isolated background tab by default for agent checks, tests and screenshots. For remote localhost, open the URL directly from the service workspace (SOCKS routes to that host). A SOCKS failure is a routing error, not proof of isolation. For an authenticated view reuse the matching authorized shared browserId via browser_list_tabs and browser_screenshot without reloading; never copy credentials. Use shared for requested right-panel previews. For an explicit external browser or Chrome request (외부 브라우저, 크롬), reuse the matching connected Chrome browserId or use profile chrome with the original HTTPS site. This launches the Chrome tab picker, not a logged-in tab. Let the user handle login, passkeys or repeated verification in Chrome and select the site with the extension. Never silently switch browsers. To show an existing tab on the right without reloading it, use browser_snapshot with showBeside: true and its browserId. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
+        "Open an isolated background tab by default for agent checks, tests and screenshots. For remote localhost, open the URL directly from the service workspace (SOCKS routes to that host). A SOCKS failure is a routing error, not proof of isolation. For an authenticated view reuse the matching authorized shared browserId via browser_list_tabs and browser_screenshot without reloading; never copy credentials. When asked to show ongoing work, reveal the exact existing browserId with browser_snapshot showBeside=true. For NEW user-requested browsing beside chat use purpose together. It opens the Chrome picker at the original site root for public HTTPS. Use profile shared only for an explicit embedded preview. For one-off public text use purpose research (no live tab). For an explicit external browser or Chrome request (외부 브라우저, 크롬), reuse the matching connected Chrome browserId or use profile chrome with the original HTTPS site. This launches the Chrome tab picker, not a logged-in tab. Let the user handle login, passkeys or repeated verification in Chrome and select the site with the extension. Never silently switch browsers. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
       inputSchema: {
+        readId: z
+          .string()
+          .uuid()
+          .optional()
+          .describe(
+            "Continue an earlier public text read in hidden interactive Chromium. Pass only readId and purpose interactive. Returns a new live browserId, not the old text snapshot.",
+          ),
+        purpose: z
+          .enum(["research", "interactive", "together"])
+          .optional()
+          .describe(
+            "research returns public text only. interactive opens a hidden live tab (default). together starts a requested right-panel session with Chrome for public HTTPS sites and embedded Chromium for local previews. Omit profile when using purpose.",
+          ),
         profile: z
           .enum(["agent", "shared", "chrome"])
           .optional()
@@ -228,7 +371,27 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
           .describe("Destination ID from browser_list_hosts."),
       },
     },
-    async ({ url, browserHostId, profile, previewAddress }) => {
+    async ({ url, browserHostId, profile, previewAddress, purpose, readId }, execution) => {
+      if (readId)
+        return continueReading(
+          readId,
+          purpose === "interactive" &&
+            [url, profile, previewAddress, browserHostId].every((value) => value === undefined),
+          execution,
+        );
+      const selected = selectPurpose({ purpose, profile, previewAddress, url, browserHostId });
+      if (selected === "invalid")
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "Choose one purpose without profile. Research requires a public URL only. Host previews require together.",
+            },
+          ],
+        };
+      if (selected === "public-read") return readPage({ url }, execution);
+      profile = selected;
       if (profile === "chrome") {
         return openExternalChrome(options, url, browserHostId, previewAddress);
       }
@@ -273,22 +436,12 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
           .boolean()
           .optional()
           .describe(
-            "Only when asked, move an existing shared tab to the right without reloading. Private tabs cannot be moved. Omit for ordinary reads.",
+            "Only when asked to show work, reveal your existing agent tab or a shared tab on the right by exact ID without reloading or changing its profile. Omit for ordinary reads.",
           ),
       },
     },
     async ({ browserId, showBeside }) => {
       if (browserId === "beside") return snapshotBeside(options);
-      if (showBeside && isAgentBrowserId(browserId))
-        return {
-          content: [
-            {
-              type: "text",
-              text: "This isolated tab stays in the background. Reuse a shared tab or open the requested site with profile shared. Never copy private session URLs or credentials.",
-            },
-          ],
-          structuredContent: { ok: false, shownBeside: false },
-        };
       return executeWorkspaceBrowserTool(options, {
         browserId,
         command: {
@@ -768,6 +921,17 @@ async function snapshotBeside(options: RegisterBrowserToolsOptions): Promise<Pas
           (tab) => tab.shownBeside === true && !isAgentBrowserId(tab.browserId),
         )
       : [];
+  if (!visible.length && context.agentId) {
+    const own = await options.broker.execute({ ...request, agentBrowserIsolation: true });
+    if (!own.ok) return browserToolResult({ payload: own, context });
+    if (own.result.command === "list_tabs") {
+      visible.push(
+        ...own.result.tabs.filter(
+          (tab) => tab.shownBeside === true && isAgentBrowserId(tab.browserId),
+        ),
+      );
+    }
+  }
   const tab = visible[0];
   if (!tab || visible.length !== 1)
     return browserToolResult({
@@ -786,6 +950,7 @@ async function snapshotBeside(options: RegisterBrowserToolsOptions): Promise<Pas
   const { browserId } = tab;
   const payload = await options.broker.execute({
     ...context,
+    ...(isAgentBrowserId(browserId) ? { agentBrowserIsolation: true } : {}),
     browserHostId: tab.browserHost.browserHostId,
     command: { command: "snapshot", args: { browserId } },
   });

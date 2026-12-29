@@ -230,6 +230,17 @@ it("upgrades only the known generated delegation instructions on resume", () => 
       },
       labels,
     );
+  const installed = current.replace(
+    /^Prefer browser_read_page.*$/m,
+    'Prefer browser_read_page for one-off public research when available. Use the shared workspace browser for pages the user wants to see beside this conversation. Reuse the matching shared tab when possible. Choose the isolated agent profile only for independent background work. When the user asks about the page beside this chat, call browser_snapshot with browserId="beside" directly if supported. Keep the conversation here. Answer simple screen questions in one short sentence. For a follow-up like "click that", check the same tab and intended control with a fresh snapshot, use its real browserId and ref, and verify the result. If the target changed or is ambiguous, ask before acting. A question about location alone never requests a click.',
+  );
+  expect(installed).not.toBe(current);
+  expect(resume(installed).systemPrompt).toBe(resume(current).systemPrompt);
+  const customized = installed.replace(
+    "Use the shared workspace browser",
+    "Use a dedicated browser",
+  );
+  expect(resume(customized).systemPrompt).toContain(customized);
   expect(resume(priorNeko).systemPrompt).toBe(resume(current).systemPrompt);
   const updated = resume(previous);
   expect(updated.systemPrompt).toBe(resume(current).systemPrompt);

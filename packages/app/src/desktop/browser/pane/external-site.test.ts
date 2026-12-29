@@ -1,5 +1,12 @@
 import { it, expect } from "vitest";
-import { chromeHintKey, externalSiteHome, savedSiteRoots } from "./external-site";
+import {
+  exactChromeHome,
+  queueChromeHome,
+  takeChromeHome,
+  chromeHintKey,
+  externalSiteHome,
+  savedSiteRoots,
+} from "./external-site";
 it("opens a clean site home without forwarding any sign-in state", () => {
   expect(externalSiteHome("https://dash.cloudflare.com/login?next=foo#fragment")).toBe(
     "https://dash.cloudflare.com/",
@@ -48,4 +55,20 @@ it("restores only unique canonical public site bookmarks", () => {
     ),
   ).toEqual(["https://app.example/"]);
   expect(savedSiteRoots("bad")).toEqual([]);
+});
+
+it("starts a fresh Chrome home once without rewriting links or relaunching on restore", () => {
+  for (const url of [
+    "https://example.org/login",
+    "https://example.org/?access_token=abc",
+    "https://accounts.google.com/",
+    "http://localhost:3000/",
+    "https://mini.lan/",
+  ])
+    expect(exactChromeHome(url)).toBeNull();
+  expect(exactChromeHome("https://example.org")).toBe("https://example.org/");
+  queueChromeHome("demo", "https://example.org/");
+  expect(takeChromeHome("other")).toBeUndefined();
+  expect(takeChromeHome("demo")).toBe("https://example.org/");
+  expect(takeChromeHome("demo")).toBeUndefined();
 });

@@ -83,6 +83,16 @@ export const BrowserAutomationNewTabCommandSchema = z.object({
   args: z
     .object({
       url: BrowserAutomationHttpUrlSchema.optional(),
+      reading: z
+        .object({
+          id: z.string().uuid(),
+          origin: BrowserAutomationHttpUrlSchema,
+          engine: z.enum(["obscura", "chromium"]),
+          text: z.string().max(12000),
+          truncated: z.boolean(),
+        })
+        .strict()
+        .optional(),
       chromeSite: z
         .string()
         .max(2048)
@@ -98,6 +108,10 @@ export const BrowserAutomationNewTabCommandSchema = z.object({
       previewAddress: z.string().trim().startsWith("@").max(2048).optional(),
     })
     .strict()
+    .refine(
+      ({ reading, url, previewAddress, chromeSite }) =>
+        !reading || (!url && !previewAddress && !chromeSite),
+    )
     .refine(({ url, previewAddress, chromeSite }) => !chromeSite || (!url && !previewAddress), {
       message: "Chrome requires a separate connection.",
     })

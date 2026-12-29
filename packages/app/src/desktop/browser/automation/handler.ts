@@ -2,6 +2,7 @@ import {
   browserIsBeside,
   browserTabPlacement,
   showBrowserBeside,
+  showAgentGuestBeside,
   revealExistingWorkspaceBrowserPage,
 } from "../workspace-navigation";
 import { collectAllTabs, useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
@@ -330,6 +331,14 @@ async function handleBrowserAutomationRequest(params: {
         });
         return;
       }
+      if (request.command.args.reading) {
+        const payload = await showReading(request.requestId, scope, request.command.args.reading);
+        client.sendBrowserAutomationExecuteResponse({
+          type: "browser.automation.execute.response",
+          payload,
+        });
+        return;
+      }
       const tabParams = {
         request,
         browserHost,
@@ -462,7 +471,8 @@ async function handleBrowserAutomationRequest(params: {
       serverId,
       workspaceId: request.workspaceId,
     });
-    if (workspaceKey) payload.result = withBrowserPlacement(workspaceKey, request, payload.result);
+    if (workspaceKey)
+      payload.result = withBrowserPlacement(workspaceKey, request, payload.result, scope);
   }
   client.sendBrowserAutomationExecuteResponse({
     type: "browser.automation.execute.response",
@@ -481,6 +491,7 @@ function withBrowserPlacement(
   workspaceKey: string,
   request: BrowserAutomationExecuteRequest,
   result: BrowserSuccessResult,
+  scope?: DesktopAgentBrowserScope,
 ): BrowserSuccessResult {
   if (result.command === "list_tabs") {
     return {
@@ -499,11 +510,16 @@ function withBrowserPlacement(
   )
     return result;
   if (
-    !request.agentBrowserIsolation &&
     request.command.args.showBeside &&
     useWorkspaceLayoutStore.getState().layoutMode === "split-panes"
   ) {
-    revealExistingWorkspaceBrowserPage(workspaceKey, result.browserId);
+    if (scope) {
+      if (getResidentBrowserWebview(result.browserId)?.isConnected) {
+        showAgentGuestBeside(workspaceKey, result.browserId, browserPartitionKey(scope));
+      }
+    } else {
+      revealExistingWorkspaceBrowserPage(workspaceKey, result.browserId);
+    }
   }
   return {
     ...result,
@@ -594,6 +610,40 @@ async function forwardAutomationRequest(params: {
   } catch (error) {
     return normalizeThrownBridgeError(request.requestId, error);
   }
+}
+
+async function showReading(
+  requestId: string,
+  scope: DesktopAgentBrowserScope | undefined,
+  reading: { id: string; origin: string; engine: string; text: string; truncated: boolean },
+): Promise<BrowserAutomationResponsePayload> {
+  const workspaceKey = scope && buildWorkspaceTabPersistenceKey(scope);
+  if (!scope || !workspaceKey || useWorkspaceLayoutStore.getState().layoutMode !== "split-panes")
+    return browserAutomationFailure({
+      requestId,
+      code: "browser_unsupported",
+      message: "A scoped side panel is required.",
+    });
+  await waitForBrowserHydration();
+  const agentScopeKey = browserPartitionKey(scope);
+  const url = new URL(reading.origin).origin + "/";
+  const state = useBrowserStore.getState();
+  const existing = Object.values(state.browsersById).find(
+    (record) => record.agentScopeKey === agentScopeKey && record.reading?.id === reading.id,
+  );
+  const { browserId } = existing ?? createWorkspaceBrowser({ initialUrl: url, agentScopeKey });
+  if (!existing)
+    state.updateBrowser(browserId, {
+      reading,
+      title: new URL(url).hostname + " · " + reading.engine,
+    });
+  const shownBeside = showAgentGuestBeside(workspaceKey, browserId, agentScopeKey);
+  if (!shownBeside && !existing) state.removeBrowser(browserId);
+  return {
+    ok: true,
+    requestId,
+    result: { command: "new_tab", browserId, workspaceId: scope.workspaceId, url, shownBeside },
+  };
 }
 
 function resolveAgentBrowserScope(

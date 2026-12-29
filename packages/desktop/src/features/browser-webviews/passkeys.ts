@@ -1,3 +1,4 @@
+import { chromeSiteRoot } from "@getpaseo/protocol/browser-automation/routing";
 import type { BrowserWindow, WebContents, MessageBoxOptions } from "electron";
 
 // Do not inspect sign-in page contents or forward authentication URLs.
@@ -49,28 +50,7 @@ export function loginActive(contents: { getURL: () => string }) {
 // from continue/redirect_uri or forward any part of the challenge URL.
 export const googleSignInHome = "https://accounts.google.com/";
 export function siteRoot(raw: string) {
-  try {
-    const url = new URL(raw);
-    if (
-      url.protocol !== "https:" ||
-      url.port ||
-      url.username ||
-      url.password ||
-      [
-        "accounts.google.com",
-        "myaccount.google.com",
-        "login.microsoftonline.com",
-        "appleid.apple.com",
-        "auth.openai.com",
-      ].includes(url.hostname) ||
-      !/\.[a-z]{2,}$/i.test(url.hostname) ||
-      /\.(?:internal|local|localhost)$/i.test(url.hostname)
-    )
-      return;
-    return url.origin + "/";
-  } catch {
-    return;
-  }
+  return chromeSiteRoot(raw) ?? undefined;
 }
 
 export function watchPasskeyChallenge(input: {

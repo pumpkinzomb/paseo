@@ -23,7 +23,7 @@ it("binds one Chrome picker to one guest, strips login parameters and forgets th
       html.split("<script nonce=")[1]!.split('">')[1]!.split("</script>")[0]!,
     );
     expect(script).toBeDefined();
-    expect(html).toContain("chromeMediaSourceId:data.stream,maxFrameRate:2");
+    expect(html).toContain("chromeMediaSourceId:data.stream,maxFrameRate:5");
     expect(html).toContain("frameRate:{max:2}");
     expect(html).toContain("if(canvas.width!==width)");
     expect(html).toContain("if(canvas.height!==height)");
@@ -40,9 +40,20 @@ it("binds one Chrome picker to one guest, strips login parameters and forgets th
     const dataBase64 =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=";
     const frame = Buffer.from(dataBase64, "base64");
+    expect((await send("/same")).status).toBe(403);
     expect((await send("/frame", undefined, undefined, Buffer.alloc(35))).status).toBe(403);
     expect((await send("/frame", undefined, undefined, frame)).status).toBe(200);
     expect(chromeShare(guest)?.frame()).toEqual({ width: 1, height: 1, dataBase64 });
+    const revision = chromeShare(guest)?.revision;
+    expect(revision).toBeTruthy();
+    expect((await send("/same")).ok).toBe(true);
+    expect(chromeShare(guest)?.revision).toBe(revision);
+    expect((await send("/frame", undefined, undefined, frame)).ok).toBe(true);
+    expect(chromeShare(guest)?.revision).not.toBe(revision);
+    const lifetime = await send("/lifetime");
+    expect(lifetime.ok).toBe(true);
+    await lifetime.body?.cancel();
+    await vi.waitFor(async () => expect((await send("/lifetime")).ok).toBe(true));
     expect(chromeShare({})).toBeUndefined();
     const other = vi.fn();
     await startChromeShare(guest, "", false, other);
@@ -114,6 +125,48 @@ it("ties the bundled extension to this picker and delivers each operation only o
     expect(chromeShare(guest)?.frame()).toBeDefined();
     expect((await send("/pause")).ok).toBe(true);
     expect(chromeShare(guest)?.frame()).toBeUndefined();
+    expect((await send("/same")).status).toBe(403);
+    expect(await control.panel("test", 1.1, 0)).toBe(false);
+    const click = control.panel("test", 0.3, 0.7);
+    expect(await control.panel("test", 0.3, 0.7)).toBe(false);
+    const queued = (await (await send("/frame", frame)).json()) as { id: string };
+    expect(queued).toMatchObject({ task: { command: "panel", frameId: "test", x: 0.3, y: 0.7 } });
+    await send("/result", JSON.stringify({ id: queued.id, result: { ok: true } }));
+    expect(await click).toBe(true);
+    const editor = "12345678-1234-4678-9234-123456789012";
+    expect(await control.panelKey({ frameId: editor, key: "quit" })).toBe(false);
+    const jump = control.panelKey({
+      frameId: editor,
+      key: "nextField",
+      ref: editor,
+      value: "수정",
+    });
+    const jumpRequest = await (await send("/frame", frame)).json();
+    expect(jumpRequest.task).toMatchObject({
+      command: "panelKey",
+      key: "nextField",
+      value: "수정",
+    });
+    await send(
+      "/result",
+      JSON.stringify({
+        id: jumpRequest.id,
+        result: { ok: true, editor, text: "기존 내용", multiline: true },
+      }),
+    );
+    expect(await jump).toMatchObject({ id: editor, text: "기존 내용", multiline: true });
+    const edit = control.panelText(editor, "한글");
+    const sent = await (await send("/frame", frame)).json();
+    expect(sent).toMatchObject({ task: { command: "panelText", ref: editor, value: "한글" } });
+    expect(await (await send("/frame", frame)).json()).toBeNull();
+    expect((await send("/result", JSON.stringify({ id: sent.id, result: { ok: true } }))).ok).toBe(
+      true,
+    );
+    expect(await edit).toBe(true);
+    const queuedEdit = control.panelText(editor, "이전 문서");
+    expect((await send("/pause")).ok).toBe(true);
+    expect(await queuedEdit).toBe(false);
+    expect(await (await send("/frame", frame)).json()).toBeNull();
     const cancelled = control.execute({ command: "snapshot", args: { browserId: "browser" } });
     chromeShare(guest)?.stop();
     expect(await cancelled).toBeNull();
@@ -154,7 +207,12 @@ it.each([
     scripting: { executeScript },
     tabCapture: { getMediaStreamId },
   };
-  runInNewContext(readFileSync("chrome-bridge/worker.js", "utf8"), { chrome, URL });
+  runInNewContext(readFileSync("chrome-bridge/worker.js", "utf8"), {
+    chrome,
+    URL,
+    setTimeout,
+    clearTimeout,
+  });
   const port = {
     name: "neko-tab-v1",
     sender: { frameId: 1, url: "http://127.0.0.1:65001/", tab: { id: 1 } },
@@ -222,8 +280,56 @@ it.each([
     expect.objectContaining({ target: { tabId: 8, documentIds: ["second"] } }),
   );
   expect(getMediaStreamId).toHaveBeenCalledOnce();
+  const other = {
+    ...port,
+    sender: { ...port.sender, tab: { id: 2 } },
+    postMessage: vi.fn(),
+    disconnect: vi.fn(),
+    onMessage: event(),
+    onDisconnect: event(),
+  };
+  onConnectExternal.emit(other);
+  const reconnect = "0c5634b0-2142-40d4-9144-f147ebe32dac";
+  await other.onMessage.emit({ site, code: "d4a123", reconnect });
+  await onClicked.emit({ id: 8, url });
+  expect(other.postMessage).toHaveBeenLastCalledWith({ retry: true });
+  await onClicked.emit({ id: 10, url });
+  expect(getMediaStreamId).toHaveBeenLastCalledWith({ targetTabId: 10, consumerTabId: 2 });
+  executeScript.mockResolvedValueOnce([{ result: { ok: true }, documentId: "second" }]);
+  await port.onMessage.emit({ seq: 7, epoch: 1, task: { command: "snapshot" } });
+  expect(executeScript).toHaveBeenLastCalledWith(
+    expect.objectContaining({ target: { tabId: 8, documentIds: ["second"] } }),
+  );
+  await other.onMessage.emit({ seq: 8, epoch: 0, task: { command: "snapshot" } });
+  expect(executeScript).toHaveBeenLastCalledWith(
+    expect.objectContaining({ target: { tabId: 10, documentIds: ["only"] } }),
+  );
   onUpdated.emit(8, { url: "https://accounts.google.com/signin" });
   expect(port.disconnect).toHaveBeenCalledTimes(2);
+  expect(other.disconnect).not.toHaveBeenCalled();
+  await other.onMessage.emit({ seq: 9, epoch: 0, task: { command: "snapshot" } });
+  expect(other.postMessage).toHaveBeenLastCalledWith({ seq: 9, result: { ok: true } });
+  other.onDisconnect.emit();
+  const resumed = {
+    ...other,
+    name: "neko-resume:" + reconnect,
+    onMessage: event(),
+    onDisconnect: event(),
+    postMessage: vi.fn(),
+    disconnect: vi.fn(),
+  };
+  const wrong = { ...resumed, name: resumed.name + "x", disconnect: vi.fn() };
+  onConnectExternal.emit(wrong);
+  expect(wrong.disconnect).toHaveBeenCalledOnce();
+  onConnectExternal.emit(resumed);
+  expect(resumed.postMessage).toHaveBeenCalledWith({ resumed: true });
+  await resumed.onMessage.emit({ seq: 10, epoch: 0, task: { command: "click" } });
+  expect(resumed.postMessage).toHaveBeenLastCalledWith({ seq: 10, result: { error: true } });
+  await resumed.onMessage.emit({ seq: 11, task: null });
+  expect(resumed.postMessage).toHaveBeenLastCalledWith({ seq: 11, result: { ok: true, epoch: 1 } });
+  expect(getMediaStreamId).toHaveBeenCalledTimes(2);
+  onRemoved.emit(10);
+  expect(resumed.disconnect).toHaveBeenCalledOnce();
 });
 
 it("offers a clean sign-in and only enables control once a valid site is selected", async () => {
@@ -276,4 +382,103 @@ it("offers installed Chromium browsers only and rejects arbitrary executables", 
   ]);
   expect(browserBundle("Edge")).toBe("com.microsoft.edgemac");
   expect(() => browserBundle("/usr/bin/env")).toThrow();
+});
+
+it("limits mirrored clicks to the original visible control in the same document", async () => {
+  const { readFileSync } = await import("node:fs");
+  const worker = readFileSync("chrome-bridge/worker.js", "utf8");
+  const click = vi.fn(),
+    scrollBy = vi.fn();
+  const button = {
+    click,
+    textContent: "Next",
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ top: 0, bottom: 20, left: 0, right: 20 }),
+  };
+  const location = { origin: "https://example.org", href: "https://example.org/a", pathname: "/a" };
+  const scope = {
+    location,
+    innerWidth: 100,
+    innerHeight: 100,
+    scrollX: 0,
+    scrollY: 0,
+    crypto,
+    window: { scrollBy },
+    document: {
+      querySelectorAll: (selector: string) => (selector.startsWith("a[") ? [button] : []),
+      elementFromPoint: () => ({ closest: () => button, scrollHeight: 0, clientHeight: 0 }),
+    },
+  };
+  const inspect = new Script(
+    worker.slice(worker.indexOf("function inspect(")) + "\ninspect",
+  ).runInNewContext(scope);
+  const probe = () => inspect(location.origin, null, null).frameId;
+  const act = (frameId: string, deltaY?: number) =>
+    inspect(
+      location.origin,
+      { command: "panel", frameId, x: 0.1, y: 0.1, deadline: Date.now() + 2000, deltaY },
+      null,
+    );
+  const id = probe();
+  expect(act(id)).toEqual({ ok: true });
+  expect(act(id)).toEqual({ error: true });
+  const changed = probe();
+  button.textContent = "Delete";
+  expect(act(changed)).toEqual({ error: true });
+  const before = probe();
+  location.href = "https://example.org/b";
+  expect(act(before)).toEqual({ error: true });
+  expect(act(probe(), 250)).toEqual({ ok: true });
+  expect(scrollBy).toHaveBeenCalledWith(0, 250);
+  expect(click).toHaveBeenCalledOnce();
+  location.pathname = "/login";
+  expect(inspect(location.origin, null, null)).toBeNull();
+});
+
+it("sends only changed pixels and recovers a dropped transfer with a fresh frame", async () => {
+  const guest = {};
+  let address = "";
+  await startChromeShare(guest, "https://example.org/", false, async (value) => {
+    address = value;
+  });
+  try {
+    const html = await (await fetch(new URL(address).origin)).text();
+    const display = html.slice(
+      html.indexOf("async function display("),
+      html.indexOf("</script>", html.indexOf("async function display(")),
+    );
+    const paths: string[] = [];
+    const track = { readyState: "live", getSettings: () => ({ displaySurface: "browser" }) };
+    const frames = ["A", "A", "B", "B", "B"];
+    const canvas = {
+      getContext: () => ({ drawImage: () => {} }),
+      toBlob: (done: (blob: Blob) => void) => done(new Blob([frames.shift() ?? ""])),
+    };
+    const script = new Script(display + ";display(stream,false)");
+    await script.runInNewContext({
+      document: {
+        createElement: (name: string) =>
+          name === "canvas" ? canvas : { videoWidth: 30, videoHeight: 30, play: async () => {} },
+      },
+      stream: { getVideoTracks: () => [track] },
+      crypto,
+      btn: {},
+      control: {},
+      msg: {},
+      stop: vi.fn(),
+      labels: [],
+      ended: false,
+      setTimeout: (cb: () => void) => {
+        if (!frames.length) track.readyState = "ended";
+        cb();
+      },
+      post: async (path: string) => {
+        paths.push(path);
+        if (paths.length === 4) throw Error("connection dropped");
+      },
+    });
+    expect(paths).toEqual(["/frame", "/same", "/frame", "/same", "/frame"]);
+  } finally {
+    chromeShare(guest)?.stop();
+  }
 });

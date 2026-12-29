@@ -1,5 +1,6 @@
+import { StyleSheet } from "react-native-unistyles";
 import { useMemo } from "react";
-import { Image } from "react-native";
+import { Image, ScrollView, Text } from "react-native";
 import Globe from "lucide-react-native/icons/globe";
 import invariant from "tiny-invariant";
 import { BrowserPane } from "@/desktop/browser/pane";
@@ -29,7 +30,9 @@ function useBrowserPanelDescriptor(target: {
 }): PanelDescriptor {
   const browser = useBrowserStore((state) => state.browsersById[target.browserId] ?? null);
   const url = browser?.url ?? "about:blank";
-  const icon = createBrowserTabIcon(browser?.faviconUrl ?? null);
+  // The tab rail publishes a new presentation whenever the icon component changes.
+  const faviconUrl = browser?.faviconUrl ?? null;
+  const icon = useMemo(() => createBrowserTabIcon(faviconUrl), [faviconUrl]);
   const label = browserTabLabel({ title: browser?.title ?? "", url });
 
   return {
@@ -42,12 +45,28 @@ function useBrowserPanelDescriptor(target: {
   };
 }
 
+const reader = StyleSheet.create((theme) => ({
+  padding: { padding: 18 },
+  text: { color: theme.colors.foreground, fontSize: 14, lineHeight: 22 },
+}));
 function BrowserPanel() {
   const { workspace, target } = usePaneContext();
+  const reading = useBrowserStore((state) =>
+    target.kind === "browser" ? state.browsersById[target.browserId]?.reading : undefined,
+  );
   const { serverId, workspaceId } = workspace;
   const { focusPane, isInteractive, isWorkspaceFocused } = usePaneFocus();
   const cwd = useWorkspaceDirectory(serverId, workspaceId);
   invariant(target.kind === "browser", "BrowserPanel requires browser target");
+  if (reading)
+    return (
+      <ScrollView contentContainerStyle={reader.padding}>
+        <Text selectable style={reader.text}>
+          {reading.text}
+          {reading.truncated ? "…" : ""}
+        </Text>
+      </ScrollView>
+    );
   return (
     // A retained room can still have its browser selected in its own tabs.
     // Its workspace must also be on screen; pane keyboard focus is separate.
