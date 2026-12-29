@@ -343,11 +343,16 @@ describe("translation resources", () => {
     const untranslated = Object.entries(flattenStrings(zhCN))
       .filter(([, text]) =>
         /(?<![-{])\b(?:agent|host|provider|model|workspace|project|push|(?:pull|merge) requests?)\b/i.test(
-          text,
+          text.replace(/\bNeko Agent\b/g, ""),
         ),
       )
       .map(([key]) => key);
     expect(untranslated).toEqual([]);
+  });
+
+  it("keeps native approval commands copyable in Simplified Chinese", () => {
+    expect(zhCN.projectLeads.nativeChatApprove).toBe("approve {{id}}");
+    expect(zhCN.projectLeads.nativeChatDeny).toBe("deny {{id}}");
   });
 
   it("limits Chinese English matches to names, identifiers, and command examples", () => {
@@ -372,12 +377,15 @@ describe("translation resources", () => {
         "newWorkspace.worktreePicker.title",
         "onboarding.setup.steps.phone.appStore",
         "onboarding.setup.steps.phone.googlePlay",
+        "onboarding.setup.steps.phone.tailscale.title",
         "onboarding.setup.title",
         "pairing.direct.modes.uri",
         "panels.file.filePanels.builtin.html",
         "panels.file.filePanels.builtin.markdown",
         "panels.file.filePanels.builtin.owner",
         "panels.file.filePanels.option",
+        "projectLeads.nativeChatApprove",
+        "projectLeads.nativeChatDeny",
         "providerCatalog.types.acp",
         "providerUsage.timing.resetsAtWeekday",
         "settings.about.releaseChannel.nightly",
