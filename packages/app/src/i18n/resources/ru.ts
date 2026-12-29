@@ -2941,8 +2941,8 @@ export const ru: TranslationResources = {
     detachTooltip: "Отсоединить субагента",
     archiveAction: "Архивировать {{label}}",
     archiveTooltip: "Архивировать субагента",
-    archiveFinishedAction: "Архивировать завершенные субагенты",
-    archiveFinishedRetry: "Повторить ({{failed}}/{{total}})",
+    archivedChildren: "Архивные субагенты ({{count}})",
+    completedChildren: "Завершённые субагенты ({{count}})",
   },
   panels: {
     renderError: {

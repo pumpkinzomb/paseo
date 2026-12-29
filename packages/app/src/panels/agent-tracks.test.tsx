@@ -8,7 +8,7 @@ import { AgentSubagentsTrack } from "./agent-tracks";
 const mocks = vi.hoisted(() => ({
   useSubagentsForParent: vi.fn(),
   archive: vi.fn(),
-  archiveFinished: vi.fn(),
+
   detach: vi.fn(),
 }));
 
@@ -29,10 +29,7 @@ vi.mock("@/stores/session-store", () => ({
 }));
 vi.mock("@/subagents", () => ({
   useSubagentsForParent: mocks.useSubagentsForParent,
-  useArchiveFinishedSubagents: () => ({
-    archiveFinished: mocks.archiveFinished,
-    status: { kind: "idle" },
-  }),
+
   useArchiveSubagent: () => mocks.archive,
   useDetachSubagent: () => mocks.detach,
   useSubagentSheetTab: () => () => null,
@@ -43,18 +40,21 @@ vi.mock("@/workspace-tabs/open-beside", () => ({ openPreferredWorkspaceTarget: v
 vi.mock("@/workspace-tabs/open-supporting-view", () => ({ openComposerChanges: vi.fn() }));
 vi.mock("@/constants/layout", () => ({ useIsCompactFormFactor: () => false }));
 vi.mock("@/components/provider-icons", () => ({ useProviderIcon: () => null }));
-vi.mock("@/panels/agent-facts-line", () => ({ useAgentFactsLine: () => "" }));
+vi.mock("@/panels/agent-facts-line", () => ({
+  AgentFactsCatalog: () => null,
+  useAgentFactsLine: () => "",
+}));
 vi.mock("@/panels/panel-manifest", () => ({ getPanelManifest: () => ({}) }));
 vi.mock("@/runtime/host-runtime", () => ({ useHosts: () => [] }));
 vi.mock("@/screens/workspace/sheet-pane", () => ({ useSheetPanePage: () => () => null }));
 vi.mock("@/screens/workspace/workspace-tab-presentation", () => ({ WorkspaceTabIcon: () => null }));
 vi.mock("@/components/ui/pane-content-toolbar", () => ({
-  ToolbarButton: ({ testID }: { testID: string }) => <button data-testid={testID} />,
+  ToolbarButton: ({ testID }: { testID: string }) => <button type="button" data-testid={testID} />,
   paneContentToolbarIconSize: () => 16,
 }));
 vi.mock("@/composer/tracks", () => ({
-  ComposerTrackBar: ({ children }: { children: ReactNode }) => <>{children}</>,
-  ComposerTrackActions: ({ children }: { children: ReactNode }) => <>{children}</>,
+  ComposerTrackBar: ({ children }: { children: ReactNode }) => children,
+  ComposerTrackActions: ({ children }: { children: ReactNode }) => children,
   ComposerTrackPill: ({
     children,
     segments,
@@ -79,7 +79,14 @@ vi.mock("@/composer/tracks", () => ({
     </div>
   ),
 }));
-vi.mock("react-i18next", () => ({
+vi.mock("@/hosts/use-host-badges", () => ({ useHostBadges: () => new Map() }));
+vi.mock("@/stores/session-store-hooks", () => ({ useWorkspaceFields: () => null }));
+vi.mock("@/components/sidebar/workspace-meta-row", () => ({
+  selectWorkspaceMetaFacts: () => null,
+  WorkspaceMetaLine: () => null,
+}));
+vi.mock("react-i18next", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
@@ -106,6 +113,7 @@ it("shows the authorized idle child in a parent preview without archive or detac
   expect(mocks.useSubagentsForParent).toHaveBeenCalledWith({
     serverId: "mini",
     parentAgentId: "lead",
+    includeArchived: true,
   });
   expect(screen.getByTestId("subagent-pill-label").textContent).toBe("subagents.pillLabelOne");
   expect(screen.getByTestId("subagents-track-row-staff").textContent).toContain("Trader · 다온");

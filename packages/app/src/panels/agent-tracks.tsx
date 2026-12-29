@@ -17,7 +17,6 @@ import { PluginComposerPillItems, PluginComposerPills } from "@/plugins";
 import { AgentHeartbeatsTrack } from "@/schedules/agent-heartbeats-track";
 import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
 import {
-  useArchiveFinishedSubagents,
   useArchiveSubagent,
   useDetachSubagent,
   useSubagentSheetTab,
@@ -45,12 +44,12 @@ export function AgentSubagentsTrack({
   agentId,
   readOnly = false,
 }: AgentTrackScope & { readOnly?: boolean }): ReactElement | null {
-  const subagentRows = useSubagentsForParent({ serverId, parentAgentId: agentId });
-  const archiveFinishedSubagents = useArchiveFinishedSubagents({
+  const subagentRows = useSubagentsForParent({
+    includeArchived: true,
     serverId,
     parentAgentId: agentId,
-    rows: subagentRows,
   });
+
   const { tabId } = usePaneContext();
   const openInSidePane = useSettings((settings) => settings.openInSidePane);
   const workspaceKey = workspaceRef(serverId, workspaceId).key;
@@ -112,8 +111,6 @@ export function AgentSubagentsTrack({
       onOpenProviderSubagent={handleOpenProviderSubagent}
       sheetTabFor={sheetTabFor}
       onArchiveSubagent={readOnly ? undefined : archiveSubagent}
-      onArchiveFinished={readOnly ? undefined : archiveFinishedSubagents.archiveFinished}
-      archiveFinishedStatus={readOnly ? undefined : archiveFinishedSubagents.status}
       onDetachSubagent={!readOnly && canDetachSubagents ? detachSubagent : undefined}
     />
   );

@@ -3064,8 +3064,8 @@ export const en = {
     detachTooltip: "Detach subagent",
     archiveAction: "Archive {{label}}",
     archiveTooltip: "Archive subagent",
-    archiveFinishedAction: "Archive finished subagents",
-    archiveFinishedRetry: "Retry ({{failed}}/{{total}})",
+    archivedChildren: "Archived subagents ({{count}})",
+    completedChildren: "Completed subagents ({{count}})",
   },
   panels: {
     renderError: {

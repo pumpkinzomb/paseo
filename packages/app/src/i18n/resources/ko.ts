@@ -3060,8 +3060,8 @@ export const ko: TranslationResources = {
     detachTooltip: "하위 에이전트 분리",
     archiveAction: "{{label}} 보관",
     archiveTooltip: "서브에이전트 보관",
-    archiveFinishedAction: "완료된 하위 에이전트 보관",
-    archiveFinishedRetry: "다시 시도 ({{failed}}/{{total}})",
+    archivedChildren: "보관된 하위 에이전트 ({{count}})",
+    completedChildren: "완료된 하위 에이전트 ({{count}})",
   },
   panels: {
     renderError: {

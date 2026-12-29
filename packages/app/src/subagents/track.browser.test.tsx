@@ -231,7 +231,6 @@ function mountTrack(
   handlers: {
     onOpenSubagent?: () => void;
     onArchiveProviderSubagent?: (parentAgentId: string, subagentId: string) => void;
-    onArchiveFinished?: () => void;
   } = {},
 ): HTMLDivElement {
   const container = document.createElement("div");
@@ -250,7 +249,6 @@ function mountTrack(
             sheetTabFor={noSheet}
             onArchiveSubagent={noop}
             onArchiveProviderSubagent={handlers.onArchiveProviderSubagent}
-            onArchiveFinished={handlers.onArchiveFinished}
           />
         </PaneEnvironment>
       </WorkspaceEnvironment>
@@ -535,7 +533,7 @@ describe("the change request link on a subagent row", () => {
   });
 });
 
-describe("provider subagent row hover archive and archive finished popover close", () => {
+describe("subagent history disclosures", () => {
   it("renders per-row hover Archive on finished provider rows without confirm or detach, and hides it on running provider rows", () => {
     const confirmSpy = vi.spyOn(window, "confirm");
     const onArchiveProviderSubagent = vi.fn();
@@ -545,6 +543,7 @@ describe("provider subagent row hover archive and archive finished popover close
     mountTrack([finished, running], { onArchiveProviderSubagent });
     openPanel();
 
+    click(byTestId("subagents-track-completed") as Element);
     const finishedArchive = byTestId("subagents-track-archive-prov-done");
     expect(finishedArchive).not.toBeNull();
     expect(byTestId("subagents-track-detach-prov-done")).toBeNull();
@@ -556,32 +555,43 @@ describe("provider subagent row hover archive and archive finished popover close
     expect(confirmSpy).not.toHaveBeenCalled();
   });
 
-  it("closes the popover immediately on Archive finished when zero rows remain, and keeps it open when running rows remain", () => {
-    const onArchiveFinished = vi.fn();
-    const finishedOnly = [providerRow("prov-done", "completed")];
+  it("expands history independently without changing archive state or hiding live work", () => {
+    const archive = vi.fn();
     seed([workspace(WORKSPACE_ID)], []);
-    mountTrack(finishedOnly, { onArchiveFinished });
+    mountTrack(
+      [
+        { ...providerRow("old"), archived: true },
+        providerRow("done"),
+        providerRow("live", "running"),
+        providerRow("problem", "failed"),
+      ],
+      { onArchiveProviderSubagent: archive },
+    );
     openPanel();
+    const item = (id: string) => byTestId("subagents-track-row-" + id);
+    expect(item("live")).not.toBeNull();
+    expect(item("problem")).not.toBeNull();
+    expect(item("old")).toBeNull();
+    expect(item("done")).toBeNull();
+    expect(byTestId("subagents-track-archive-finished")).toBeNull();
+    click(byTestId("subagents-track-archived") as Element);
+    expect(item("old")).not.toBeNull();
+    expect(byTestId("subagents-track-archive-old")).toBeNull();
+    expect(item("done")).toBeNull();
+    click(byTestId("subagents-track-completed") as Element);
+    expect(item("done")).not.toBeNull();
+    click(byTestId("subagents-track-archived") as Element);
+    expect(item("old")).toBeNull();
+    expect(item("live")).not.toBeNull();
     expect(isPanelOpen()).toBe(true);
-
-    click(byTestId("subagents-track-archive-finished") as Element);
-
-    expect(onArchiveFinished).toHaveBeenCalledTimes(1);
-    expect(isPanelOpen()).toBe(false);
-    expect(byTestId("subagents-track-archive-progress")).toBeNull();
+    expect(archive).not.toHaveBeenCalled();
   });
-
-  it("keeps the popover open on Archive finished when running rows remain", () => {
-    const onArchiveFinished = vi.fn();
-    const mixed = [providerRow("prov-done", "completed"), providerRow("prov-run", "running")];
+  it("keeps the pill available with only archived children", () => {
     seed([workspace(WORKSPACE_ID)], []);
-    mountTrack(mixed, { onArchiveFinished });
+    mountTrack([{ ...providerRow("past"), archived: true }]);
     openPanel();
-    expect(isPanelOpen()).toBe(true);
-
-    click(byTestId("subagents-track-archive-finished") as Element);
-
-    expect(onArchiveFinished).toHaveBeenCalledTimes(1);
-    expect(isPanelOpen()).toBe(true);
+    expect(byTestId("subagents-track-row-past")).toBeNull();
+    click(byTestId("subagents-track-archived") as Element);
+    expect(byTestId("subagents-track-row-past")).not.toBeNull();
   });
 });

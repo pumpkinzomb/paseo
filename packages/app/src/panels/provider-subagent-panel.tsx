@@ -35,11 +35,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { PendingPermission } from "@/types/shared";
 import type { StreamItem } from "@/types/stream";
-import {
-  deriveSubagentStatusBucket,
-  useArchiveFinishedSubagents,
-  useArchiveProviderSubagent,
-} from "@/subagents";
+import { deriveSubagentStatusBucket, useArchiveProviderSubagent } from "@/subagents";
 import { TIMELINE_FETCH_PAGE_SIZE } from "@/timeline/timeline-fetch-policy";
 import type { TurnPresentation } from "@/timeline/turn-liveness";
 import { openWorkspaceExplorerDirectory } from "@/file-explorer/workspace-tree";
@@ -60,7 +56,6 @@ function resolveChildTrackClearance(childCount: number, isCompact: boolean) {
 function ProviderSubagentChildTrack({
   serverId,
   workspaceId,
-  parentAgentId,
   parentSubagentId,
   rows,
   onOpenProviderSubagent,
@@ -68,19 +63,12 @@ function ProviderSubagentChildTrack({
 }: {
   serverId: string;
   workspaceId: string;
-  parentAgentId: string;
   parentSubagentId: string;
   rows: ReturnType<typeof useSubagentsForParent>;
   onOpenProviderSubagent: (parentAgentId: string, subagentId: string) => void;
   sheetTabFor: (row: SubagentRow) => SheetTab | null;
 }) {
-  const archiveFinishedSubagents = useArchiveFinishedSubagents({
-    serverId,
-    parentAgentId,
-    parentSubagentId,
-    rows,
-  });
-  const archiveProviderSubagent = useArchiveProviderSubagent(serverId);
+  const archiveProviderSubagent = useArchiveProviderSubagent(serverId, parentSubagentId);
   if (rows.length === 0) return null;
   return (
     <ComposerTrackBar>
@@ -93,8 +81,6 @@ function ProviderSubagentChildTrack({
         sheetTabFor={sheetTabFor}
         onArchiveSubagent={NOOP_SUBAGENT}
         onArchiveProviderSubagent={archiveProviderSubagent}
-        onArchiveFinished={archiveFinishedSubagents.archiveFinished}
-        archiveFinishedStatus={archiveFinishedSubagents.status}
       />
     </ComposerTrackBar>
   );
@@ -234,6 +220,7 @@ function ProviderSubagentPanel() {
   const supported = serverInfo?.features?.projectedSubagentTimeline === true;
   const isCompact = useIsCompactFormFactor();
   const childRows = useSubagentsForParent({
+    includeArchived: true,
     serverId,
     parentAgentId: target.parentAgentId,
     providerParentSubagentId: target.subagentId,
@@ -323,7 +310,6 @@ function ProviderSubagentPanel() {
         <ProviderSubagentChildTrack
           serverId={serverId}
           workspaceId={workspaceId}
-          parentAgentId={target.parentAgentId}
           parentSubagentId={target.subagentId}
           rows={childRows}
           onOpenProviderSubagent={openProviderChild}

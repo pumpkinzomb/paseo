@@ -238,6 +238,16 @@ describe("selectSubagentsForParent", () => {
     ).toEqual(["visible-finished"]);
     expect(useProviderSubagentStore.getState().descriptors.size).toBe(3);
 
+    expect(
+      selectProviderSubagentsForParent(
+        useProviderSubagentStore.getState(),
+        { ...params, includeArchived: true },
+        true,
+      ).map((row) => [row.id, !!row.archived]),
+    ).toEqual([
+      ["confirmed-archived", true],
+      ["visible-finished", false],
+    ]);
     // Resuming an archived subagent as running makes it reappear in the track.
     store.applyUpdate(SERVER_ID, {
       kind: "upsert",
@@ -319,8 +329,16 @@ describe("selectSubagentsForParent", () => {
     );
 
     expect(rows.map((row) => row.id)).toEqual(["child-a"]);
+    expect(
+      selectSubagentsForParent(
+        useSessionStore.getState(),
+        { serverId: SERVER_ID, parentAgentId: "parent-a", includeArchived: true },
+        EMPTY_PENDING_ARCHIVE_IDS,
+      )
+        .filter((row) => row.archived)
+        .map((row) => row.id),
+    ).toEqual(["archived-child"]);
   });
-
   it("excludes background children from the track", () => {
     setAgents([
       makeAgent({ id: "parent-a" }),

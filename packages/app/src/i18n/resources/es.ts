@@ -2922,8 +2922,8 @@ export const es: TranslationResources = {
     detachTooltip: "Separar subagente",
     archiveAction: "Archivo{{label}}",
     archiveTooltip: "Subagente de archivo",
-    archiveFinishedAction: "Archivar subagentes finalizados",
-    archiveFinishedRetry: "Reintentar ({{failed}}/{{total}})",
+    archivedChildren: "Subagentes archivados ({{count}})",
+    completedChildren: "Subagentes completados ({{count}})",
   },
   panels: {
     renderError: {

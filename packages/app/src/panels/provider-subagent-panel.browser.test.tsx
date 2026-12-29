@@ -218,7 +218,7 @@ async function mountPanel(client: DaemonClient): Promise<void> {
 }
 
 describe("ProviderSubagentPanel", () => {
-  it("hydrates an archived child descriptor from timeline.get.response and wires nested Archive finished with parentSubagentId", async () => {
+  it("hydrates an archived child descriptor from timeline.get.response and expands history and archives only the selected nested row with parentSubagentId", async () => {
     const archiveCalls: Array<{ parentAgentId: string; options: unknown }> = [];
     const nestedChild = {
       id: "nested-child-1",
@@ -390,15 +390,23 @@ describe("ProviderSubagentPanel", () => {
     ) as HTMLElement;
     act(() => trackPill.click());
 
-    const archiveFinishedButton = document.querySelector(
-      '[data-testid="subagents-track-archive-finished"]',
+    const completedButton = document.querySelector(
+      '[data-testid="subagents-track-completed"]',
     ) as HTMLElement;
-    expect(archiveFinishedButton).not.toBeNull();
+    expect(completedButton).not.toBeNull();
+    act(() => completedButton.click());
+    expect(archiveCalls).toEqual([]);
     expect(
       document.querySelector('[data-testid="subagents-track-archive-nested-child-1"]'),
     ).not.toBeNull();
 
-    act(() => archiveFinishedButton.click());
+    act(() =>
+      (
+        document.querySelector(
+          '[data-testid="subagents-track-archive-nested-child-1"]',
+        ) as HTMLElement
+      ).click(),
+    );
 
     expect(archiveCalls).toEqual([
       {
@@ -409,8 +417,14 @@ describe("ProviderSubagentPanel", () => {
         },
       },
     ]);
+    // The last active child may disappear during the pending archive.
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-testid="subagents-track-header"]')).not.toBeNull(),
+    );
+    const pill = document.querySelector('[data-testid="subagents-track-header"]') as HTMLElement;
+    if (pill.getAttribute("aria-expanded") !== "true") act(() => pill.click());
     await vi.waitFor(() => {
-      expect(document.querySelector('[data-testid="subagents-track-header"]')).toBeNull();
+      expect(document.querySelector('[data-testid="subagents-track-archived"]')).not.toBeNull();
     });
   });
 });

@@ -2950,8 +2950,8 @@ export const fr: TranslationResources = {
     detachTooltip: "Détacher le sous-agent",
     archiveAction: "Archiver {{label}}",
     archiveTooltip: "Archiver le sous-agent",
-    archiveFinishedAction: "Archiver les sous-agents terminés",
-    archiveFinishedRetry: "Réessayer ({{failed}}/{{total}})",
+    archivedChildren: "Sous-agents archivés ({{count}})",
+    completedChildren: "Sous-agents terminés ({{count}})",
   },
   panels: {
     renderError: {

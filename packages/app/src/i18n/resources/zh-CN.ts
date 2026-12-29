@@ -3007,8 +3007,8 @@ export const zhCN: TranslationResources = {
     detachTooltip: "分离子智能体",
     archiveAction: "归档 {{label}}",
     archiveTooltip: "归档子智能体",
-    archiveFinishedAction: "归档已完成的子智能体",
-    archiveFinishedRetry: "重试 ({{failed}}/{{total}})",
+    archivedChildren: "已归档的子智能体 ({{count}})",
+    completedChildren: "已完成的子智能体 ({{count}})",
   },
   panels: {
     renderError: {

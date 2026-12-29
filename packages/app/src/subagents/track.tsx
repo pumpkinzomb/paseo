@@ -7,15 +7,16 @@ import {
   WorkspaceMetaLine,
 } from "@/components/sidebar/workspace-meta-row";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
-import { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
 import Archive from "lucide-react-native/icons/archive";
 import Unlink from "lucide-react-native/icons/unlink";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useProviderIcon } from "@/components/provider-icons";
 import { ComposerTrackActions, ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
-import { useMenuContext } from "@/components/ui/menu";
 import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
 import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-content-toolbar";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -31,14 +32,14 @@ import { useSheetPanePage } from "@/screens/workspace/sheet-pane";
 import type { SheetTab } from "@/stores/workspace-layout-store";
 import { isFinishedSubagent } from "./archive-finished";
 import type { PaseoSubagentRow, SubagentRow } from "./select";
-import type { ArchiveFinishedStatus } from "./use-archive-finished";
 import { isInOtherWorkspace, selectSubagentMetaItems } from "./workspace-meta";
 import {
   buildSubagentPillPresentation,
   buildSubagentRowPresentationData,
-  countFinishedSubagents,
 } from "./track-presentation";
 
+const ThemedDown = withUnistyles(ChevronDown);
+const ThemedRight = withUnistyles(ChevronRight);
 const ThemedArchive = withUnistyles(Archive);
 const ThemedUnlink = withUnistyles(Unlink);
 
@@ -63,12 +64,8 @@ export interface SubagentsTrackProps {
   sheetTabFor: (row: SubagentRow) => SheetTab | null;
   onArchiveSubagent?: (address: AgentAddress) => void;
   onArchiveProviderSubagent?: (parentAgentId: string, subagentId: string) => void;
-  onArchiveFinished?: () => void;
-  archiveFinishedStatus?: ArchiveFinishedStatus;
   onDetachSubagent?: (address: AgentAddress) => void;
 }
-
-const IDLE_ARCHIVE_FINISHED_STATUS: ArchiveFinishedStatus = { kind: "idle" };
 
 const ROW_ICON_SIZE = 14;
 
@@ -94,8 +91,6 @@ export function SubagentsTrack({
   sheetTabFor,
   onArchiveSubagent,
   onArchiveProviderSubagent,
-  onArchiveFinished,
-  archiveFinishedStatus = IDLE_ARCHIVE_FINISHED_STATUS,
   onDetachSubagent,
 }: SubagentsTrackProps): ReactElement | null {
   const { t } = useTranslation();
@@ -107,18 +102,43 @@ export function SubagentsTrack({
     return null;
   }
 
-  const pill = buildSubagentPillPresentation(t, rows);
-  const finishedCount = countFinishedSubagents(rows);
-  const isArchiveFinishedFailed = archiveFinishedStatus.kind === "failed";
-  const showArchiveFinished = finishedCount > 0 || isArchiveFinishedFailed;
-  const closesOnArchiveFinished = rows.length === finishedCount;
+  const archived = rows.filter((row) => row.archived);
+  // Idle managed sessions are reusable. Keep them and failures needing attention visible.
+  const completed = rows.filter(
+    (row) =>
+      !row.archived &&
+      !row.requiresAttention &&
+      (row.kind === "provider" || (row.status === "closed" && row.turn.phase === "idle")) &&
+      isFinishedSubagent(row),
+  );
+  const history = new Set([...archived, ...completed]);
+  const activeRows = rows.filter((row) => !history.has(row));
+  const pillRows = activeRows.length ? activeRows : rows;
+  const pill = buildSubagentPillPresentation(t, activeRows);
   const sheets = rows.map(sheetTabFor);
+  const sheetByRow = new Map(rows.map((row, index) => [row, sheets[index]]));
+  const renderRow = (row: SubagentRow) => (
+    <SubagentsTrackRow
+      key={row.kind === "paseo" ? `${row.address.serverId}:${row.id}` : row.id}
+      row={row}
+      serverId={serverId}
+      workspaceId={workspaceId}
+      currentProjectId={currentProjectId}
+      hostBadges={hostBadges}
+      onOpenSubagent={onOpenSubagent}
+      onOpenProviderSubagent={onOpenProviderSubagent}
+      sheetTabId={sheetByRow.get(row)?.tab.tabId ?? null}
+      onArchiveSubagent={row.archived ? undefined : onArchiveSubagent}
+      onArchiveProviderSubagent={row.archived ? undefined : onArchiveProviderSubagent}
+      onDetachSubagent={row.archived ? undefined : onDetachSubagent}
+    />
+  );
   const pages = sheets.flatMap((sheet) => (sheet ? [sheetPanePage(sheet)] : []));
 
   return (
     <>
       {/* The panel mounts its rows on open; their catalogs load while the pill is on screen. */}
-      {rows.map((row) =>
+      {activeRows.map((row) =>
         row.kind === "paseo" ? (
           <AgentFactsCatalog
             key={`${row.address.serverId}:${row.id}`}
@@ -131,110 +151,83 @@ export function SubagentsTrack({
         pages={pages}
         testID="subagents-track-header"
         segments={
-          showName
+          showName || !activeRows.length
             ? [
                 {
                   bucket: null,
                   text: t(
-                    rows.length === 1 ? "subagents.pillLabelOne" : "subagents.pillLabelMany",
+                    pillRows.length === 1 ? "subagents.pillLabelOne" : "subagents.pillLabelMany",
                     {
-                      count: rows.length,
+                      count: pillRows.length,
                     },
                   ),
                 },
               ]
             : pill.segments
         }
-        accessibilityLabel={pill.accessibilityLabel}
+        accessibilityLabel={activeRows.length ? pill.accessibilityLabel : t("subagents.title")}
         panelTitle={t("subagents.title")}
       >
-        {showArchiveFinished && onArchiveFinished ? (
-          <ComposerTrackActions divided={rows.length > 0}>
-            <ArchiveFinishedRow
-              status={archiveFinishedStatus}
-              closesOnSelect={closesOnArchiveFinished}
-              onPress={onArchiveFinished}
-            />
+        {history.size > 0 && (
+          <ComposerTrackActions divided={activeRows.length > 0}>
+            {archived.length > 0 && (
+              <HistoryGroup
+                kind="archived"
+                label={t("subagents.archivedChildren", { count: archived.length })}
+              >
+                {archived.map(renderRow)}
+              </HistoryGroup>
+            )}
+            {completed.length > 0 && (
+              <HistoryGroup
+                kind="completed"
+                label={t("subagents.completedChildren", { count: completed.length })}
+              >
+                {completed.map(renderRow)}
+              </HistoryGroup>
+            )}
           </ComposerTrackActions>
-        ) : null}
-        {rows.map((row, index) => (
-          <SubagentsTrackRow
-            key={row.kind === "paseo" ? `${row.address.serverId}:${row.id}` : row.id}
-            row={row}
-            serverId={serverId}
-            workspaceId={workspaceId}
-            currentProjectId={currentProjectId}
-            hostBadges={hostBadges}
-            onOpenSubagent={onOpenSubagent}
-            onOpenProviderSubagent={onOpenProviderSubagent}
-            sheetTabId={sheets[index]?.tab.tabId ?? null}
-            onArchiveSubagent={onArchiveSubagent}
-            onArchiveProviderSubagent={onArchiveProviderSubagent}
-            onDetachSubagent={onDetachSubagent}
-          />
-        ))}
+        )}
+        {activeRows.map(renderRow)}
       </ComposerTrackPill>
     </>
   );
 }
 
-/**
- * Bulk archive, as a row above the list rather than an icon next to the count. The pill has no
- * header to hang an icon off, and a destructive-ish action reads better with its name attached.
- */
-function ArchiveFinishedRow({
-  status,
-  closesOnSelect,
-  onPress,
+function HistoryGroup({
+  kind,
+  label,
+  children,
 }: {
-  status: ArchiveFinishedStatus;
-  closesOnSelect: boolean;
-  onPress: () => void;
-}): ReactElement {
-  const { t } = useTranslation();
-  const { setOpen } = useMenuContext("ArchiveFinishedRow");
-
-  const handlePress = useCallback(() => {
-    onPress();
-    if (closesOnSelect) {
-      setOpen(false);
-    }
-  }, [closesOnSelect, onPress, setOpen]);
-
-  const renderRow = useCallback(
-    ({ active }: { active: boolean }) => (
-      <>
-        <ThemedArchive
-          size={ROW_ICON_SIZE}
-          uniProps={active ? foregroundColorMapping : foregroundMutedColorMapping}
-        />
-        <Text style={styles.rowLabel} numberOfLines={1}>
-          {t("subagents.archiveFinishedAction")}
-        </Text>
-        {status.kind === "failed" ? (
-          <Text style={styles.rowTrailing} testID="subagents-track-archive-failed">
-            {t("subagents.archiveFinishedRetry", {
-              failed: status.failedCount,
-              total: status.totalCount,
-            })}
-          </Text>
-        ) : null}
-      </>
-    ),
-    [status, t],
-  );
-
+  kind: "archived" | "completed";
+  label: string;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const toggle = useCallback(() => setExpanded((previous) => !previous), []);
+  const Chevron = expanded ? ThemedDown : ThemedRight;
   return (
-    <ComposerTrackRow
-      accessibilityLabel={t("subagents.archiveFinishedAction")}
-      testID="subagents-track-archive-finished"
-      // Dispatch synchronously across all platforms (bypassing MenuContext's iOS teardown delay),
-      // then close immediately when zero rows remain.
-      closeOnSelect={false}
-      onPress={handlePress}
-    >
-      {renderRow}
-    </ComposerTrackRow>
+    <>
+      <ComposerTrackRow
+        accessibilityLabel={label}
+        testID={"subagents-track-" + kind}
+        closeOnSelect={false}
+        onPress={toggle}
+      >
+        {({ active }) => (
+          <>
+            <Chevron
+              size={ROW_ICON_SIZE}
+              uniProps={active ? foregroundColorMapping : foregroundMutedColorMapping}
+            />
+            <Text style={styles.rowLabel} numberOfLines={1}>
+              {label}
+            </Text>
+          </>
+        )}
+      </ComposerTrackRow>
+      {expanded && children}
+    </>
   );
 }
 
@@ -561,14 +554,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
   },
   rowFacts: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.foregroundMuted,
-  },
-  // Progress on the archive row. It shrinks twice as fast as the label, so a long retry count
-  // gives way first instead of squeezing the thing that names the row.
-  rowTrailing: {
-    flexShrink: 2,
-    minWidth: 0,
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
   },

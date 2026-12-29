@@ -2906,8 +2906,8 @@ export const ja: TranslationResources = {
     detachTooltip: "サブエージェントを切り離す",
     archiveAction: "{{label}}をアーカイブ",
     archiveTooltip: "サブエージェントをアーカイブ",
-    archiveFinishedAction: "完了したサブエージェントをアーカイブ",
-    archiveFinishedRetry: "再試行 ({{failed}}/{{total}})",
+    archivedChildren: "アーカイブ済みのサブエージェント ({{count}})",
+    completedChildren: "完了したサブエージェント ({{count}})",
   },
   panels: {
     renderError: {

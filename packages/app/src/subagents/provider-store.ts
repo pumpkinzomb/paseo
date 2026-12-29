@@ -91,8 +91,9 @@ export function refreshProviderSubagents(
   client: ProviderSubagentListClient,
   serverId: string,
   parentAgentId: string,
+  includeArchived = false,
 ): Promise<void> {
-  const requestKey = `${serverId}\0${parentAgentId}`;
+  const requestKey = String(includeArchived) + `${serverId}\0${parentAgentId}`;
   let clientRequests = pendingListRequests.get(client);
   if (!clientRequests) {
     clientRequests = new Map();
@@ -107,7 +108,7 @@ export function refreshProviderSubagents(
       .getState()
       .archiveFenceByParent.get(parentPrefix(serverId, parentAgentId)) ?? 0;
   const request = client
-    .listProviderSubagents(parentAgentId)
+    .listProviderSubagents(parentAgentId, includeArchived ? { includeArchived: true } : undefined)
     .then((payload) => {
       useProviderSubagentStore
         .getState()

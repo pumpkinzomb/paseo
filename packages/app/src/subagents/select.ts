@@ -11,6 +11,7 @@ import type { ProviderSubagentDescriptorPayload } from "@getpaseo/protocol/messa
 export interface PaseoSubagentRow {
   kind: "paseo";
   address: AgentAddress;
+  archived?: boolean;
   id: Agent["id"];
   provider: Agent["provider"];
   title: Agent["title"];
@@ -41,6 +42,7 @@ export interface ProviderSubagentRow {
   subtitle: string | null;
   status: ProviderSubagentDescriptorPayload["status"];
   requiresAttention: boolean;
+  archived?: boolean;
   createdAt: Date;
 }
 
@@ -54,6 +56,7 @@ interface SelectSubagentsParams {
   parentAgentId: string;
   /** Select children of this provider subagent instead of children of the managed agent. */
   providerParentSubagentId?: string;
+  includeArchived?: boolean;
 }
 
 const EMPTY_SUBAGENT_ROWS: SubagentRow[] = [];
@@ -62,6 +65,7 @@ const EMPTY_PROVIDER_SUBAGENT_ROWS: ProviderSubagentRow[] = [];
 function toSubagentRow(agent: Agent): SubagentRow {
   return {
     kind: "paseo",
+    ...(agent.archivedAt ? { archived: true } : {}),
     address: { serverId: agent.serverId, agentId: agent.id },
     id: agent.id,
     provider: agent.provider,
@@ -88,7 +92,7 @@ export function selectSubagentsForParent(
     for (const agent of session.agents.values()) {
       const parent = getParentAddressFromLabels(agent.labels, serverId);
       if (
-        agent.archivedAt ||
+        (agent.archivedAt && !params.includeArchived) ||
         agent.background ||
         pendingArchiveIds.has(`${serverId}:${agent.id}`) ||
         parent?.serverId !== params.serverId ||
@@ -154,7 +158,7 @@ export function selectProviderSubagentsForParent(
   for (const [key, subagent] of state.descriptors) {
     if (
       !key.startsWith(prefix) ||
-      subagent.archivedAt != null ||
+      (subagent.archivedAt != null && !params.includeArchived) ||
       state.pendingArchivedIds.has(key) ||
       state.hiddenFromTrack.has(key)
     ) {
@@ -168,6 +172,7 @@ export function selectProviderSubagentsForParent(
     }
     rows.push({
       kind: "provider",
+      ...(subagent.archivedAt != null ? { archived: true } : {}),
       id: subagent.id,
       parentAgentId: subagent.parentAgentId,
       provider: subagent.provider,
@@ -184,15 +189,24 @@ export function selectProviderSubagentsForParent(
 }
 
 export function useSubagentsForParent(params: SelectSubagentsParams): SubagentRow[] {
-  const { serverId, parentAgentId } = params;
+  const { serverId, parentAgentId, includeArchived } = params;
   const pendingArchiveIds = usePendingArchiveAgentKeys();
   const selectPaseoRows = useMemo(
-    () => createSubagentsForParentSelector({ serverId, parentAgentId }, pendingArchiveIds),
-    [serverId, parentAgentId, pendingArchiveIds],
+    () =>
+      createSubagentsForParentSelector(
+        { serverId, parentAgentId, includeArchived },
+        pendingArchiveIds,
+      ),
+    [serverId, parentAgentId, includeArchived, pendingArchiveIds],
   );
   const paseoRows = useStoreWithEqualityFn(useSessionStore, selectPaseoRows, equal);
   const supported = useSessionStore(
     (state) => state.sessions[params.serverId]?.serverInfo?.features?.providerSubagents === true,
+  );
+  const requestArchive = useSessionStore((state) =>
+    Boolean(
+      includeArchived && state.sessions[serverId]?.serverInfo?.features?.providerSubagentArchive,
+    ),
   );
   const nestingSupported = useSessionStore(
     (state) =>
@@ -207,10 +221,13 @@ export function useSubagentsForParent(params: SelectSubagentsParams): SubagentRo
 
   useEffect(() => {
     if (!client || !supported) return;
-    void refreshProviderSubagents(client, params.serverId, params.parentAgentId).catch(
-      () => undefined,
-    );
-  }, [client, params.parentAgentId, params.serverId, supported]);
+    void refreshProviderSubagents(
+      client,
+      params.serverId,
+      params.parentAgentId,
+      requestArchive,
+    ).catch(() => undefined);
+  }, [client, params.parentAgentId, params.serverId, supported, requestArchive]);
 
   return useMemo(() => {
     if (params.providerParentSubagentId) return providerRows;
