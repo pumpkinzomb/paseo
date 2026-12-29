@@ -207,6 +207,8 @@ async function main() {
     "packages/server/dist/server/builtin-plugins/**",
     // Shell integration scripts loaded by the terminal manager
     "packages/server/dist/server/terminal/shell-integration/**",
+    "packages/server/dist/server/terminal/ghostty-vt/wasm/**",
+    "packages/server/dist/server/terminal-worker/**",
     // Silero VAD ONNX model (sherpa speech provider)
     "packages/server/dist/server/server/speech/providers/local/sherpa/assets/silero_vad.onnx",
     // OpenCode loads these plugins from a content-addressed runtime copy, one

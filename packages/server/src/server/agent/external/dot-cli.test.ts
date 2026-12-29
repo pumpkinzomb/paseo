@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { dotScreen, submitDot, withDotCli, validateDotText } from "./dot-cli.js";
+import { createDotScreen, dotScreen, submitDot, withDotCli, validateDotText } from "./dot-cli.js";
 const active = async () => true;
 function fixture() {
   const lines = [
@@ -80,5 +80,27 @@ test("waits for Dot status to return after a paste before pressing Enter", async
     expect(writes.filter((w) => w === "\r")).toHaveLength(1);
   } finally {
     vi.useRealTimers();
+  }
+});
+
+test("reads the Dot footer from the active VT viewport and answers only cursor queries", async () => {
+  const replies: string[] = [];
+  const screen = await createDotScreen((data) => replies.push(data));
+  try {
+    screen.write(
+      "old\r\n".repeat(60) +
+        "  21:11 dot │ 안녕\r\n› Ask Codex to do anything\r\n\r\n  sunny\r\n Dot · idle · ⌃/ to switch · ⌃c to close",
+    );
+    screen.write("\x1b[5n\x1b[6n");
+    expect(replies).toHaveLength(1);
+    expect(replies[0].startsWith("\x1b[38;")).toBe(true);
+    expect(replies[0].slice(5)).toMatch(/^\d+R$/);
+    expect(screen.lines()).toHaveLength(38);
+    expect(dotScreen(screen.lines())).toMatchObject({
+      title: "sunny",
+      messages: ["  21:11 dot │ 안녕"],
+    });
+  } finally {
+    screen.dispose();
   }
 });

@@ -9,48 +9,70 @@ interface Console {
   close(): void;
 }
 
+export async function createDotScreen(reply: (data: string) => void) {
+  const [{ createHeadlessTerminalEmulator }, { resolveTerminalPalette }] = await Promise.all([
+    import("../../../terminal/headless-terminal.js"),
+    import("../../../terminal/terminal-palette.js"),
+  ]);
+  const terminal = await createHeadlessTerminalEmulator({
+    cols: 120,
+    rows: 38,
+    scrollbackLines: 0,
+    palette: resolveTerminalPalette(undefined),
+    callbacks: {
+      onTitleChange: () => {},
+      onCommandFinished: () => {},
+      onWritePty(data) {
+        if (data.startsWith("\x1b[") && /^\d+;\d+R$/.test(data.slice(2))) reply(data);
+      },
+    },
+  });
+  return {
+    cols: terminal.cols,
+    rows: terminal.rows,
+    write: (data: string) => terminal.write(data),
+    lines: () =>
+      terminal.captureLines({ start: -terminal.rows }).lines.map((line) => line.trimEnd()),
+    dispose: () => terminal.dispose(),
+  };
+}
+
 async function openTerminal(): Promise<Console> {
   if (process.platform !== "darwin") throw Error("The bundled Dot CLI requires macOS");
-  const [pty, { createHeadlessTerminal }] = await Promise.all([
-    import("node-pty"),
-    import("../../../terminal/headless-terminal.js"),
-  ]);
-  const cols = 120,
-    rows = 38;
-  const terminal = createHeadlessTerminal({ cols, rows, scrollback: 0 });
-  const child = pty.spawn(
-    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-    ["--no-daemon", "--enable", "tui_dots", "--no-alt-screen"],
-    {
-      cwd: homedir(),
-      name: "xterm-256color",
-      cols,
-      rows,
-      env: { ...process.env, TERM: "xterm-256color", NO_COLOR: "1" },
-    },
-  );
+  const pty = await import("node-pty");
   let ended = false;
+  const terminal = await createDotScreen((data) => {
+    if (!ended) child.write(data);
+  });
+  const { cols, rows } = terminal;
+  const child = (() => {
+    try {
+      return pty.spawn(
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+        ["--no-daemon", "--enable", "tui_dots", "--no-alt-screen"],
+        {
+          cwd: homedir(),
+          name: "xterm-256color",
+          cols,
+          rows,
+          env: { ...process.env, TERM: "xterm-256color", NO_COLOR: "1" },
+        },
+      );
+    } catch (error) {
+      terminal.dispose();
+      throw error;
+    }
+  })();
   child.onExit(() => {
     ended = true;
   });
   child.onData((data) => {
     if (!ended) terminal.write(data);
   });
-  terminal.onData((data) => {
-    if (!ended && data.startsWith("\x1b[") && /^\d+;\d+R$/.test(data.slice(2))) child.write(data);
-  });
   return {
     lines() {
       if (ended) throw Error("Dot CLI closed");
-      const buffer = terminal.buffer.active;
-      return Array.from(
-        { length: rows },
-        (_, i) =>
-          buffer
-            .getLine(i + buffer.baseY)
-            ?.translateToString(true)
-            .trimEnd() ?? "",
-      );
+      return terminal.lines();
     },
     write(data) {
       if (ended) throw Error("Dot CLI closed");

@@ -8,7 +8,7 @@ import type { HeapProfiler } from "node:inspector";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { writeJsonFileAtomic } from "../atomic-file.js";
-import { AgentStorage, type StoredAgentRecord } from "./agent-storage.js";
+import { AgentStorage, parseStoredAgentRecord, type StoredAgentRecord } from "./agent-storage.js";
 import { buildConfigOverrides, buildSessionConfig } from "../persistence-hooks.js";
 import type { ManagedAgent } from "./agent-manager.js";
 import type {
@@ -988,4 +988,25 @@ describe("AgentStorage", () => {
     const after = await afterReload.listAll();
     expect(after.some((r) => r.id === agentId)).toBe(false);
   });
+});
+
+test("Neko agent record round trip", () => {
+  const time = "2026-01-01T00:00:00.000Z";
+  const extras = {
+    leadContextCheckpoint: { progress: "p", nextStep: "n", savedAt: time, sessionId: "s" },
+    accountPoolBinding: { id: "example", identity: "a".repeat(64) },
+    leadMessageReactions: [{ sessionId: "s", provider: "codex", messageId: "m", emoji: "👍" }],
+  };
+  const source = parseStoredAgentRecord({
+    id: "fixture",
+    provider: "codex",
+    cwd: "/tmp",
+    createdAt: time,
+    updatedAt: time,
+    labels: { "paseo.role": "lead" },
+    ...extras,
+  });
+  expect(source).toMatchObject(extras);
+  const after = parseStoredAgentRecord(JSON.parse(JSON.stringify(source)));
+  expect(after).toMatchObject(extras);
 });

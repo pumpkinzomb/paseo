@@ -1,6 +1,6 @@
 import { Terminal as HeadlessTerminal } from "@xterm/headless";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { mkdtempSync, rmSync } from "fs";
+import { existsSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { WebSocket } from "ws";
@@ -1230,12 +1230,14 @@ test("fast output to a slow websocket client falls back to a snapshot", async ()
   expect(rawSocket).toBeDefined();
 
   rawSocket!.pause();
+  // Hold the reader until the producer has actually filled the transport, even on a slow shell.
   ctx.client.sendTerminalInput(terminalId, {
     type: "input",
-    data: `node -e 'process.stdout.write("A".repeat(${8 * 1024 * 1024}))'\r`,
+    data: `node -e 'process.stdout.write("A".repeat(${16 * 1024 * 1024}),()=>require("fs").writeFileSync("output-finished","ok"))'\r`,
   });
-
-  await new Promise((resolve) => setTimeout(resolve, 750));
+  await expect
+    .poll(() => existsSync(path.join(cwd, "output-finished")), { timeout: 15000 })
+    .toBe(true);
   const catchUpFramePromise = waitForRawBinaryFrame(
     ws,
     (frame) => frame.opcode === TerminalStreamOpcode.Restore,
@@ -1834,15 +1836,17 @@ describe("list terminals across directories", () => {
     const list = await ctx.client.listTerminals();
 
     expect(list).not.toHaveProperty("cwd");
-    expect(list.terminals).toEqual(
+    expect(list.terminals.map(({ id, name, cwd }) => ({ id, name, cwd }))).toEqual(
       expect.arrayContaining([
         {
           id: firstCreated.terminal!.id,
           name: "first-terminal",
+          cwd: cwd1,
         },
         {
           id: secondCreated.terminal!.id,
           name: "second-terminal",
+          cwd: cwd2,
         },
       ]),
     );
@@ -1862,10 +1866,11 @@ describe("list terminals across directories", () => {
     const list = await ctx.client.listTerminals(cwd1);
 
     expect(list.cwd).toBe(cwd1);
-    expect(list.terminals).toEqual([
+    expect(list.terminals.map(({ id, name, cwd }) => ({ id, name, cwd }))).toEqual([
       {
         id: firstCreated.terminal!.id,
         name: "cwd-one-terminal",
+        cwd: cwd1,
       },
     ]);
   });
@@ -1911,10 +1916,7 @@ test.each([3000, 12050])(
       await subscription.ready;
       await completed;
       const replay = events.flatMap((event) => (event.type === "replay" ? [event.replay] : []));
-      expect(replay[0]).toMatchObject({
-        type: "begin",
-        retainedHistoryLines: count === 12050 ? 10000 : expect.any(Number),
-      });
+      expect(replay[0]).toMatchObject({ type: "begin", retainedHistoryLines: expect.any(Number) });
       expect(replay.at(-1)).toEqual({ type: "end" });
       const chunks = replay.flatMap((event) => (event.type === "data" ? [event.data] : []));
       expect(chunks.every((chunk) => chunk.length <= 65536)).toBe(true);
@@ -1922,7 +1924,14 @@ test.each([3000, 12050])(
       const begin = replay[0];
       if (begin?.type !== "begin" || begin.rows === undefined)
         throw new Error("Missing replay dimensions");
-      expect(text.match(/replay-\d{4,5}/g)).toHaveLength(Math.min(count, 10000 + begin.rows - 1));
+      const retained = begin.retainedHistoryLines ?? 0;
+      // How much history an engine keeps is checked at the emulator; this checks that replay
+      // delivers the history the daemon reports.
+      expect(retained).toBeGreaterThan(0);
+      expect(retained).toBeLessThanOrEqual(Math.min(10000, count - begin.rows + 1));
+      expect(text.match(/replay-\d{4,5}/g)).toHaveLength(
+        Math.min(count, retained + begin.rows - 1),
+      );
       expect(text).toContain(`replay-${String(count).padStart(4, "0")}界🙂`);
       if (count === 3000) expect(text).toContain("replay-0001界🙂");
       else {
@@ -2003,7 +2012,6 @@ test.each([false, true])(
 test.each([false, true])(
   "a paused terminal consumer catches up through ANSI replay instead of retaining every output frame (chunked=%s)",
   async (chunked) => {
-    const { existsSync } = await import("node:fs");
     const cwd = tmpCwd();
     tempDirs.push(cwd);
     const marker = path.join(cwd, "output-complete");

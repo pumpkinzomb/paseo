@@ -6,7 +6,7 @@ import type { AgentTimelineItem, ConversationRewindCut } from "../agent-sdk-type
 import type { ProviderSubagentDescriptor } from "../provider-subagents/store.js";
 import { limitAgentTimelineItemContent } from "../agent-timeline-content.js";
 import type { AgentTimelineFetchResult, AgentTimelineRow } from "../agent-timeline-store-types.js";
-import { DeferredTimelineBackend, TIMELINE_CONTRACT_BACKENDS } from "./testing.js";
+import { DeferredTimelineBackend, switchProvider, TIMELINE_CONTRACT_BACKENDS } from "./testing.js";
 import { selectReferenceProjectedTimelinePage } from "../test-utils/timeline-page-reference.js";
 import {
   AgentTimeline,
@@ -110,6 +110,10 @@ describe.each(
         rejected: true,
       },
     ]);
+    expect(
+      (await timeline.findDeliveryEvidence(scope, { messageIds: ["rejected"], callIds: [] }))
+        .matches,
+    ).toEqual([]);
     const input = {
       seq: commits[0]!.row.seq,
       reaction: "👍" as const,
@@ -677,11 +681,12 @@ describe("projected timeline retention", () => {
     expect(row).toMatchObject({ seqStart: 1, seqEnd: 10 });
     expect(row.item).toMatchObject({ type: "assistant_message", messageId: "m" });
     expect(Buffer.byteLength(JSON.stringify(row.item))).toBeLessThanOrEqual(256 * 1024);
-    // The resident projection keeps the whole message for completion notifications.
+    // The resident projection bounds the merged message at write time as well as on fetch.
     const [resident] = await timeline.readRows(root("agent"));
-    expect(resident.item.type === "assistant_message" && resident.item.text).toHaveLength(
-      10 * chunk.length,
+    expect(Buffer.byteLength(JSON.stringify(resident.item), "utf8")).toBeLessThanOrEqual(
+      256 * 1024,
     );
+    expect(resident.item).toEqual(row.item);
   });
 });
 
@@ -2146,3 +2151,111 @@ describe.each(TIMELINE_CONTRACT_BACKENDS)("turn metrics over a '$name' backend",
     ]);
   });
 });
+
+describe.each(TIMELINE_CONTRACT_BACKENDS)(
+  "delivery evidence over a $name backend",
+  ({ create }) => {
+    const scope = root("recipient");
+
+    function prompt(text: string, ids: { messageId?: string; clientMessageId?: string } = {}) {
+      return { type: "user_message", text, ...ids } as const;
+    }
+
+    function delivered(callId: string): AgentTimelineItem {
+      return {
+        type: "tool_call",
+        callId,
+        name: "agent_message",
+        status: "completed",
+        error: null,
+        detail: { type: "plain_text", text: callId },
+      };
+    }
+
+    async function record(timeline: AgentTimeline, items: readonly AgentTimelineItem[]) {
+      await timeline.append(
+        scope,
+        items.map((item) => ({ item })),
+      );
+    }
+
+    async function open(): Promise<AgentTimeline> {
+      const timeline = new AgentTimeline(create());
+      await timeline.create(scope);
+      return timeline;
+    }
+
+    it("returns the rows standing for the requested messages and the newest prompt", async () => {
+      const timeline = await open();
+      const bySubmittedId = prompt("first", { messageId: "native-1", clientMessageId: "sent-1" });
+      const byProviderId = prompt("second", { messageId: "sent-2" });
+      const agentMessage = delivered("paseo-agent-message:sent-3");
+      const changeRequest = delivered("paseo-change-request:sent-4");
+      const last = prompt("last", { messageId: "native-2" });
+      await record(timeline, [
+        bySubmittedId,
+        byProviderId,
+        agentMessage,
+        // A message id is not a tool call's key.
+        delivered("sent-1"),
+        changeRequest,
+        delivered("paseo-agent-message:unrequested"),
+        last,
+        { type: "assistant_message", text: "answer" },
+      ]);
+
+      expect(
+        await timeline.findDeliveryEvidence(scope, {
+          messageIds: ["sent-1", "sent-2", "missing"],
+          callIds: ["paseo-agent-message:sent-3", "paseo-change-request:sent-4"],
+        }),
+      ).toEqual({
+        matches: [bySubmittedId, byProviderId, agentMessage, changeRequest],
+        lastPrompt: last,
+      });
+    });
+
+    it("finds messages delivered before a provider switch", async () => {
+      const timeline = await open();
+      const sent = prompt("before", { clientMessageId: "sent-1" });
+      const agentMessage = delivered("paseo-agent-message:sent-2");
+      await record(timeline, [sent, agentMessage]);
+      await switchProvider(timeline, scope);
+
+      const keys = { messageIds: ["sent-1"], callIds: ["paseo-agent-message:sent-2"] };
+      expect(await timeline.findDeliveryEvidence(scope, keys)).toEqual({
+        matches: [sent, agentMessage],
+        lastPrompt: sent,
+      });
+    });
+
+    it("ignores messages a rewind removed from the conversation", async () => {
+      const timeline = await open();
+      const kept = prompt("kept", { messageId: "kept" });
+      await record(timeline, [
+        kept,
+        prompt("removed", { messageId: "removed" }),
+        delivered("paseo-agent-message:sent-1"),
+      ]);
+      const intent = await timeline.beginRewind(scope, "removed");
+      await timeline.recordRewindCut(scope, intent.id, { kind: "at_target" });
+      await timeline.completeRewind(scope, intent.id);
+
+      const keys = { messageIds: ["removed"], callIds: ["paseo-agent-message:sent-1"] };
+      expect(await timeline.findDeliveryEvidence(scope, keys)).toEqual({
+        matches: [],
+        lastPrompt: kept,
+      });
+    });
+
+    it("has no evidence in an empty history", async () => {
+      const timeline = await open();
+
+      const keys = { messageIds: ["sent-1"], callIds: [] };
+      expect(await timeline.findDeliveryEvidence(scope, keys)).toEqual({
+        matches: [],
+        lastPrompt: null,
+      });
+    });
+  },
+);

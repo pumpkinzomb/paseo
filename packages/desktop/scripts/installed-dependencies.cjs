@@ -13,6 +13,15 @@ const files = [
     "ort-wasm-simd-threaded.wasm",
     "ort-wasm-simd-threaded.mjs",
   ].map((name) => "Resources/local-memory/" + name),
+  ...["terminal/ghostty-vt", "terminal-worker"].flatMap((folder) =>
+    ["ghostty-vt.wasm", "ghostty-callbacks.wasm"].map(
+      (file) =>
+        "Resources/app.asar.unpacked/node_modules/@getpaseo/server/dist/server/" +
+        folder +
+        "/wasm/" +
+        file,
+    ),
+  ),
   "Resources/app.asar",
   "Resources/app-dist/index.html",
   "Resources/app.asar.unpacked/dist/daemon/node-entrypoint-runner.js",

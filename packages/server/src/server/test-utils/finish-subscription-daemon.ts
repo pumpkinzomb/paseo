@@ -31,7 +31,13 @@ const daemon = await createTestPaseoDaemon({
       String(prompt).includes("HOLD_CHILD") ? held.promise : Promise.resolve(),
   }),
 });
-process.send({ port: daemon.port, paseoHome: daemon.paseoHome, cwd: daemon.workDir });
+if (!daemon.ownerEndpoint) throw new Error("Expected the fixture owner IPC endpoint");
+process.send({
+  ownerEndpoint: daemon.ownerEndpoint,
+  port: daemon.port,
+  paseoHome: daemon.paseoHome,
+  cwd: daemon.workDir,
+});
 process.on("message", (message) => {
   if (message === "finish") held.resolve();
   if (message === "release-resume") resumeReleased.resolve();

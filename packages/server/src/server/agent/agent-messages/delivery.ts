@@ -12,13 +12,15 @@ import type {
   QueuedProviderSwitch,
   UploadedFileAttachment,
 } from "@getpaseo/protocol/messages";
-import type {
-  AgentPromptContentBlock,
-  AgentPromptInput,
-  AgentTimelineItem,
-} from "../agent-sdk-types.js";
+import type { AgentPromptContentBlock, AgentPromptInput } from "../agent-sdk-types.js";
+import type { DeliveryEvidence, DeliveryKeys } from "../timeline/index.js";
 import { resolveAgentPrompt, type ResolvedAgentPrompt } from "../prompt-attachments.js";
-import { envelopeMessage, prepareAgentMessage, type AgentPromptSource } from "./envelope.js";
+import {
+  deliveryKeys,
+  envelopeMessage,
+  prepareAgentMessage,
+  type AgentPromptSource,
+} from "./envelope.js";
 import { describeAgentMessage, type AgentMessageBehavior } from "./guidance.js";
 import { findSubmitted } from "./internal/submitted.js";
 import {
@@ -204,7 +206,7 @@ interface Dependencies {
   /** Called after startup recovery confirms durable removal of `clearedMessageIds` rows. */
   onClearedMessageIdsPurged?: (recipientId: string, ids: readonly string[]) => Promise<void> | void;
   /** The recipient's history, to tell which interrupted dispatches already reached it. */
-  readHistory?: (recipientId: string) => Promise<readonly AgentTimelineItem[]>;
+  readDeliveryEvidence?: (recipientId: string, keys: DeliveryKeys) => Promise<DeliveryEvidence>;
   /** A message reached its recipient. Resolves before the message leaves the store. */
   onDelivered?: (
     message: Pick<EnqueueStoreInput, "recipientId" | "id" | "fingerprint">,
@@ -1435,14 +1437,15 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
 
   /** Settle the dispatches a crash or shutdown interrupted, from what the history shows. */
   async function reconcile(recipientId: string, interrupted: Admitted[]): Promise<void> {
-    let history: readonly AgentTimelineItem[] = [];
+    const queued = interrupted.filter(isQueued);
+    let evidence: DeliveryEvidence = { matches: [], lastPrompt: null };
     try {
-      history = (await dependencies.readHistory?.(recipientId)) ?? [];
+      const keys = deliveryKeys(idsOf(queued));
+      evidence = (await dependencies.readDeliveryEvidence?.(recipientId, keys)) ?? evidence;
     } catch (error) {
       report(error, recipientId, idsOf(interrupted));
     }
-    const queued = interrupted.filter(isQueued);
-    const submitted = findSubmitted(history, queued, { exactIdOnly: true });
+    const submitted = findSubmitted(evidence, queued, { exactIdOnly: true });
     const admitted = queued.filter((message) => submitted.has(message.id));
     await complete(recipientId, admitted, "turn_started");
     const withheld = queued.filter((message) => !submitted.has(message.id));

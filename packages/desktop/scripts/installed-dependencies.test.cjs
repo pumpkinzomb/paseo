@@ -92,3 +92,15 @@ test("Mac mini verifies signature, then dependencies, then idle state before shu
     last = pos;
   }
 });
+
+test("both terminal engines need the VT module and the callback trampoline before restart", async (t) => {
+  const wasm = required.filter((name) => name.includes("/wasm/"));
+  assert.equal(wasm.length, 4);
+  for (const name of wasm) {
+    const { app, file, zip } = setup(t);
+    fs.truncateSync(file(name));
+    assert.throws(() => checkBundle(app), /dependency/);
+    await assert.rejects(checkArchive(zip()), /dependency/);
+    fs.writeFileSync(file(name), "fixture");
+  }
+});

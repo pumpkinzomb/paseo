@@ -108,7 +108,8 @@ async function restartFixture(
   });
   const ready = await Promise.race([
     once(child, "message").then(
-      ([message]) => message as { port: number; paseoHome: string; cwd: string },
+      ([message]) =>
+        message as { ownerEndpoint: string; port: number; paseoHome: string; cwd: string },
     ),
     once(child, "exit").then(([code]) => {
       throw new Error(`Fixture exited ${code}: ${output}`);
@@ -160,7 +161,7 @@ test.each([false, true])(
         new StreamableHTTPClientTransport(
           new URL(`http://127.0.0.1:${first.port}/_internal/mcp/agents?callerAgentId=${parent.id}`),
           {
-            requestInit: ownerRequest(first.ownerEndpoint!),
+            requestInit: ownerRequest(first.ownerEndpoint),
           },
         ),
       );
@@ -493,7 +494,7 @@ test.each([false, true])(
         new StreamableHTTPClientTransport(
           new URL(`http://127.0.0.1:${first.port}/_internal/mcp/agents?callerAgentId=${parent.id}`),
           {
-            requestInit: ownerRequest(first.ownerEndpoint!),
+            requestInit: ownerRequest(first.ownerEndpoint),
           },
         ),
       );
@@ -530,6 +531,65 @@ test.each([false, true])(
   60000,
 );
 
+/** Leaves the queue as a crash does between the provider taking a message and its removal. */
+async function saveInterruptedDispatch(
+  paseoHome: string,
+  message: { recipientId: string; id: string; text: string },
+): Promise<void> {
+  const database = openDaemonDatabase({
+    path: path.join(paseoHome, "paseo.db"),
+    modules: [agentMessageQueueSchema],
+    logger: createTestLogger(),
+  });
+  try {
+    const store = createSqliteAgentMessageQueueStore(database);
+    const enqueuedAt = new Date().toISOString();
+    await store.enqueue({
+      ...message,
+      enqueuedAt,
+      attachments: [],
+      source: null,
+      unarchive: true,
+      clearPendingPermissions: false,
+      urgency: null,
+      held: false,
+    });
+    await store.markDispatching(message.recipientId, [message.id], enqueuedAt);
+  } finally {
+    database.close();
+  }
+}
+
+test("after a crash only the confirmed dispatch is removed and neither is replayed", async () => {
+  await withDaemons(async ({ root, start, connect }) => {
+    const first = await start();
+    const client = await connect(first.port);
+    const agent = await client.createAgent({
+      provider: "claude",
+      cwd: first.cwd,
+      modeId: "full-access",
+    });
+    await client.sendMessage(agent.id, "DELIVERED_NOTE", { messageId: "delivered" });
+    await client.waitForFinish(agent.id, SETTLE.timeout);
+    await client.close();
+    await stopFixture(first.child, true);
+    for (const [id, text] of [
+      ["delivered", "DELIVERED_NOTE"],
+      ["lost", "LOST_NOTE"],
+    ]) {
+      await saveInterruptedDispatch(first.paseoHome, { recipientId: agent.id, id, text });
+    }
+
+    await start();
+    await expect
+      .poll(() => readSavedQueue(first.paseoHome, agent.id), SETTLE)
+      .toMatchObject([{ id: "lost", state: "dispatching" }]);
+    expect(await promptsContaining(root, "LOST_NOTE")).toHaveLength(0);
+
+    expect(await promptsContaining(root, "DELIVERED_NOTE")).toHaveLength(1);
+  });
+}, 60000);
+
 test("Stop holds the queue and its finish notice across a restart until the next prompt", async () => {
   await withDaemons(async ({ root, start, connect }) => {
     const first = await start();
@@ -545,7 +605,7 @@ test("Stop holds the queue and its finish notice across a restart until the next
       new StreamableHTTPClientTransport(
         new URL(`http://127.0.0.1:${first.port}/_internal/mcp/agents?callerAgentId=${parent.id}`),
         {
-          requestInit: ownerRequest(first.ownerEndpoint!),
+          requestInit: ownerRequest(first.ownerEndpoint),
         },
       ),
     );
@@ -662,29 +722,11 @@ test("a message the saved timeline holds is not sent again after a crash mid-dis
     await stopFixture(first.child, false);
     // What a daemon leaves when it dies after the provider took a queued message.
     expect(existsSync(path.join(first.paseoHome, "agent-queues"))).toBe(false);
-    const database = openDaemonDatabase({
-      path: path.join(first.paseoHome, "paseo.db"),
-      modules: [agentMessageQueueSchema],
-      logger: createTestLogger(),
+    await saveInterruptedDispatch(first.paseoHome, {
+      recipientId: agent.id,
+      id: "crashed-delivery",
+      text,
     });
-    try {
-      const store = createSqliteAgentMessageQueueStore(database);
-      await store.enqueue({
-        id: "crashed-delivery",
-        recipientId: agent.id,
-        enqueuedAt: new Date().toISOString(),
-        text,
-        attachments: [],
-        source: null,
-        unarchive: true,
-        clearPendingPermissions: false,
-        urgency: null,
-        held: false,
-      });
-      await store.markDispatching(agent.id, ["crashed-delivery"], new Date().toISOString());
-    } finally {
-      database.close();
-    }
 
     const second = await start();
     const restarted = await connect(second.port);
