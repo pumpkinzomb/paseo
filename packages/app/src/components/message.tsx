@@ -1,3 +1,4 @@
+import { usePromptLanguage } from "@/agent-commands";
 import { AppearanceText } from "@/appearance/text";
 import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
@@ -19,11 +20,13 @@ import { Button } from "@/components/ui/button";
 import { TurnActionButton } from "@/components/turn-action-button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { MESSAGE_TEXT_DATASET } from "@/constants/message-text";
 import { isNative, isWeb } from "@/constants/platform";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
+import { PromptText } from "@/rich-text";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { LabelShimmer, useLabelMeasurements } from "@/components/label-shimmer";
@@ -440,10 +443,26 @@ function UserBranchActions({
   );
 }
 
-const MESSAGE_TEXT_DATASET = { messageText: "true" };
-
 function canBranchMessage(hasText: boolean, pending: boolean, branch: unknown) {
   return hasText && !pending && Boolean(branch);
+}
+
+/** A prompt as it was written, with the chat's file, command and skill pills. */
+function PromptBody({ source }: { source: string }) {
+  const prompt = usePromptLanguage();
+  return <PromptText source={source} prompt={prompt} style={userMessageStylesheet.text} />;
+}
+
+/** A person's prompt shows pills. A notification from another agent shows as plain text. */
+function UserMessageText({ text, isFromAgent }: { text: string; isFromAgent: boolean }) {
+  if (!isFromAgent) {
+    return <PromptBody source={text} />;
+  }
+  return (
+    <AppearanceText selectable style={userMessageStylesheet.text} dataSet={MESSAGE_TEXT_DATASET}>
+      {text}
+    </AppearanceText>
+  );
 }
 
 export const UserMessage = memo(function UserMessage({
@@ -556,15 +575,7 @@ export const UserMessage = memo(function UserMessage({
               serverId={serverId}
               availableWidth={attachmentLineWidth}
             />
-            {hasText ? (
-              <AppearanceText
-                selectable
-                style={userMessageStylesheet.text}
-                dataSet={MESSAGE_TEXT_DATASET}
-              >
-                {message}
-              </AppearanceText>
-            ) : null}
+            {hasText ? <UserMessageText text={message} isFromAgent={Boolean(sender)} /> : null}
           </MessagePreview>
           {leadReaction ? (
             <Text testID="lead-message-reaction" style={userMessageStylesheet.reaction}>

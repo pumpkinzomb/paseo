@@ -58,10 +58,13 @@ export class VoiceSessions {
     const source = this.delivery.currentSource;
     if (!source) throw new Error("Voice request has no source");
     const existing = this.sources.get(source);
-    if (existing?.closing) return existing.owner.release().then(() => this.handleMessage(message, stillAllowed));
+    if (existing?.closing)
+      return existing.owner.release().then(() => this.handleMessage(message, stillAllowed));
     const active = existing ?? this.startSource(source);
     const pending = Promise.resolve().then(() => {
-      return active.closing ? undefined : this.dispatch(active.voice, message, stillAllowed);
+      return active.closing
+        ? this.emitClosingDictationError(message)
+        : this.dispatch(active.voice, message, stillAllowed);
     });
     active.pending.add(pending);
     const finished = () => {
@@ -111,7 +114,40 @@ export class VoiceSessions {
       );
   }
 
-  private async dispatch(voice: VoiceSession, message: VoiceMessage, stillAllowed?: () => boolean): Promise<void> {
+  private async emitClosingDictationError(message: VoiceMessage): Promise<void> {
+    if (
+      message.type !== "dictation_stream_start" &&
+      message.type !== "dictation_stream_chunk" &&
+      message.type !== "dictation_stream_finish"
+    ) {
+      return;
+    }
+    let owner: OwnedOperation;
+    try {
+      owner = this.delivery.operation(isVoiceOutput, () => {});
+    } catch {
+      // Socket is already detached/closed; nothing can be delivered.
+      return;
+    }
+    try {
+      owner.emit({
+        type: "dictation_stream_error",
+        payload: {
+          dictationId: message.dictationId,
+          error: "Voice session is closing",
+          retryable: true,
+        },
+      });
+    } finally {
+      await owner.release();
+    }
+  }
+
+  private async dispatch(
+    voice: VoiceSession,
+    message: VoiceMessage,
+    stillAllowed?: () => boolean,
+  ): Promise<void> {
     switch (message.type) {
       case "voice_audio_chunk":
         return voice.handleAudioChunk(message);

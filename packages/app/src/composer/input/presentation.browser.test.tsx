@@ -1,3 +1,4 @@
+import { CoreRegistriesProvider } from "@/core-actions/testing";
 import React from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -6,6 +7,12 @@ import { ComposerInputPresentation } from "./presentation";
 
 vi.mock("@/components/ui/button", () => ({ Button: () => null }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
+const noop = () => {};
+const surface = <textarea defaultValue="Draft" />;
+function attachments(names: string[]) {
+  return names.length > 0 ? <div data-testid="attachments">{names.join(", ")}</div> : null;
+}
 
 it("shows attachments added to fullscreen without replacing the editor", () => {
   vi.stubGlobal("React", React);
@@ -16,24 +23,24 @@ it("shows attachments added to fullscreen without replacing the editor", () => {
   function render(fullscreen: boolean, names: string[]) {
     flushSync(() => {
       root.render(
-        <ComposerInputPresentation
-          fullscreen={fullscreen}
-          controlSizing="pointer"
-          surface={<textarea defaultValue="Draft" />}
-          toolbar={null}
-          send={null}
-          error={null}
-          onExit={() => {}}
-          inputWrapperRef={null}
-          inputWrapperStyle={undefined}
-          inputPointerEvents="auto"
-          attachmentSlot={
-            names.length > 0 ? <div data-testid="attachments">{names.join(", ")}</div> : null
-          }
-          showFullscreenButton={false}
-          onEnter={() => {}}
-          overlay={null}
-        />,
+        <CoreRegistriesProvider>
+          <ComposerInputPresentation
+            fullscreen={fullscreen}
+            controlSizing="pointer"
+            surface={surface}
+            toolbar={null}
+            send={null}
+            error={null}
+            onExit={noop}
+            inputWrapperRef={null}
+            inputWrapperStyle={undefined}
+            inputPointerEvents="auto"
+            attachmentSlot={attachments(names)}
+            showFullscreenButton={false}
+            onEnter={noop}
+            overlay={null}
+          />
+        </CoreRegistriesProvider>,
       );
     });
   }

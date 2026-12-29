@@ -1,13 +1,14 @@
 import {
-  Children,
-  isValidElement,
   useCallback,
   useImperativeHandle,
   useMemo,
   useRef,
+  Children,
+  isValidElement,
   type ReactNode,
 } from "react";
 import { View } from "react-native";
+import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { AppearanceText as Text } from "@/appearance/text";
 import type {
@@ -22,7 +23,13 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
+import { DropdownTrigger, DropdownTriggerView } from "@/components/ui/dropdown-trigger";
+import {
+  SelectField,
+  type SelectCustomValueProps,
+  type SelectFieldOption,
+  type SelectFieldTriggerProps,
+} from "@/components/ui/select-field";
 import { settingsStyles } from "@/styles/settings";
 import { ControlSizeProvider } from "@/components/ui/control-size";
 import { ExternalLink, type ExternalLinkProps } from "@/components/ui/external-link";
@@ -42,7 +49,7 @@ export { SettingsBackLink, SettingsDetailHeader } from "./detail-header";
 export { SettingsInfoTip } from "./headings/settings-info-tip";
 export { ListSettingsRows, MenuSettingsRows } from "./row-density";
 
-export type SettingsRowControlLayout = "intrinsic" | "fill";
+export type SettingsRowControlLayout = "intrinsic" | "fill" | "paired";
 
 /**
  * What app screens can add to a plugin-facing row: an accessory beside the label, such as an info
@@ -228,20 +235,100 @@ export function SettingsSelect<Value extends string>({
   options,
   onValueChange,
   disabled,
+  placeholder,
+  searchable = false,
+  searchPlaceholder,
+  allowCustomValue,
+  customValuePrefix,
+  onCustomValue,
+  emptyText,
+  beside,
   ...row
-}: SettingsSelectProps<Value> & AppRowExtras) {
-  const selectedLabel = options.find((option) => option.value === value)?.label ?? value;
-  return (
-    <SettingsRow {...row}>
+}: Omit<SettingsSelectProps<Value>, "value"> &
+  AppRowExtras & {
+    /** Undefined while nothing is chosen, which no option stands for. */
+    value: Value | undefined;
+    placeholder?: string;
+    searchable?: boolean;
+    searchPlaceholder?: string;
+    emptyText?: string;
+    /**
+     * A control on the select's own line, such as the key a chosen option needs. Drawn in the
+     * `"paired"` layout, which keeps the line while there is nothing beside the select.
+     */
+    beside?: ReactNode;
+  } & SelectCustomValueProps<(value: string) => void>) {
+  const { t } = useTranslation();
+  const selectedLabel =
+    options.find((option) => option.value === value)?.label ?? value ?? placeholder ?? "";
+  const accessibilityLabel = `${row.label}: ${selectedLabel}`;
+  const paired = row.controlLayout === "paired";
+  const alignEnd = !paired;
+  const selectOptions = useMemo<SelectFieldOption<Value>[]>(
+    () =>
+      options.map((option) => ({
+        id: option.value,
+        value: option.value,
+        label: option.label,
+      })),
+    [options],
+  );
+  const handleSelectChange = useCallback(
+    (nextValue: Value) => {
+      onValueChange(nextValue);
+    },
+    [onValueChange],
+  );
+  const renderTrigger = useCallback(
+    (triggerProps: SelectFieldTriggerProps) => (
+      <DropdownTriggerView disabled={triggerProps.disabled} pressed={triggerProps.active}>
+        {triggerProps.display?.label ?? triggerProps.placeholder}
+      </DropdownTriggerView>
+    ),
+    [],
+  );
+  const selectedDisplay = useMemo(
+    () => (value !== undefined || placeholder ? { label: selectedLabel } : null),
+    [placeholder, selectedLabel, value],
+  );
+  const customValueProps: SelectCustomValueProps<(value: string) => void> = allowCustomValue
+    ? { allowCustomValue: true, customValuePrefix, onCustomValue }
+    : { allowCustomValue: false };
+  const control =
+    searchable || allowCustomValue ? (
+      <SelectField<Value>
+        field={false}
+        label={row.label}
+        value={value ?? null}
+        selectedDisplay={selectedDisplay}
+        options={selectOptions}
+        onChange={handleSelectChange}
+        placeholder={placeholder ?? ""}
+        emptyText={emptyText ?? t("common.empty.noOptionsMatchSearch")}
+        disabled={disabled}
+        searchable={searchable}
+        searchPlaceholder={searchPlaceholder}
+        desktopPlacement={alignEnd ? "bottom-end" : "bottom-start"}
+        desktopMinWidth={220}
+        triggerAccessibilityLabel={accessibilityLabel}
+        renderTrigger={renderTrigger}
+        {...customValueProps}
+      />
+    ) : (
       <DropdownMenu>
         <DropdownTrigger
           disabled={disabled}
           accessibilityRole="button"
-          accessibilityLabel={`${row.label}: ${selectedLabel}`}
+          accessibilityLabel={accessibilityLabel}
         >
           {selectedLabel}
         </DropdownTrigger>
-        <DropdownMenuContent side="bottom" align="end" width={220} scrollable>
+        <DropdownMenuContent
+          side="bottom"
+          align={alignEnd ? "end" : "start"}
+          width={220}
+          scrollable
+        >
           {options.map((option) => (
             <SettingsOption
               key={option.value}
@@ -252,6 +339,17 @@ export function SettingsSelect<Value extends string>({
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
+    );
+  if (!paired) {
+    return <SettingsRow {...row}>{control}</SettingsRow>;
+  }
+  return (
+    <SettingsRow {...row}>
+      <View style={styles.pairedLine}>
+        {/* Alone, the select fills the line; with a control beside it, it keeps to its label. */}
+        <View style={beside ? undefined : styles.pairedSelectAlone}>{control}</View>
+        {beside}
+      </View>
     </SettingsRow>
   );
 }
@@ -262,9 +360,10 @@ export function SettingsInput({
   placeholder,
   disabled,
   secureTextEntry,
+  trailing,
   ref,
   ...row
-}: SettingsInputProps & AppRowExtras) {
+}: SettingsInputProps & AppRowExtras & { onSubmitEditing?: () => void; trailing?: ReactNode }) {
   const input = useRef<EditingTextInputHandle>(null);
   useImperativeHandle(
     ref,
@@ -285,6 +384,7 @@ export function SettingsInput({
         placeholder={placeholder}
         editable={!disabled}
         secureTextEntry={secureTextEntry}
+        trailing={trailing}
         accessibilityLabel={row.label}
       />
     </SettingsRow>
@@ -307,6 +407,8 @@ export function SettingsAction({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  pairedLine: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  pairedSelectAlone: { flexGrow: 1 },
   switchWithMenu: {
     flexDirection: "row",
     alignItems: "center",

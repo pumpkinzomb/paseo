@@ -73,6 +73,19 @@ export interface GitCommandResult<Output = string> {
   signal: NodeJS.Signals | null;
 }
 
+/** Git ran and exited with a code the caller did not accept. */
+export class GitCommandError extends Error {
+  readonly stdout: string;
+  readonly stderr: string;
+
+  constructor(message: string, printed: { stdout: string; stderr: string }) {
+    super(message);
+    this.name = "GitCommandError";
+    this.stdout = printed.stdout;
+    this.stderr = printed.stderr;
+  }
+}
+
 export type RunGitCommand = (
   args: string[],
   options: GitCommandOptions,
@@ -134,7 +147,7 @@ interface GitCommandMetricsState {
   completed: number;
   active: number;
   maxConcurrent: number;
-  lastSubmittedAtMs: number;
+  lastActivityAtMs: number;
 }
 
 let gitCommandMetricsState: GitCommandMetricsState | null = null;
@@ -148,7 +161,7 @@ export function startGitCommandMetrics(): void {
     completed: 0,
     active: 0,
     maxConcurrent: 0,
-    lastSubmittedAtMs: Date.now(),
+    lastActivityAtMs: Date.now(),
   };
 }
 
@@ -197,7 +210,7 @@ export async function waitForGitCommandMetricsIdle(options: {
       throw new Error("Git command metrics are not running");
     }
     const isComplete = state.completed === state.submitted;
-    const hasBeenQuiet = Date.now() - state.lastSubmittedAtMs >= options.quietMs;
+    const hasBeenQuiet = Date.now() - state.lastActivityAtMs >= options.quietMs;
     if (isComplete && hasBeenQuiet) {
       return;
     }
@@ -248,7 +261,7 @@ function submitGitCommandMetric(
   }
   state.submissions.push({ args: [...args], cwd, priority, provenance });
   state.submitted += 1;
-  state.lastSubmittedAtMs = Date.now();
+  state.lastActivityAtMs = Date.now();
   return state;
 }
 
@@ -270,6 +283,7 @@ function finishGitCommandMetric(
   }
   state.active = Math.max(0, state.active - 1);
   state.completed += 1;
+  state.lastActivityAtMs = Date.now();
   state.commands.push(metric);
 }
 
@@ -639,13 +653,15 @@ function executeGitCommand<Output>(
         });
 
         if (!truncated && !acceptExitCodes.includes(exitCode ?? -1)) {
-          const stderrPreview = result.stderr.trim() || "(no stderr)";
+          const stderrPreview =
+            result.stderr.slice(0, DEFAULT_STDERR_LIMIT).trim() || "(no stderr)";
           const truncationNote = result.truncated ? " (stdout truncated)" : "";
 
           settle(() =>
             reject(
-              new Error(
+              new GitCommandError(
                 `Git command failed: ${command}${truncationNote} (exit code: ${String(exitCode)}, signal: ${signal ?? "none"})\n${stderrPreview}`,
+                { stdout: String(result.stdout), stderr: result.stderr },
               ),
             ),
           );

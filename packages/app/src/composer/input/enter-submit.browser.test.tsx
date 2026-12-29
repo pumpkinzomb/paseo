@@ -45,6 +45,7 @@ const EMPTY_REPLACEMENT: TextReplacement = {
   text: "",
 };
 
+const submitTarget = { key: "submit", sendsTo: "submit", open: null };
 const EMPTY_ATTACHMENTS: [] = [];
 const EMPTY_MENU_ITEMS: [] = [];
 
@@ -64,9 +65,14 @@ function renderComposer(options: {
       <CoreRegistriesProvider>
         <ViewportProvider>
           <ToastProvider>
+            <output hidden data-test-draft>
+              {value}
+            </output>
             <PointerCapabilitiesProvider value={options.pointer ?? FINE_POINTER_SOURCE}>
               <ComposerKeyboardScopeProvider isPaneFocused isActiveComposer isCommandCenterTarget>
                 <MessageInput
+                  dictationTarget={submitTarget}
+                  muteAudioWhileDictating={false}
                   value={value}
                   onChangeText={setValue}
                   onSubmit={handleSubmit}
@@ -119,7 +125,9 @@ describe("MessageInput Enter-to-send across compact and desktop/touch capabiliti
     await textbox.click();
     await userEvent.type(textbox, "hello compact web");
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
-    await expect.element(textbox).toHaveValue("hello compact web\n");
+    await expect
+      .poll(() => document.querySelector("[data-test-draft]")?.textContent)
+      .toBe("hello compact web\n");
     expect(submitted).toEqual([]);
 
     await userEvent.type(textbox, "second line");
@@ -139,7 +147,9 @@ describe("MessageInput Enter-to-send across compact and desktop/touch capabiliti
     await textbox.click();
     await userEvent.type(textbox, "line 1");
     await userEvent.keyboard("{Enter}");
-    await expect.element(textbox).toHaveValue("line 1\n");
+    await expect
+      .poll(() => document.querySelector("[data-test-draft]")?.textContent)
+      .toBe("line 1\n");
     expect(submitted).toEqual([]);
 
     await userEvent.type(textbox, "line 2");
@@ -163,7 +173,9 @@ describe("MessageInput Enter-to-send across compact and desktop/touch capabiliti
     await textbox.click();
     await userEvent.type(textbox, "touch draft");
     await userEvent.keyboard("{Enter}");
-    await expect.element(textbox).toHaveValue("touch draft\n");
+    await expect
+      .poll(() => document.querySelector("[data-test-draft]")?.textContent)
+      .toBe("touch draft\n");
     expect(submitted).toEqual([]);
   });
 

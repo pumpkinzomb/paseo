@@ -1508,6 +1508,9 @@ const DEFAULT_SESSION_RPC_TIMEOUT_MS = 60_000;
 const SEND_AGENT_MESSAGE_TIMEOUT_MS = 150_000;
 // The daemon allows 90s per provider; retain its result through the delivery margin.
 const RECENT_PROVIDER_SESSIONS_TIMEOUT_MS = 100_000;
+// Matches how long the daemon lets Git run hooks, reach a remote, or wait for someone to approve a
+// credential prompt.
+const CHECKOUT_MUTATION_TIMEOUT_MS = 300_000;
 const PUSH_TOKEN_REVOCATION_TIMEOUT_MS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const DEFAULT_LIVENESS_TIMEOUT_MS = 5000;
@@ -1523,12 +1526,59 @@ const LIVENESS_FAILURE_RECONNECT_THRESHOLD = 2;
 
 /** Default timeout for waiting for connection before sending queued messages */
 const DEFAULT_SEND_QUEUE_TIMEOUT_MS = DEFAULT_SESSION_RPC_TIMEOUT_MS;
+const DEFAULT_DICTATION_START_TIMEOUT_MS = 30_000;
 const DEFAULT_DICTATION_FINISH_ACCEPT_TIMEOUT_MS = DEFAULT_SESSION_RPC_TIMEOUT_MS;
 const DEFAULT_DICTATION_FINISH_FALLBACK_TIMEOUT_MS = 5 * 60 * 1000;
 const DEFAULT_DICTATION_FINISH_TIMEOUT_GRACE_MS = 5000;
+const DEFAULT_DICTATION_FINISH_MAX_TIMEOUT_MS = 30 * 60 * 1000;
 
-function isWaiterTimeoutError(error: unknown): boolean {
-  return error instanceof Error && error.message.startsWith("Timeout waiting for message");
+export interface DictationStreamErrorOptions {
+  retryable: boolean;
+  reasonCode?: string;
+  missingModelIds?: string[];
+  cause?: unknown;
+}
+
+export class DictationStreamError extends Error {
+  readonly retryable: boolean;
+  readonly reasonCode?: string;
+  readonly missingModelIds?: string[];
+
+  constructor(message: string, options: DictationStreamErrorOptions) {
+    super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = "DictationStreamError";
+    this.retryable = options.retryable;
+    if (options.reasonCode !== undefined) {
+      this.reasonCode = options.reasonCode;
+    }
+    if (options.missingModelIds !== undefined) {
+      this.missingModelIds = [...options.missingModelIds];
+    }
+  }
+}
+
+export interface StartDictationStreamOptions {
+  timeoutMs?: number;
+}
+
+function isWaiterTimeoutError(error: unknown): error is DaemonConnectionError {
+  return error instanceof DaemonConnectionError && error.code === "DAEMON_REQUEST_TIMEOUT";
+}
+
+function toDictationStreamError(error: unknown): unknown {
+  if (error instanceof DictationStreamError) {
+    return error;
+  }
+  if (
+    isWaiterTimeoutError(error) ||
+    (error instanceof DaemonConnectionError && error.code === "DAEMON_CONNECTION_LOST")
+  ) {
+    return new DictationStreamError(error.message, {
+      retryable: true,
+      cause: error,
+    });
+  }
+  return error;
 }
 
 function normalizeClientId(value: unknown): string | null {
@@ -5777,7 +5827,12 @@ export class DaemonClientCore {
     return this.sendSessionMessageStrict({ type: "voice_audio_chunk", audio, format, isLast });
   }
 
-  async startDictationStream(dictationId: string, format: string): Promise<void> {
+  async startDictationStream(
+    dictationId: string,
+    format: string,
+    options?: StartDictationStreamOptions,
+  ): Promise<void> {
+    const timeoutMs = options?.timeoutMs ?? DEFAULT_DICTATION_START_TIMEOUT_MS;
     const ack = this.waitForWithCancel(
       (msg) => {
         if (msg.type !== "dictation_stream_ack") {
@@ -5791,7 +5846,7 @@ export class DaemonClientCore {
         }
         return msg.payload;
       },
-      30000,
+      timeoutMs,
       { skipQueue: true },
     );
     const ackPromise = ack.promise.then(() => undefined);
@@ -5806,11 +5861,11 @@ export class DaemonClientCore {
         }
         return msg.payload;
       },
-      30000,
+      timeoutMs,
       { skipQueue: true },
     );
     const errorPromise = streamError.promise.then((payload) => {
-      throw new Error(payload.error);
+      throw new DictationStreamError(payload.error, payload);
     });
 
     const cleanupError = new Error("Cancelled dictation start waiter");
@@ -5822,6 +5877,8 @@ export class DaemonClientCore {
       });
       const response = Promise.race([ackPromise, errorPromise]);
       await Promise.race([response, sent.then(() => response)]);
+    } catch (error) {
+      throw toDictationStreamError(error);
     } finally {
       ack.cancel(cleanupError);
       streamError.cancel(cleanupError);
@@ -5830,8 +5887,13 @@ export class DaemonClientCore {
     }
   }
 
-  sendDictationStreamChunk(dictationId: string, seq: number, audio: string, format: string): void {
-    this.sendSessionMessageStrict({
+  sendDictationStreamChunk(
+    dictationId: string,
+    seq: number,
+    audio: string,
+    format: string,
+  ): Promise<void> {
+    return this.sendSessionMessageStrict({
       type: "dictation_stream_chunk",
       dictationId,
       seq,
@@ -5888,7 +5950,7 @@ export class DaemonClientCore {
 
     const finalPromise = final.promise;
     const errorPromise = streamError.promise.then((payload) => {
-      throw new Error(payload.error);
+      throw new DictationStreamError(payload.error, payload);
     });
     const finishAcceptedPromise = finishAccepted.promise;
 
@@ -5930,28 +5992,75 @@ export class DaemonClientCore {
         return outcome.payload;
       }
 
-      let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
-      const timeoutPromise = new Promise<{ kind: "timeout" }>((resolve) => {
-        timeoutHandle = setTimeout(() => resolve({ kind: "timeout" }), timeoutMs);
+      const hardCeilingMs = Math.max(DEFAULT_DICTATION_FINISH_MAX_TIMEOUT_MS, timeoutMs);
+      let inactivityHandle: ReturnType<typeof setTimeout> | null = null;
+      let hardCeilingHandle: ReturnType<typeof setTimeout> | null = null;
+      let settled = false;
+      let resolveTimeoutPromise!: (value: { kind: "timeout"; timeoutMs: number }) => void;
+      const timeoutPromise = new Promise<{ kind: "timeout"; timeoutMs: number }>((resolve) => {
+        resolveTimeoutPromise = resolve;
       });
 
-      const outcome = await Promise.race([
-        finalOutcomePromise,
-        errorOutcomePromise,
-        timeoutPromise,
-      ]);
+      const resolveTimeout = (elapsedLimitMs: number) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        resolveTimeoutPromise({ kind: "timeout", timeoutMs: elapsedLimitMs });
+      };
 
-      if (timeoutHandle) {
-        clearTimeout(timeoutHandle);
-      }
+      const armInactivityTimer = () => {
+        if (settled) {
+          return;
+        }
+        if (inactivityHandle) {
+          clearTimeout(inactivityHandle);
+        }
+        inactivityHandle = setTimeout(() => resolveTimeout(timeoutMs), timeoutMs);
+      };
 
-      if (outcome.kind === "timeout") {
-        throw new Error(`Timeout waiting for dictation finalization (${timeoutMs}ms)`);
+      armInactivityTimer();
+      hardCeilingHandle = setTimeout(() => resolveTimeout(hardCeilingMs), hardCeilingMs);
+
+      const unsubscribeAck = this.on("dictation_stream_ack", (message) => {
+        if (message.payload.dictationId === dictationId) {
+          armInactivityTimer();
+        }
+      });
+      const unsubscribePartial = this.on("dictation_stream_partial", (message) => {
+        if (message.payload.dictationId === dictationId) {
+          armInactivityTimer();
+        }
+      });
+
+      try {
+        const outcome = await Promise.race([
+          finalOutcomePromise,
+          errorOutcomePromise,
+          timeoutPromise,
+        ]);
+
+        if (outcome.kind === "timeout") {
+          throw new DictationStreamError(
+            `Timeout waiting for dictation finalization (${outcome.timeoutMs}ms)`,
+            { retryable: true },
+          );
+        }
+        if (outcome.kind === "error") {
+          throw outcome.error;
+        }
+        return outcome.payload;
+      } finally {
+        settled = true;
+        if (inactivityHandle) {
+          clearTimeout(inactivityHandle);
+        }
+        if (hardCeilingHandle) {
+          clearTimeout(hardCeilingHandle);
+        }
+        unsubscribeAck();
+        unsubscribePartial();
       }
-      if (outcome.kind === "error") {
-        throw outcome.error;
-      }
-      return outcome.payload;
     };
 
     const cleanupError = new Error("Cancelled dictation finish waiter");
@@ -5974,6 +6083,9 @@ export class DaemonClientCore {
       if (firstOutcome.kind === "error") {
         throw firstOutcome.error;
       }
+      if (firstOutcome.kind === "accepted_error") {
+        throw firstOutcome.error;
+      }
 
       if (firstOutcome.kind === "accepted") {
         return await waitForFinalResult(
@@ -5982,11 +6094,14 @@ export class DaemonClientCore {
       }
 
       return await waitForFinalResult(DEFAULT_DICTATION_FINISH_FALLBACK_TIMEOUT_MS);
+    } catch (error) {
+      throw toDictationStreamError(error);
     } finally {
       final.cancel(cleanupError);
       streamError.cancel(cleanupError);
       finishAccepted.cancel(cleanupError);
       void finalPromise.catch(() => undefined);
+      void finalOutcomePromise.catch(() => undefined);
       void errorPromise.catch(() => undefined);
       void finishAcceptedPromise.catch(() => undefined);
     }
@@ -6144,6 +6259,7 @@ export class DaemonClientCore {
         addAll: input.addAll,
       },
       responseType: "checkout_commit_response",
+      timeout: CHECKOUT_MUTATION_TIMEOUT_MS,
     });
   }
 
@@ -6162,6 +6278,7 @@ export class DaemonClientCore {
         requireCleanTarget: input.requireCleanTarget,
       },
       responseType: "checkout_merge_response",
+      timeout: CHECKOUT_MUTATION_TIMEOUT_MS,
     });
   }
 
@@ -6179,28 +6296,86 @@ export class DaemonClientCore {
         requireCleanTarget: input.requireCleanTarget,
       },
       responseType: "checkout_merge_from_base_response",
+      timeout: CHECKOUT_MUTATION_TIMEOUT_MS,
     });
   }
 
-  async checkoutPull(cwd: string, requestId?: string): Promise<CheckoutPullPayload> {
+  private requireCheckoutRemoteOps(): void {
+    // COMPAT(checkoutRemoteOps): added in v0.23.0, remove gate after 2027-06-28.
+    // An older daemon drops the rebase and forceWithLease options and runs a plain pull or push.
+    if (this.lastServerInfoMessage?.features?.checkoutRemoteOps !== true) {
+      throw new HostFeatureUnsupportedError(
+        "checkoutRemoteOps",
+        "Update the host to fetch, sync, pull with rebase, or force push.",
+      );
+    }
+  }
+
+  /** `rebase` needs `features.checkoutRemoteOps`. */
+  async checkoutPull(
+    cwd: string,
+    requestId?: string,
+    options: { rebase?: boolean } = {},
+  ): Promise<CheckoutPullPayload> {
+    if (options.rebase) {
+      this.requireCheckoutRemoteOps();
+    }
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "checkout_pull_request",
         cwd,
+        rebase: options.rebase,
       },
       responseType: "checkout_pull_response",
+      timeout: CHECKOUT_MUTATION_TIMEOUT_MS,
     });
   }
 
-  async checkoutPush(cwd: string, requestId?: string): Promise<CheckoutPushPayload> {
+  /** `forceWithLease` needs `features.checkoutRemoteOps`. */
+  async checkoutPush(
+    cwd: string,
+    requestId?: string,
+    options: { forceWithLease?: boolean } = {},
+  ): Promise<CheckoutPushPayload> {
+    if (options.forceWithLease) {
+      this.requireCheckoutRemoteOps();
+    }
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "checkout_push_request",
         cwd,
+        forceWithLease: options.forceWithLease,
       },
       responseType: "checkout_push_response",
+      timeout: CHECKOUT_MUTATION_TIMEOUT_MS,
+    });
+  }
+
+  /** Fetches every remote. Needs `features.checkoutRemoteOps`. */
+  async checkoutFetch(
+    cwd: string,
+    requestId?: string,
+  ): Promise<CorrelatedResponsePayload<"checkout.fetch.response">> {
+    this.requireCheckoutRemoteOps();
+    return this.sendNamespacedCorrelatedSessionRequest<"checkout.fetch.response">({
+      requestId,
+      message: { type: "checkout.fetch.request", cwd },
+      timeout: CHECKOUT_MUTATION_TIMEOUT_MS,
+    });
+  }
+
+  /** Fetches, pulls, then pushes the current branch. Needs `features.checkoutRemoteOps`. */
+  async checkoutSync(
+    cwd: string,
+    requestId?: string,
+  ): Promise<CorrelatedResponsePayload<"checkout.sync.response">> {
+    this.requireCheckoutRemoteOps();
+    return this.sendNamespacedCorrelatedSessionRequest<"checkout.sync.response">({
+      requestId,
+      message: { type: "checkout.sync.request", cwd },
+      timeout: CHECKOUT_MUTATION_TIMEOUT_MS,
     });
   }
 
@@ -6289,6 +6464,7 @@ export class DaemonClientCore {
         baseRef: input.baseRef,
       },
       responseType: "checkout_pr_create_response",
+      timeout: CHECKOUT_MUTATION_TIMEOUT_MS,
     });
   }
 
@@ -10715,3 +10891,14 @@ function resolveAgentConfig(
 }
 
 export type { DiffCompare, DiffState, DiffEntry, ResolvedShas } from "./diff/index.js";
+
+export class HostFeatureUnsupportedError extends Error {
+  constructor(
+    /** The `server_info.features` flag the host lacks. */
+    readonly feature: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "HostFeatureUnsupportedError";
+  }
+}

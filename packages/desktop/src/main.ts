@@ -58,6 +58,10 @@ import { parsePassthroughCliArgsFromArgv, runPassthroughCli } from "./daemon/cli
 import { closeAllTransportSessions, registerTransportWindow } from "./daemon/local-transport.js";
 import { armMacFinalQuitWatchdog } from "./daemon/macos-final-quit.js";
 import {
+  createSystemOutputMuteController,
+  registerOutputMuteWindow,
+} from "./features/output-mute/index.js";
+import {
   applyDesktopWindowChromeMode,
   registerWindowManager,
   getMainWindowChromeOptions,
@@ -200,6 +204,11 @@ const DESKTOP_WINDOW_CHROME_MODE = resolveDesktopWindowChromeMode({
 const UPDATE_QUIT_DEADLINE_MS = 5_000;
 const pendingBrowserWindowOpenRequests = new PendingBrowserWindowOpenRequests();
 const internalNavigationInbox = new InternalNavigationInbox<PaseoInternalLinkTarget>();
+const outputMute = createSystemOutputMuteController({
+  platform: process.platform,
+  info: (message, details) => log.info(message, details),
+  warn: (message, details) => log.warn(message, details),
+});
 
 // A second-instance launch can arrive before the packaged protocol handler,
 // IPC handlers, and first window exist. Wait for full bootstrap, not just
@@ -1225,6 +1234,7 @@ async function createWindowImpl(
   localUpdateWindowIds.add(webContentsId);
   desktopAttachments.registerWindow(webContentsId);
   registerTransportWindow(mainWindow.webContents);
+  registerOutputMuteWindow(mainWindow.webContents, outputMute);
   options.onCreated?.(webContentsId);
   mainWindow.webContents.on("did-start-navigation", (_event, url, isSameDocument, isMainFrame) => {
     if (
@@ -1666,6 +1676,7 @@ async function bootstrap(): Promise<void> {
   ensureNotificationCenterRegistration();
   registerDaemonManager({
     attachments: desktopAttachments,
+    outputMute,
     isTrustedAttachmentFrame: isTrustedAppFrame,
   });
   registerAttachmentIpc(isTrustedAppFrame, desktopAttachments);
@@ -1904,6 +1915,7 @@ const quitLifecycle = createQuitLifecycle({
     log.warn("[desktop] failed to clean up app resources or relaunch on quit", error);
   },
   isDevUpdateCommitted: devUpdateHandoff.isCommitted,
+  restoreOutputMute: () => outputMute.restoreAll(),
   stopDesktopManagedDaemonIfNeeded: () =>
     stopDesktopManagedDaemonOnQuitIfNeeded({
       settingsStore: getDesktopSettingsStore(),

@@ -3069,21 +3069,16 @@ const x = 1;
     );
   });
 
-  it("invalidates GitHub cache after successful local git mutation paths", async () => {
+  it("keeps a clean checkout after an up-to-date pull", async () => {
     const remoteDir = join(tempDir, "remote.git");
     execFileSync("git", ["init", "--bare", "-b", "main", remoteDir]);
     execFileSync("git", ["remote", "add", "origin", remoteDir], { cwd: repoDir });
     execFileSync("git", ["push", "-u", "origin", "main"], { cwd: repoDir });
 
-    const invalidatedCwds: string[] = [];
-    const github = createGitHubServiceForStatus(null);
-    github.invalidate = ({ cwd }) => {
-      invalidatedCwds.push(cwd);
-    };
-
-    await pullCurrentBranch(repoDir, github);
-
-    expect(invalidatedCwds).toEqual([repoDir]);
+    await expect(pullCurrentBranch(repoDir)).resolves.toBeDefined();
+    expect(execFileSync("git", ["status", "--porcelain"], { cwd: repoDir, encoding: "utf8" })).toBe(
+      "",
+    );
   });
 
   it.each(["merge", "rebase"])(

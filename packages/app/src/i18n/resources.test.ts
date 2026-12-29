@@ -398,6 +398,7 @@ describe("translation resources", () => {
         "settings.plugins.gallery.actions.sponsorPlatforms.buymeacoffee",
         "settings.plugins.gallery.details.platformNames.android",
         "settings.plugins.gallery.details.platformNames.ios",
+        "settings.shortcuts.sections.git",
         "settings.voice.openai.keyPlaceholder",
         "settings.voice.providers.openai",
         "sidebar.help.appName",
@@ -421,7 +422,6 @@ describe("translation resources", () => {
     const branchSwitcher = zhCN.branchSwitcher;
     const stashGuidance = [
       unavailable.pullDirty,
-      unavailable.pullAndPushDirty,
       unavailable.mergeDirty,
       unavailable.updateDirty,
       branchSwitcher.uncommittedMessage,
@@ -776,13 +776,13 @@ describe("translation resources", () => {
     expect(en.message.attachments.closeImage).toBe("Close image");
     expect(en.message.attachments.imageLoadFailed).toBe("Couldn't load image");
     expect(en.message.attachments.imageUnavailable).toBe("Image unavailable");
-    expect(en.message.dictation.start).toBe("Start voice dictation");
+    expect(en.message.dictation.startFailed).toBe("Could not start dictation. Try again.");
     expect(en.message.dictation.cancel).toBe("Cancel dictation");
     expect(en.message.dictation.retry).toBe("Retry dictation");
     expect(en.message.dictation.insert).toBe("Insert transcription");
     expect(en.message.dictation.insertAndSend).toBe("Insert transcription and send");
-    expect(en.message.dictation.failed).toBe("Dictation failed: {{error}}");
-    expect(en.message.dictation.failedRetry).toBe("Dictation failed. Tap retry.");
+    expect(en.message.dictation.transcriptionFailedReason).toBe("Transcription failed: {{reason}}");
+    expect(en.message.dictation.transcriptionFailed).toBe("Transcription failed");
     expect(en.message.question.submit).toBe("Submit");
     expect(en.message.question.answerPlaceholder).toBe("Type your answer...");
     expect(en.message.question.otherPlaceholder).toBe("Other...");
@@ -876,9 +876,7 @@ describe("translation resources", () => {
     expect(en.common.errors.daemonClientUnavailable).toBe("Daemon client unavailable");
     expect(en.common.errors.daemonClientDisconnected).toBe("Daemon client is disconnected");
     expect(en.common.errors.noFileFound).toBe("No file found for {{token}}");
-    expect(en.common.errors.unexpectedDictationError).toBe(
-      "An unexpected error occurred while handling dictation.",
-    );
+    expect(en.message.dictation.recordingInterrupted).toBe("Recording interrupted");
     expect(en.common.connectionStatus.online).toBe("Online");
     expect(en.common.connectionStatus.connecting).toBe("Connecting");
     expect(en.common.connectionStatus.offline).toBe("Offline");

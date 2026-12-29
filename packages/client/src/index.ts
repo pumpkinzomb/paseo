@@ -53,6 +53,11 @@ import type {
 import { DaemonClient, type CreateAgentRequestOptions } from "./daemon-client.js";
 export { DaemonRpcError } from "./daemon-client.js";
 export {
+  DictationStreamError,
+  type DictationStreamErrorOptions,
+  type StartDictationStreamOptions,
+} from "./daemon-client.js";
+export {
   AgentQueueCollection,
   ARCHIVE_HEAD_LIMIT,
   ArchivedAgentHead,

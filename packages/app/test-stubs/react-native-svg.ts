@@ -1,3 +1,4 @@
+import { createElement } from "react";
 const Stub = () => null;
 
 export default Stub;
@@ -13,5 +14,7 @@ export const SvgCss = Stub;
 export const SvgCssUri = Stub;
 export const SvgFromXml = Stub;
 export const SvgUri = Stub;
-export const SvgXml = Stub;
+export function SvgXml({ xml, width, height }: { xml: string; width?: number; height?: number }) {
+  return xml.includes("<svg") ? createElement("svg", { width, height }) : null;
+}
 export const Use = Stub;

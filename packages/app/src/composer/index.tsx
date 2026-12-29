@@ -7,10 +7,12 @@ import type { ComposerTextSource } from "./text-source";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { hasPromptCommandCandidate, type PromptSelection } from "@/rich-text";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import type { ReplaceTextOptions } from "@/components/ui/text-input";
+import type { PromptReplaceOptions } from "@/rich-text";
+import type { DictationTarget } from "@/dictation";
 import {
   beginStagedProviderSwitch,
   clearStagedProviderSwitch,
@@ -125,20 +127,14 @@ import { Shortcut } from "@/components/ui/shortcut";
 import { useShortcutKeys } from "@/keyboard";
 import { AutocompletePopover } from "@/components/ui/autocomplete-popover";
 import type { AutocompleteOption } from "@/components/ui/autocomplete";
-import { useAgentAutocomplete } from "@/hooks/use-agent-autocomplete";
-import {
-  type PluginClientSlashCommand,
-  usePluginClientSlashCommands,
-} from "@/plugins/client-slash-commands";
+import { useAgentAutocomplete, useComposerPromptLanguage } from "@/hooks/use-agent-autocomplete";
+import type { PluginClientSlashCommand } from "@/plugins/client-slash-commands";
+import { useComposerPluginCommands } from "@/agent-commands";
 import {
   executePluginClientSlashCommand,
   resolvePluginClientSlashCommand,
 } from "@/plugins/client-slash-commands/model";
-import {
-  useHostRuntimeAgentDirectoryStatus,
-  useHostRuntimeClient,
-  useHostRuntimeIsConnected,
-} from "@/runtime/host-runtime";
+import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
   deleteAttachments,
   persistAttachmentFromBlob,
@@ -511,11 +507,7 @@ function focusMessageInputWithPlatformStrategy(messageInputRef: {
   }
   focusWithRetries({
     focus: () => messageInputRef.current?.focus(),
-    isFocused: () => {
-      const el = messageInputRef.current?.getNativeElement?.() ?? null;
-      const active = typeof document !== "undefined" ? document.activeElement : null;
-      return Boolean(el) && active === el;
-    },
+    isFocused: () => messageInputRef.current?.isFocused() ?? false,
   });
 }
 
@@ -603,6 +595,8 @@ interface ComposerProps {
   serverId: string;
   workspaceId?: string | null;
   isPaneFocused: boolean;
+  /** What dictating here writes to, also once this composer is gone. */
+  dictationTarget: DictationTarget;
   onSubmitMessage?: (payload: MessagePayload) => Promise<void>;
   onClientSlashCommand?: (command: ClientSlashCommand) => Promise<void>;
   /** When true, the submit button is enabled even without text or images (e.g. external attachment selected). */
@@ -691,6 +685,7 @@ function ComposerAutocompleteBinding({
   children,
   anchorStyle,
   show,
+  alignToTrigger,
   ref,
 }: {
   text: ComposerTextSource;
@@ -704,6 +699,8 @@ function ComposerAutocompleteBinding({
   children: React.ReactNode;
   anchorStyle: React.ComponentProps<typeof View>["style"];
   show: boolean;
+  /** Lines the menu up with the `/` or `@` that opened it, instead of spanning the composer. */
+  alignToTrigger: boolean;
   ref: React.Ref<ComposerAutocompleteHandle>;
 }) {
   const userInput = useSyncExternalStore(text.subscribe, text.getSnapshot, text.getSnapshot);
@@ -716,6 +713,11 @@ function ComposerAutocompleteBinding({
   });
   // A recalled message is sent as is; its leading `/command` must not open the picker.
   const isShown = show && !recall.isShowing(userInput);
+  const { triggerOffset } = autocomplete;
+  const measureTriggerX = useMemo(() => {
+    if (!alignToTrigger || triggerOffset === null) return undefined;
+    return () => inputRef.current?.getOffsetRect(triggerOffset)?.x ?? null;
+  }, [alignToTrigger, triggerOffset, inputRef]);
   const handleKeyPress = autocomplete.onKeyPress;
   useImperativeHandle(ref, () => ({ onKeyPress: (event) => isShown && handleKeyPress(event) }), [
     isShown,
@@ -740,6 +742,7 @@ function ComposerAutocompleteBinding({
       selectedIndex={autocomplete.selectedIndex}
       onSelect={onSelect}
       status={autocomplete.status}
+      measureAlignX={measureTriggerX}
     >
       {children}
     </ComposerAutocomplete>
@@ -948,6 +951,7 @@ const ComposerContent = memo(ComposerContentImpl);
 // oxlint-disable-next-line complexity
 function ComposerContentImpl({
   agentId,
+  dictationTarget,
   serverId,
   workspaceId,
   onSubmitMessage,
@@ -996,7 +1000,6 @@ function ComposerContentImpl({
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const agentDirectoryStatus = useHostRuntimeAgentDirectoryStatus(serverId);
   const toast = useToast();
   const toastErrorRef = useRef(toast.error);
   toastErrorRef.current = toast.error;
@@ -1006,8 +1009,6 @@ function ComposerContentImpl({
   const agentInterruptKeys = useShortcutKeys("paseo/agent.interrupt");
   const isDictationReady = useIsDictationReady({
     serverId,
-    isConnected,
-    agentDirectoryStatus,
   });
 
   const { settings: appSettings } = useAppSettings();
@@ -1200,7 +1201,7 @@ function ComposerContentImpl({
     onChangeAttachments: setSelectedAttachments,
     anchorRef: attachButtonRef,
   });
-  const installedPluginClientSlashCommands = usePluginClientSlashCommands({
+  const installedPluginClientSlashCommands = useComposerPluginCommands({
     serverId,
     workspaceId,
     agentId,
@@ -1211,9 +1212,25 @@ function ComposerContentImpl({
     ? installedPluginClientSlashCommands
     : NO_PLUGIN_CLIENT_SLASH_COMMANDS;
   const isComposerLocked = resolveIsComposerLocked(submitBehavior, isSubmitLoading);
+  // Re-renders only when the draft gains or loses a `/` that could be a command.
+  const draftHasCommandCandidate = useSyncExternalStore(
+    textSource.subscribe,
+    () => hasPromptCommandCandidate(textSource.getSnapshot()),
+    () => hasPromptCommandCandidate(textSource.getSnapshot()),
+  );
+  const promptLanguage = useComposerPromptLanguage({
+    serverId,
+    agentId,
+    draft: commandDraft,
+    pluginClientSlashCommands,
+    // Native shows no pills, so its menu loads the commands it needs on its own.
+    listCommands: !isNative && mode.showAutocomplete && draftHasCommandCandidate,
+  });
+  // Pills are part of the same affordance as the menu: a prompt sent as written shows none.
+  const prompt = mode.showAutocomplete ? promptLanguage : undefined;
 
   const replaceUserInput = useCallback(
-    (text: string, selection?: { start: number; end: number }, options?: ReplaceTextOptions) => {
+    (text: string, selection?: PromptSelection, options?: PromptReplaceOptions) => {
       if (messageInputRef.current) {
         messageInputRef.current.replaceText(text, selection, options);
         return;
@@ -1431,10 +1448,7 @@ function ComposerContentImpl({
     if (isNative) return;
     focusWithRetries({
       focus: () => messageInputRef.current?.focus(),
-      isFocused: () => {
-        const el = messageInputRef.current?.getNativeElement?.() ?? null;
-        return el != null && document.activeElement === el;
-      },
+      isFocused: () => messageInputRef.current?.isFocused() ?? false,
     });
   }, []);
 
@@ -2070,7 +2084,8 @@ function ComposerContentImpl({
       );
       if (recalledText === null) return false;
       event.preventDefault();
-      replaceUserInput(recalledText);
+      // Browsing history is an edit the user can undo, back to the empty draft too.
+      replaceUserInput(recalledText, undefined, { undoable: true });
       return true;
     },
     [agentId, recall, replaceUserInput, serverId],
@@ -2412,7 +2427,8 @@ function ComposerContentImpl({
   const autocompleteConfiguration = useMemo(
     () => ({
       // A picked suggestion joins the editor's Undo history.
-      setUserInput: (text: string) => replaceUserInput(text, undefined, { undoable: true }),
+      setUserInput: (text: string, selection?: PromptSelection) =>
+        replaceUserInput(text, selection, { undoable: true }),
       serverId,
       agentId,
       draft: commandDraft,
@@ -2542,7 +2558,7 @@ function ComposerContentImpl({
         submitIcon={submitIcon}
         isSubmitDisabled={isSubmitDisabled}
         isSubmitLoading={isSubmitLoadingVisible}
-        preserveHeightOnSubmit={submitBehavior === "preserve-and-lock"}
+        preserveTextOnSubmit={submitBehavior === "preserve-and-lock"}
         attachments={selectedAttachments}
         cwd={cwd}
         attachmentMenuItems={attachmentMenuItems}
@@ -2563,9 +2579,11 @@ function ComposerContentImpl({
         activeActionContent={activeActionContent}
         voiceServerId={serverId}
         voiceAgentId={agentId}
+        dictationTarget={dictationTarget}
         isAgentRunning={isAgentRunning}
         defaultSendBehavior={activeSendBehavior}
         sendShortcut={appSettings.sendShortcut}
+        muteAudioWhileDictating={appSettings.muteAudioWhileDictating}
         onQueue={supportsQueue ? handleQueue : undefined}
         onSubmitLoadingPress={submitLoadingPressHandler}
         onKeyPress={handleCommandKeyPress}
@@ -2577,6 +2595,7 @@ function ComposerContentImpl({
         readOnly={readOnly}
         textReplacement={textReplacement}
         submitLabel={submitLabel}
+        prompt={prompt}
       />
     </RenderProfile>
   );
@@ -2637,6 +2656,7 @@ function ComposerContentImpl({
                 inputRef={messageInputRef}
                 anchorStyle={messageInputContainerStyle}
                 show={mode.showAutocomplete && !isFullscreen && !isComposerLocked}
+                alignToTrigger={!isCompactLayout}
                 ref={autocompleteRef}
                 configuration={autocompleteConfiguration}
               >

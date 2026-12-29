@@ -97,6 +97,7 @@ function createDeferredUpdateQuit(): DeferredUpdateQuit {
 
 export function createQuitLifecycle({
   app,
+  restoreOutputMute,
   closeTransportSessions,
   isDevUpdateCommitted = () => false,
   stopDesktopManagedDaemonIfNeeded,
@@ -113,6 +114,7 @@ export function createQuitLifecycle({
   onUpdateError,
 }: {
   app: BeforeQuitApp;
+  restoreOutputMute?: () => Promise<void>;
   closeTransportSessions: () => void | Promise<void>;
   isDevUpdateCommitted?: () => boolean;
   stopDesktopManagedDaemonIfNeeded: () => Promise<boolean>;
@@ -165,10 +167,18 @@ export function createQuitLifecycle({
     }
   }
 
+  let restoringAudio = false;
   function handleBeforeQuit(event: BeforeQuitEvent): void {
     if (!transportClose) {
       try {
-        transportClose = Promise.resolve(closeTransportSessions()).then(
+        restoringAudio = Boolean(restoreOutputMute);
+        const restoration = Promise.resolve()
+          .then(restoreOutputMute)
+          .catch(onTransportCloseError)
+          .finally(() => {
+            restoringAudio = false;
+          });
+        transportClose = Promise.all([Promise.resolve(closeTransportSessions()), restoration]).then(
           () => true,
           (error) => {
             onTransportCloseError(error);
@@ -184,7 +194,7 @@ export function createQuitLifecycle({
     if (isDevUpdateCommitted()) return;
     if (quittingForUpdate) return;
     if (quitting) {
-      if (rendererUpdateRequested) {
+      if (rendererUpdateRequested || restoringAudio) {
         event.preventDefault();
         return;
       }
@@ -286,6 +296,7 @@ export function createQuitLifecycle({
     isQuitting: () => quitting || quittingForUpdate || isDevUpdateCommitted(),
     handleBeforeQuitForUpdate() {
       quittingForUpdate = true;
+      void restoreOutputMute?.().catch(onTransportCloseError);
       updateQuit.resolve();
     },
   };

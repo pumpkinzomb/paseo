@@ -161,7 +161,6 @@ export const ptBR: TranslationResources = {
       daemonClientDisconnected: "O cliente do daemon está desconectado",
       noFileFound: "Nenhum arquivo encontrado para {{token}}",
       folderOutsideWorkspace: "{{path}} está fora deste workspace",
-      unexpectedDictationError: "Ocorreu um erro inesperado ao processar o ditado.",
     },
     connectionStatus: {
       online: "Online",
@@ -524,17 +523,24 @@ export const ptBR: TranslationResources = {
       noMicrophone: "Conecte um microfone e tente novamente.",
       permissionDenied: "Permita o acesso ao microfone e tente novamente.",
       startFailed: "Não foi possível iniciar o ditado. Tente novamente.",
-      paused: "Microfone interrompido. Aguardando para retomar…",
-      start: "Iniciar ditado por voz",
       cancel: "Cancelar ditado",
+      discard: "Descartar gravação",
       retry: "Tentar ditado novamente",
       insert: "Inserir transcrição",
       insertAndSend: "Inserir transcrição e enviar",
-      failed: "Falha no ditado: {{error}}",
-      failedRetry: "Falha no ditado. Toque para tentar novamente.",
+      saveRecording: "Salvar gravação",
+      saveFailed: "Não foi possível salvar a gravação",
+      saveFailedReason: "Não foi possível salvar a gravação: {{reason}}",
+      transcriptionFailed: "Falha na transcrição",
+      transcriptionFailedReason: "Falha na transcrição: {{reason}}",
+      recordingInterrupted: "Gravação interrompida",
+      recordingPaused: "Gravação pausada",
+      microphoneBusy: "Já há uma gravação em outro chat",
+      savedToDraft: "Transcrição salva no rascunho",
+      returnToChat: "Voltar ao chat",
       empty: {
-        noAudio: "Nenhum áudio foi gravado. Outro app está usando o microfone?",
-        noTranscript: "Nenhuma transcrição foi retornada. Toque para tentar novamente.",
+        noTranscript: "Nenhuma fala detectada",
+        noAudio: "Nenhum áudio captado",
       },
     },
     question: {
@@ -1126,10 +1132,48 @@ export const ptBR: TranslationResources = {
           pending: "Fazendo push...",
           success: "Push concluído",
         },
-        pullAndPush: {
-          label: "Pull e push",
-          pending: "Fazendo pull e push...",
-          success: "Pull e push concluídos",
+        fetch: {
+          label: "Fetch",
+          pending: "Buscando...",
+          success: "Atualizado",
+        },
+        pullRebase: {
+          label: "Pull (rebase)",
+          pending: "Fazendo pull...",
+          success: "Pull concluído",
+        },
+        publish: {
+          label: "Publicar",
+          pending: "Publicando...",
+          success: "Publicado",
+        },
+        republish: {
+          label: "Publicar novamente",
+          pending: "Publicando...",
+          success: "Publicado",
+        },
+        forcePush: {
+          label: "Forçar push",
+          pending: "Fazendo push...",
+          success: "Push concluído",
+        },
+        sync: {
+          label: "Sincronizar",
+          pending: "Sincronizando...",
+          success: "Sincronizado",
+        },
+        commitAndPush: {
+          label: "Commit e push",
+          pending: "Fazendo commit e push...",
+          success: "Commit e push concluídos",
+        },
+        commitPushAndCreatePr: {
+          label: "Commit, push e criar PR",
+          pending: "Criando PR...",
+          success: "PR criado",
+          label_mr: "Commit, push e criar MR",
+          pending_mr: "Criando MR...",
+          success_mr: "MR criado",
         },
         viewPr: "Ver PR",
         createPr: {
@@ -1141,21 +1185,22 @@ export const ptBR: TranslationResources = {
           success_mr: "MR criada",
         },
         mergeBranch: {
-          label: "Fazer merge localmente",
+          label: "Mesclar branch",
           pending: "Fazendo merge...",
           success: "Mergeada",
         },
         mergeFromBase: {
           label: "Atualizar a partir de {{baseRef}}",
+          commandLabel: "Atualizar a partir da branch base",
           pending: "Atualizando...",
           success: "Atualizado",
         },
         archive: {
           label: "Arquivar workspace",
-          pending: "Arquivando...",
-          success: "Arquivado",
         },
         mergePr: {
+          label: "Mesclar PR",
+          label_mr: "Mesclar MR",
           squash: "Merge",
           merge: "Merge",
           rebase: "Merge",
@@ -1178,68 +1223,45 @@ export const ptBR: TranslationResources = {
           disabled: "Merge automático desativado",
         },
         unavailable: {
-          viewPrNoForge:
-            "Ver {{noun}} não está disponível agora porque o {{brand}} não está conectado",
-          pullNoRemote:
-            "Pull não está disponível aqui porque esta branch ainda não está conectada a um remoto",
-          pullDirty:
-            "Pull não está disponível enquanto há alterações locais. Faça commit ou stash primeiro",
-          pullUpToDate: "Pull não está disponível porque esta branch já está atualizada",
-          pushNoRemote:
-            "Push não está disponível aqui porque esta branch ainda não está conectada a um remoto",
-          pushBehind:
-            "Push ainda não está disponível porque há alterações mais recentes para trazer primeiro",
-          pushNothing: "Push não está disponível porque não há nada novo para enviar",
-          pushUpstreamGone:
-            "Push não está disponível porque a branch que esta branch acompanha não existe mais",
-          pullAndPushNoRemote:
-            "Pull e push não estão disponíveis aqui porque esta branch ainda não está conectada a um remoto",
-          pullAndPushDirty:
-            "Pull e push não estão disponíveis enquanto há alterações locais. Faça commit ou stash primeiro",
-          pullAndPushNoIncoming:
-            "Pull e push não estão disponíveis porque não há alterações de entrada para puxar primeiro",
-          pullAndPushInSync:
-            "Pull e push não estão disponíveis porque esta branch já está sincronizada",
-          pullAndPushNothingToPush:
-            "Pull e push não estão disponíveis porque não há nada novo para enviar depois do pull",
-          createPrNoForge:
-            "Criar {{noun}} não está disponível agora porque o {{brand}} não está conectado",
-          createPrNoCommits:
-            "Criar PR não está disponível porque esta branch ainda não tem commits novos",
-          mergeNoBase: "Merge não está disponível porque não foi possível determinar a branch base",
-          mergeDirty:
-            "Merge não está disponível enquanto há alterações locais. Faça commit ou stash primeiro",
-          mergeNothing:
-            "Merge não está disponível porque esta branch ainda não tem nada novo para merge",
-          updateNoBase:
-            "Atualizar não está disponível porque não foi possível determinar a branch base",
-          updateDirty:
-            "Atualizar não está disponível enquanto há alterações locais. Faça commit ou stash primeiro",
-          updateCurrent:
-            "Atualizar não está disponível porque esta branch já está atualizada com {{baseRef}}",
-          mergePrNoGithub:
-            "Merge da PR não está disponível agora porque o GitHub não está conectado",
-          archiveNotWorktree:
-            "Arquivar não está disponível aqui porque este workspace não foi criado como um worktree do Neko Agent",
-          mergePrNoForge:
-            "Merge da {{noun}} não está disponível agora porque o {{brand}} não está conectado",
-          mergePrMissing: "Merge da PR não está disponível porque ainda não há uma pull request",
-          mergePrDraft: "Merge da PR não está disponível porque a pull request ainda é um rascunho",
-          mergePrMerged: "Merge da PR não está disponível porque a pull request já foi mergeada",
-          mergePrClosed: "Merge da PR não está disponível porque a pull request está fechada",
-          mergePrConflicts: "Merge da PR não está disponível porque a pull request tem conflitos",
-          mergePrQueue:
-            "Merge da PR não está disponível aqui porque este repositório usa uma merge queue",
-          mergePrNotReady:
-            "Merge da {{noun}} não está disponível até o {{brand}} informar que a {{noun}} está pronta para merge",
+          commitNothing: "Não há alterações para commit.",
+          commitConflicts: "Resolva os conflitos de merge antes do commit",
+          createPrExists: "Esta branch já tem um {{noun}}.",
+          forcePushUnpublished: "Publique a branch antes de forçar o push.",
+          syncNoRemote: "Nenhum remoto configurado para esta branch.",
+          syncDirty: "Faça commit ou descarte as alterações locais antes de sincronizar.",
+          syncConflicts: "Resolva os conflitos de merge antes de sincronizar.",
+          syncUnpublished: "Publique a branch antes de sincronizar.",
+          syncInSync: "A branch já está sincronizada.",
+          busy: "Outra operação do Git ainda está em andamento.",
+          branchChanged: "A branch atual mudou, então as etapas restantes não foram executadas.",
+          viewPrNoForge: "Conecte o {{brand}} para ver {{noun}}s.",
+          pullNoRemote: "Nenhum remoto configurado para esta branch.",
+          pullDirty: "Faça commit ou stash das alterações locais antes do pull.",
+          pullUpToDate: "Já está atualizada.",
+          pushNoRemote: "Nenhum remoto configurado para esta branch.",
+          pushBehind: "Faça pull das alterações mais recentes antes do push.",
+          pushNothing: "Nada para enviar no push.",
+          createPrNoForge: "Conecte o {{brand}} para criar uma {{noun}}.",
+          createPrNoCommits: "Ainda não há novos commits nesta branch.",
+          mergeNoBase: "Não foi possível encontrar a branch base.",
+          mergeDirty: "Faça commit ou stash das alterações locais antes do merge.",
+          mergeNothing: "Nada novo para fazer merge.",
+          updateNoBase: "Não foi possível encontrar a branch base.",
+          updateDirty: "Faça commit ou stash das alterações locais antes de atualizar.",
+          updateCurrent: "Já está atualizada com {{baseRef}}.",
+          archiveNotWorktree: "Apenas worktrees do Paseo podem ser arquivados aqui.",
           autoMergeCannotDisable:
             "O merge automático está ativado, mas esta conta não pode desativá-lo",
         },
         toasts: {
+          failedFetch: "Falha no fetch",
+          failedSync: "Falha ao sincronizar",
+          failedForcePush: "Falha ao forçar o push",
+          failedCommitAndPush: "Falha no commit e push",
+          failedCommitPushAndCreatePr: "Falha no commit, push e criação do PR",
           failedCommit: "Falha ao fazer commit",
           failedPull: "Falha ao fazer pull",
           failedPush: "Falha ao fazer push",
-          failedPullAndPush: "Falha ao fazer pull e push",
           failedCreatePr: "Falha ao criar PR",
           failedMergePr: "Falha ao fazer merge da PR",
           failedEnableAutoMerge: "Falha ao ativar merge automático",
@@ -1247,6 +1269,13 @@ export const ptBR: TranslationResources = {
           baseRefUnavailable: "Ref base indisponível",
           failedMerge: "Falha ao fazer merge",
           failedMergeFromBase: "Falha ao fazer merge da base",
+        },
+        log: {
+          view: "Ver log",
+          title: "Saída do Git",
+          copy: "Copiar log",
+          copied: "Log",
+          copyFailed: "Não foi possível copiar o log",
         },
         archiveWarning: {
           title: 'Arquivar "{{workspaceName}}"?',
@@ -3265,6 +3294,7 @@ export const ptBR: TranslationResources = {
       providers: {
         local: "Local",
         openai: "OpenAI",
+        openaiCompatible: "Compatível com OpenAI",
       },
       voice: "Voz",
       save: "Salvar",
@@ -3284,6 +3314,7 @@ export const ptBR: TranslationResources = {
         title: "Ditado",
         enabled: "Ditado",
         enabledHint: "Fale na caixa de mensagem em vez de digitar",
+        muteAudio: "Silenciar áudio durante o ditado",
       },
       voiceMode: {
         title: "Modo de voz",
@@ -3294,13 +3325,32 @@ export const ptBR: TranslationResources = {
       openai: {
         apiKey: "Chave de API",
         apiKeyHint: "Salva no host e nunca mostrada novamente.",
+        apiKeyOptionalHint: "Opcional. Salva no host e nunca mostrada novamente.",
         keyPlaceholder: "sk-...",
+        optionalKeyPlaceholder: "Opcional",
         savedKeyPlaceholder: "Salva",
+        clearKey: "Limpar",
+        keepKey: "Manter",
+        keyWillBeCleared: "A chave salva será limpa ao salvar.",
+        keyClearedForNewHost: "A chave salva será limpa para o novo servidor.",
+        modelSearchPlaceholder: "Buscar ou informar ID do modelo...",
+        voiceSearchPlaceholder: "Buscar ou informar ID da voz...",
+        customValuePrefix: "Usar",
         missingKey: "Chave de API ausente",
         baseUrl: "URL base",
         baseUrlHint: "Para servidores compatíveis com a OpenAI. Deixe vazio para usar a OpenAI.",
         showKey: "Mostrar chave de API",
         hideKey: "Ocultar chave de API",
+        ttsBaseUrlHint: "URL do seu servidor de texto para fala compatível com a OpenAI.",
+        ttsBaseUrlRequiredHint: "Obrigatória",
+        ttsBaseUrlRequiredError: "Informe a URL de um servidor compatível com a OpenAI.",
+        ttsBaseUrlDiscontinuedError:
+          "O endpoint hospedado de texto para fala da OpenAI foi descontinuado. Informe outra URL de servidor.",
+        ttsBaseUrlInvalidError: "Informe uma URL de servidor HTTP ou HTTPS válida.",
+        ttsDiscontinued:
+          "A OpenAI descontinuou o serviço de texto para fala em 6 de janeiro de 2027. Mude para Local ou informe a URL de um servidor compatível com a OpenAI.",
+        ttsDiscontinuedShort: "Descontinuado em 6 jan 2027",
+        ttsServerUrlRequiredSummary: "URL do servidor obrigatória",
       },
       models: {
         loading: "Carregando modelos...",
@@ -3649,6 +3699,7 @@ export const ptBR: TranslationResources = {
         workspaces: "Projetos e workspaces",
         tabsPanes: "Abas e painéis",
         layout: "Layout",
+        git: "Git",
         agentInput: "Entrada do agente",
       },
       help: {

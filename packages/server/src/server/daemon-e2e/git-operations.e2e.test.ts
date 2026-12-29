@@ -1,3 +1,4 @@
+import { createGitFixture } from "../../test-utils/git-fixture.js";
 import { test, expect, beforeEach, afterEach } from "vitest";
 import {
   mkdtempSync,
@@ -145,6 +146,54 @@ test("merges into a local base branch without another worktree", async () => {
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("fetches, syncs, and explains a rejected push over the wire", async () => {
+  const repo = await createGitFixture({ withRemote: true });
+  const cwd = repo.dir;
+  await repo.git(["push", "-u", "origin", "main"]);
+  await repo.git(["config", "pull.rebase", "true"]);
+  const theirs = path.join(tmpCwd(), "theirs");
+  await repo.git(["clone", "-q", "-b", "main", repo.remoteDir!, theirs]);
+  await repo.git(["config", "user.name", "Theirs"], { cwd: theirs });
+  await repo.git(["config", "user.email", "theirs@paseo.invalid"], { cwd: theirs });
+  await repo.git(["commit", "-q", "--allow-empty", "-m", "theirs"], { cwd: theirs });
+  await repo.git(["push", "-q"], { cwd: theirs });
+  expect(ctx.client.getLastServerInfoMessage()?.features?.checkoutRemoteOps).toBe(true);
+
+  writeFileSync(path.join(cwd, "mine.txt"), "mine\n");
+  await repo.git(["add", "mine.txt"]);
+  await repo.git(["commit", "-m", "mine"]);
+  expect(await ctx.client.checkoutPush(cwd)).toMatchObject({
+    success: false,
+    error: {
+      message: "Push rejected: fetch and integrate remote changes before pushing again.",
+      output: expect.stringContaining("[rejected]"),
+    },
+  });
+
+  expect(await ctx.client.checkoutFetch(cwd)).toMatchObject({
+    success: true,
+    summary: "Fetched new changes.",
+    output: expect.stringContaining("origin/main"),
+    error: null,
+  });
+  expect(await ctx.client.getCheckoutStatus(cwd)).toMatchObject({
+    aheadOfOrigin: 1,
+    behindOfOrigin: 1,
+    hasConflicts: false,
+    headShortSha: (await repo.git(["rev-parse", "HEAD"])).slice(0, 7),
+  });
+
+  expect(await ctx.client.checkoutSync(cwd)).toMatchObject({
+    success: true,
+    summary: "Pulled 1 commit. Pushed 1 commit.",
+    error: null,
+  });
+  expect(await ctx.client.getCheckoutStatus(cwd)).toMatchObject({
+    aheadOfOrigin: 0,
+    behindOfOrigin: 0,
+  });
 });
 
 test("returns diff for modified file in git repo", async () => {

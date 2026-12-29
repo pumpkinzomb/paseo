@@ -59,12 +59,12 @@ import type { GitActions } from "@/git/policy";
 import { BranchSwitcher } from "@/components/branch-switcher";
 import { useGitActions } from "@/git/use-actions";
 import { WorkspaceBaseBranchPicker } from "@/git/workspace-base-branch-picker";
-import { GIT_ACTION_ICONS } from "@/git/action-icons";
 import { buildForgeSignInCommand, getForgePresentation, type Forge } from "@/git/forge";
 import { parseGitRemoteLocation } from "@getpaseo/protocol/git-remote";
 import type { ForgeAuthState } from "@getpaseo/protocol/messages";
 import { useCheckoutGitActionsStore } from "@/git/actions-store";
 import { useToast } from "@/contexts/toast-context";
+import { useGitErrorToast } from "@/git/error-log";
 import { useSessionStore } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -136,7 +136,7 @@ function useDiscardChangesAction({
   diffMode: "uncommitted" | "base" | "all";
 }): ((path: string, oldPath?: string) => void) | undefined {
   const { t } = useTranslation();
-  const toast = useToast();
+  const reportError = useGitErrorToast();
   const discardChanges = useCheckoutGitActionsStore((state) => state.discardChanges);
   // COMPAT(checkoutDiscardChanges): added in v0.3.0, remove gate after 2027-02-08.
   const discardSupported = useSessionStore(
@@ -161,12 +161,10 @@ function useDiscardChangesAction({
           paths: oldPath ? [path, oldPath] : [path],
         });
       } catch (cause) {
-        toast.error(
-          cause instanceof Error ? cause.message : t("workspace.fileActions.confirmRevert.failed"),
-        );
+        reportError(cause, t("workspace.fileActions.confirmRevert.failed"));
       }
     },
-    [cwd, discardChanges, serverId, t, toast],
+    [cwd, discardChanges, reportError, serverId, t],
   );
   const handleDiscardPath = useCallback(
     (path: string, oldPath?: string) => {
@@ -1724,7 +1722,7 @@ export function ChangesSurface({
   }, [preferences.layout, updatePreferences]);
   const codeFontSize = appSettings.codeFontSize;
 
-  const toast = useToast();
+  const reportError = useGitErrorToast();
   const {
     openDiff: handleOpenDiff,
     openCommit: handleCommitPress,
@@ -1749,9 +1747,9 @@ export function ChangesSurface({
       return;
     }
     void runRefresh({ serverId, cwd }).catch((error) => {
-      toast.error(error instanceof Error ? error.message : t("workspace.git.diff.failedRefresh"));
+      reportError(error, t("workspace.git.diff.failedRefresh"));
     });
-  }, [cwd, isRefreshing, runRefresh, serverId, t, toast]);
+  }, [cwd, isRefreshing, reportError, runRefresh, serverId, t]);
 
   const {
     status,
@@ -1887,12 +1885,7 @@ export function ChangesSurface({
     () => computeBaseRefLabel(baseRef, t("workspace.git.diff.base")),
     [baseRef, t],
   );
-  const { gitActions, branchLabel } = useGitActions({
-    serverId,
-    workspaceId,
-    cwd,
-    icons: GIT_ACTION_ICONS,
-  });
+  const { gitActions, branchLabel } = useGitActions({ serverId, cwd });
   const committedDiffDescription = useMemo(
     () => computeCommittedDiffDescription(branchLabel, baseRefLabel),
     [baseRefLabel, branchLabel],

@@ -90,3 +90,7 @@ export async function filesToImageAttachments(
 
   return attachments.filter((entry): entry is ImageAttachmentFromFile => entry !== null);
 }
+
+export function collectImageFiles(files: readonly File[]): ClipboardImageFile[] {
+  return files.flatMap((file) => asImage(file));
+}

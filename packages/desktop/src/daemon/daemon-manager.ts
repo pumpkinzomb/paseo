@@ -63,6 +63,10 @@ import {
   createDesktopSettingsCommandHandlers,
   type DesktopCommandHandler,
 } from "../settings/desktop-settings-commands.js";
+import {
+  createOutputMuteCommandHandlers,
+  type OutputMuteController,
+} from "../features/output-mute/index.js";
 import type { DesktopSettings } from "../settings/desktop-settings.js";
 import { getDesktopSettingsStore } from "../settings/desktop-settings-electron.js";
 import { isRunningUnderARM64Translation } from "../system/arm64-translation.js";
@@ -699,12 +703,18 @@ async function resolveRequestedReleaseChannel(
 // IPC registration
 // ---------------------------------------------------------------------------
 
-export function createDaemonCommandHandlers(options?: {
-  attachments?: DesktopAttachmentManager;
-}): Record<string, DesktopCommandHandler> {
-  const attachments = options?.attachments ?? createDesktopAttachmentManager();
+export function createDaemonCommandHandlers(
+  options: {
+    attachments?: DesktopAttachmentManager;
+    outputMute?: OutputMuteController;
+  } = {},
+): Record<string, DesktopCommandHandler> {
+  const attachments = options.attachments ?? createDesktopAttachmentManager();
   return {
     ...createDesktopSettingsCommandHandlers({ settingsStore: getDesktopSettingsStore() }),
+    ...(options.outputMute
+      ? createOutputMuteCommandHandlers({ controller: options.outputMute })
+      : {}),
     desktop_get_runtime_info: () => ({
       appVersion: resolveDesktopAppVersion(),
       runningUnderARM64Translation: isRunningUnderARM64Translation(),
@@ -774,6 +784,7 @@ export function createDaemonCommandHandlers(options?: {
       return downloadAndInstallUpdate(
         { currentVersion, releaseChannel: await resolveRequestedReleaseChannel(args) },
         async () => {
+          await options.outputMute?.restoreAll();
           await stopDesktopDaemon("app_update");
         },
       );
@@ -797,6 +808,7 @@ const attachmentIngressCommands = new Set([
 export function registerDaemonManager(options?: {
   attachments?: DesktopAttachmentManager;
   isTrustedAttachmentFrame?: (event: Electron.IpcMainInvokeEvent) => boolean;
+  outputMute?: OutputMuteController;
 }): void {
   const handlers = createDaemonCommandHandlers(options);
 

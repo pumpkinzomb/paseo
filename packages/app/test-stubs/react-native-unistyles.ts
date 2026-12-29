@@ -66,7 +66,7 @@ const pinnedTheme = {
     xl: 12,
     full: 9999,
   },
-  iconSize: { sm: 16, md: 20 },
+  iconSize: { ...lightTheme.iconSize, sm: 16, md: 20 },
   opacity: { 50: 0.5 },
   shadow: {
     sm: {
@@ -110,13 +110,13 @@ const fixtureTheme = (import.meta as ImportMeta & { env?: Record<string, string>
   ?.VITE_TEST_AVATAR_THEME;
 const registered: Readonly<Record<string, Theme>> = REGISTERED_THEMES;
 const runtimeFixture = registered[fixtureTheme ?? ""];
-let testTheme =
-  runtimeFixture ??
-  (fixtureTheme === "midnight"
-    ? darkMidnightTheme
-    : fixtureTheme === "light"
-      ? lightTheme
-      : defaultTestTheme);
+function resolveThemeFixture() {
+  if (runtimeFixture) return runtimeFixture;
+  if (fixtureTheme === "midnight") return darkMidnightTheme;
+  if (fixtureTheme === "light") return lightTheme;
+  return defaultTestTheme;
+}
+let testTheme = resolveThemeFixture();
 const themeListeners = new Set<() => void>();
 const subscribeTheme = (listener: () => void) => {
   themeListeners.add(listener);
@@ -250,3 +250,10 @@ export const UnistylesRuntime = {
   },
   getTheme: (name: string = activeThemeName) => runtimeThemes[name] ?? testTheme,
 };
+
+export function paintTestColors(colors: Theme["colors"]): () => void {
+  const name = activeThemeName;
+  const previous = testTheme;
+  UnistylesRuntime.updateTheme(name, (current) => Object.assign({}, current, { colors }));
+  return () => UnistylesRuntime.updateTheme(name, () => previous);
+}
