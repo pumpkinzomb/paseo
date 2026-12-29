@@ -841,6 +841,7 @@ export const ja: TranslationResources = {
         savedSites: "保存済みサイト · 内蔵ブラウザ",
         pinSite: "{{site}} を保存",
         unpinSite: "{{site}} を削除",
+        launchChromeHome: "Chrome の新しいタブで {{site}} のホームを開いて接続",
         chromeShare: "ブラウザタブを接続",
         chromeFind: "ページ内検索",
         chromeNoMatch: "一致する項目がありません",

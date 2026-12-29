@@ -819,3 +819,33 @@ describe("browser automation execute RPC schemas", () => {
     });
   });
 });
+
+describe("Chrome state through the browser RPC boundary", () => {
+  function response(tab: Record<string, unknown>) {
+    return {
+      type: "browser.automation.execute.response",
+      payload: {
+        requestId: "req-tabs",
+        ok: true,
+        result: {
+          command: "list_tabs",
+          tabs: [{ browserId: BROWSER_ID, title: "Chrome", url: "", ...tab }],
+        },
+      },
+    };
+  }
+  test.each(["awaiting_tab", "connected", "view_only", "paused", "disconnected"])(
+    "preserves %s when listing tabs",
+    (chromeStatus) => {
+      const message = response({ chromeStatus });
+      expect(BrowserAutomationExecuteResponseSchema.parse(message)).toMatchObject(message);
+    },
+  );
+  test("supports older peers but rejects invalid status", () => {
+    expect(BrowserAutomationExecuteResponseSchema.safeParse(response({})).success).toBe(true);
+    expect(
+      BrowserAutomationExecuteResponseSchema.safeParse(response({ chromeStatus: "unknown" }))
+        .success,
+    ).toBe(false);
+  });
+});

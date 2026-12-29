@@ -845,6 +845,7 @@ export const ru: TranslationResources = {
         savedSites: "Сохранённые сайты · встроенный браузер",
         pinSite: "Сохранить {{site}}",
         unpinSite: "Убрать {{site}}",
+        launchChromeHome: "Открыть главную страницу {{site}} в новой вкладке Chrome и подключиться",
         chromeShare: "Подключить вкладку",
         chromeFind: "Найти на странице",
         chromeNoMatch: "Совпадений нет",

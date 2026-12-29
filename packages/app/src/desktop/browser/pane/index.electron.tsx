@@ -811,11 +811,14 @@ function SiteMenu({
   savedKey: string;
   siteHome: string | null;
   baseIconButtonStyle: (state: { hovered?: boolean; pressed?: boolean }) => StyleProp<ViewStyle>;
-  changeShare: (name: string, site?: string) => void;
+  changeShare: (name: string, site?: string, fresh?: boolean) => void;
   navigate: (site: string) => void;
   showExtension: () => void;
 }) {
   const { t } = useTranslation();
+  const launchChrome = useCallback(() => {
+    if (siteHome) changeShare("Chrome", siteHome, true);
+  }, [siteHome, changeShare]);
   const siteToast = useToast();
   const [targets, setTargets] = useState<string[]>([]);
   const [saved, setSaved] = useState<string[]>([]);
@@ -856,6 +859,11 @@ function SiteMenu({
         <ThemedScreenShare size={16} uniProps={deviceMutedIconMapping} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" scrollable maxHeight={360}>
+        {siteHome && (
+          <DropdownMenuItem onSelect={launchChrome}>
+            {t("workspace.browser.controls.launchChromeHome", { site: new URL(siteHome).hostname })}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuLabel>{t("workspace.browser.controls.chromeShare")}</DropdownMenuLabel>
         {(targets.length ? targets : ["Chrome"]).map((name) => (
           <SiteOption key={name} value={name} label={name} select={changeShare} />

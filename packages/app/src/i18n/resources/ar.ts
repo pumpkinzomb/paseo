@@ -842,6 +842,7 @@ export const ar: TranslationResources = {
         savedSites: "المواقع المحفوظة · المتصفح المدمج",
         pinSite: "حفظ {{site}}",
         unpinSite: "إزالة {{site}}",
+        launchChromeHome: "فتح الصفحة الرئيسية لـ {{site}} في علامة تبويب Chrome جديدة والاتصال",
         chromeShare: "ربط علامة تبويب",
         chromeFind: "بحث في الصفحة",
         chromeNoMatch: "لا توجد نتائج",

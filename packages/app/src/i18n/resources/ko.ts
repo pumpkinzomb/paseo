@@ -940,6 +940,7 @@ export const ko: TranslationResources = {
         savedSites: "저장한 사이트 · 내장 브라우저",
         pinSite: "{{site}} 저장",
         unpinSite: "{{site}} 삭제",
+        launchChromeHome: "Chrome 새 탭에서 {{site}} 홈 열고 연결",
         chromeShare: "브라우저 탭 연결",
         chromeFind: "페이지에서 찾기",
         chromeNoMatch: "일치하는 내용이 없어요.",

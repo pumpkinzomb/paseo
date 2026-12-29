@@ -840,6 +840,7 @@ export const es: TranslationResources = {
         savedSites: "Sitios guardados · navegador integrado",
         pinSite: "Guardar {{site}}",
         unpinSite: "Quitar {{site}}",
+        launchChromeHome: "Abrir el inicio de {{site}} en otra pestaña de Chrome y conectar",
         chromeShare: "Conectar pestaña",
         chromeFind: "Buscar en la página",
         chromeNoMatch: "No hay coincidencias",

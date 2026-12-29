@@ -943,6 +943,7 @@ export const en = {
         savedSites: "Saved sites · built-in browser",
         pinSite: "Save {{site}}",
         unpinSite: "Remove {{site}}",
+        launchChromeHome: "Open {{site}} home in a new Chrome tab and connect",
         chromeShare: "Connect browser tab",
         chromeFind: "Find in page",
         chromeNoMatch: "No matches found",

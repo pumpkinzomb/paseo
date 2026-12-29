@@ -6,7 +6,13 @@ import { expect, it, vi } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import { BrowserPane } from "./index.electron";
 
-const fixture = vi.hoisted(() => ({ agent: false, error: "", chrome: vi.fn() }));
+const fixture = vi.hoisted(() => ({
+  agent: false,
+  error: "",
+  chrome: vi.fn(),
+  url: "http://localhost/",
+  actions: new Map<string, () => void>(),
+}));
 vi.mock("@/desktop/host", () => ({
   getDesktopWindowChromeMode: () => null,
   isElectronRuntime: () => true,
@@ -43,12 +49,21 @@ vi.mock("@/components/ui/text-input", () => ({
 }));
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children: React.ReactNode }) => children,
-  DropdownMenuContent: () => null,
+  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => children,
   DropdownMenuTrigger: ({ accessibilityLabel }: { accessibilityLabel: string }) => (
     <button type="button" aria-label={accessibilityLabel} />
   ),
   DropdownMenuLabel: () => null,
-  DropdownMenuItem: () => null,
+  DropdownMenuItem: ({
+    children,
+    onSelect,
+  }: {
+    children: React.ReactNode;
+    onSelect: () => void;
+  }) => {
+    if (typeof children === "string") fixture.actions.set(children, onSelect);
+    return null;
+  },
   DropdownMenuSeparator: () => null,
 }));
 vi.mock("@/hosts/host-icon-glyph", () => ({}));
@@ -74,7 +89,7 @@ vi.mock("@/desktop/browser/store", () => ({
     select({
       browsersById: {
         demo: {
-          url: "http://localhost/",
+          url: fixture.url,
           agentScopeKey: fixture.agent ? "sample" : undefined,
           lastError: fixture.error,
         },
@@ -107,3 +122,41 @@ it.each([
   expect(node.textContent?.includes("Local page disconnected")).toBe(Boolean(error));
   expect(fixture.chrome).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  "separates new Chrome site launch from existing tab pairing (agent=$0)",
+  (agent) => {
+    fixture.actions.clear();
+    fixture.agent = agent;
+    fixture.error = "";
+    fixture.url = "https://example.org/account?private=1";
+    fixture.chrome.mockResolvedValue({ image: null });
+    try {
+      renderToStaticMarkup(
+        <BrowserPane browserId="demo" serverId="sample" workspaceId="local" cwd={null} />,
+      );
+      const launch = fixture.actions.get(
+        i18n.t("workspace.browser.controls.launchChromeHome", { site: "example.org" }),
+      );
+      const pair = fixture.actions.get("Chrome");
+      expect(fixture.chrome).not.toHaveBeenCalled();
+      if (agent) {
+        expect(launch).toBeUndefined();
+        expect(pair).toBeUndefined();
+        return;
+      }
+      expect(launch).toBeDefined();
+      expect(pair).toBeDefined();
+      launch?.();
+      pair?.();
+      expect(fixture.chrome.mock.calls).toEqual([
+        ["demo", "launch", "Chrome", "https://example.org/"],
+        ["demo", "start", "Chrome", undefined],
+      ]);
+    } finally {
+      fixture.url = "http://localhost/";
+      fixture.chrome.mockReset();
+      fixture.actions.clear();
+    }
+  },
+);

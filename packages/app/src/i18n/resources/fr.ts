@@ -842,6 +842,8 @@ export const fr: TranslationResources = {
         savedSites: "Sites enregistrés · navigateur intégré",
         pinSite: "Enregistrer {{site}}",
         unpinSite: "Retirer {{site}}",
+        launchChromeHome:
+          "Ouvrir l’accueil de {{site}} dans un nouvel onglet Chrome et se connecter",
         chromeShare: "Connecter un onglet",
         chromeFind: "Rechercher sur la page",
         chromeNoMatch: "Aucun résultat",

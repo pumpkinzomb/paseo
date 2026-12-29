@@ -933,6 +933,7 @@ export const zhCN: TranslationResources = {
         savedSites: "已保存的网站 · 内置浏览器",
         pinSite: "保存 {{site}}",
         unpinSite: "移除 {{site}}",
+        launchChromeHome: "在 Chrome 新标签页中打开 {{site}} 首页并连接",
         chromeShare: "连接浏览器标签页",
         chromeFind: "在页面中查找",
         chromeNoMatch: "没有匹配项",

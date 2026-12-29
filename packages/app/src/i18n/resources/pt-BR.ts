@@ -839,6 +839,7 @@ export const ptBR: TranslationResources = {
         savedSites: "Sites salvos · navegador integrado",
         pinSite: "Salvar {{site}}",
         unpinSite: "Remover {{site}}",
+        launchChromeHome: "Abrir a página inicial de {{site}} em nova aba do Chrome e conectar",
         chromeShare: "Conectar aba",
         chromeFind: "Localizar na página",
         chromeNoMatch: "Nenhum resultado",

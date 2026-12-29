@@ -19,8 +19,6 @@ const tests = [
   "default-assistant/session.e2e",
   "agent/providers/workspace-command-review",
   "agent/providers/workspace-file-actions",
-  "browser-tools/tools",
-  "browser-tools/broker",
   "agent/mcp-inline-read-pages",
   "agent/mcp-token-registry",
   "agent/mcp-client-connection",
@@ -190,8 +188,6 @@ function checkDesktop() {
         desktopVitest,
         "run",
         "src/features/personal-chat.test.ts",
-        "src/features/chrome-share.test.ts",
-        "src/features/browser-automation/service.test.ts",
         "src/features/google-agenda.test.ts",
         "src/features/calendar-brief.test.ts",
         "src/features/resource-monitor.test.ts",
@@ -287,6 +283,16 @@ function runServerTests() {
   // Real shell startup competes with the other suites on busy macOS build hosts.
   const workers = process.platform === "darwin" && loadavg()[0] >= availableParallelism() ? 2 : 3;
   console.log("Agent regression workers:", workers);
+  const browser = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL("./test-browser-regressions.mjs", import.meta.url))],
+    { env, stdio: "inherit" },
+  );
+  if (browser.error) throw browser.error;
+  if (browser.status !== 0) {
+    process.exitCode = browser.status ?? 1;
+    return false;
+  }
   if (!checkAccountAndRelayContracts(workers)) return false;
   const result = spawnSync(
     process.execPath,
