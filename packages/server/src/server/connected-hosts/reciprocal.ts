@@ -4,7 +4,10 @@ import { serializeRelayConnectionUri } from "@getpaseo/protocol/daemon-endpoints
 import type { DaemonPermission } from "@getpaseo/protocol/messages";
 import { generateLocalPairingOffer } from "../pairing-offer.js";
 import { createToolHosts } from "../agent/host-operations/index.js";
-import type { DaemonRuntimeConfig } from "../session/daemon/daemon-session.js";
+import {
+  currentRelaySettings,
+  type DaemonRuntimeConfig,
+} from "../session/daemon/daemon-session.js";
 import { HostError, type ConnectedHosts } from "./index.js";
 
 export type ReciprocalStatus = "online" | "connecting" | "revoked" | "existing";
@@ -63,7 +66,7 @@ export function reciprocalAction(
       }
       if (!target.enabled || target.status !== "online")
         throw new HostError("host_offline", "Connect the selected device first");
-      const relay = runtime?.getRelayConfig();
+      const relay = currentRelaySettings(runtime);
       if (!relay?.enabled) throw new HostError("relay_disabled", "Enable the local relay first");
       const pairing = await generateLocalPairingOffer({
         paseoHome: home,

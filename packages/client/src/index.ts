@@ -55,6 +55,8 @@ export { DaemonRpcError } from "./daemon-client.js";
 export {
   DictationStreamError,
   type DictationStreamErrorOptions,
+  type SetRelayConfigInput,
+  type SetRelayConfigResult,
   type StartDictationStreamOptions,
 } from "./daemon-client.js";
 export {
@@ -1599,3 +1601,5 @@ async function assignWorkspaceLabel(
   });
   return { labels: result.workspaceLabels };
 }
+
+export type { DaemonRelayStatus } from "@getpaseo/protocol/messages";

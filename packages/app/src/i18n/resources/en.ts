@@ -1355,7 +1355,8 @@ export const en = {
           updateNoBase: "Couldn't find the base branch.",
           updateDirty: "Commit or stash local changes before updating.",
           updateCurrent: "Already up to date with {{baseRef}}.",
-          archiveNotWorktree: "Only Paseo worktrees can be archived here.",
+          archiveNotWorktree:
+            "Archive isn't available here because this workspace was not created as a Neko Agent worktree",
           autoMergeCannotDisable: "Auto-merge is enabled, but this account can't disable it.",
         },
         toasts: {
@@ -2522,9 +2523,65 @@ export const en = {
     waysToConnect: "Ways to connect",
     docs: "Docs",
     docsAccessibility: "Open connectivity documentation",
+    launchSource: "Set by {{source}}",
     relay: {
       title: "Relay",
       hint: "No setup, end-to-end encrypted, scan a QR code",
+      connected: "Connected",
+      connecting: "Connecting...",
+      reconnecting: "Reconnecting...",
+      unreachable: "Can't connect",
+      off: "Off",
+      launch: "Set by PASEO_RELAY_ENABLED or --relay",
+      update: "Update this host to control Relay",
+      statusError: "Couldn't check Relay",
+      turnOnError: "Couldn't turn on Relay",
+      turnOffError: "Couldn't turn off Relay",
+      turnOff: {
+        title: "Turn off Relay?",
+        confirm: "Turn off Relay",
+        confirming: "Turning off...",
+        thisDevice:
+          "This device uses Relay and will disconnect right away. You'll need local or direct access to turn Relay back on.",
+        allDevices: "All listed devices will disconnect until you turn Relay back on.",
+        devices: "These devices will disconnect until you turn Relay back on.",
+        deviceCount_one: "{{count}} connected device will disconnect until you turn Relay back on.",
+        deviceCount_other:
+          "{{count}} connected devices will disconnect until you turn Relay back on.",
+      },
+      server: {
+        title: "Relay server",
+        default: "Default",
+        defaultHint: "relay.paseo.sh (hosted by Paseo)",
+        custom: "Custom",
+        customHint: "Your own relay server",
+        encryption: "Traffic is end-to-end encrypted. The relay can't read it.",
+        encryptionDocs: "How relay encryption works",
+        endpoint: "Endpoint",
+        endpointEmpty: "Enter a relay address",
+        endpointTls: "Uses wss://{{endpoint}} (TLS)",
+        endpointNoTls: "Uses ws://{{endpoint}} (no TLS)",
+        publicDisclosure: "Different address for other devices",
+        publicEndpoint: "Address for other devices",
+        publicTls: "Invite links will use wss://{{endpoint}} (TLS)",
+        publicNoTls: "Invite links will use ws://{{endpoint}} (no TLS)",
+        saving: "Saving...",
+        saveError: "Couldn't save relay server",
+        needsNewInvite: {
+          onlyThisDevice: "This device will disconnect and need a new invite link to reconnect.",
+          thisDevice:
+            "This device and the devices below will disconnect and need a new invite link to reconnect.",
+          devices: "These devices will disconnect and need a new invite link to reconnect.",
+        },
+        reconnects: {
+          onlyThisDevice: "This device will disconnect briefly while the host reconnects.",
+          thisDevice:
+            "This device and the devices below will disconnect briefly while the host reconnects.",
+          devices: "These devices will disconnect briefly while the host reconnects.",
+        },
+        deviceCount_one: "{{count}} device is connected through Relay.",
+        deviceCount_other: "{{count}} devices are connected through Relay.",
+      },
     },
     tailscale: {
       hint: "Direct over your tailnet, enter an address",
@@ -5474,7 +5531,11 @@ type ProjectSuggestionsPluralKey = `addSelected_${PluralCategory}`;
 
 // i18next plural categories differ by locale, so locale catalogs may add the
 // explicit v4 suffixes they need while retaining the canonical fallback keys.
+type RelayDevicePlurals = Partial<Record<`deviceCount_${PluralCategory}`, string>>;
 export type TranslationResources = TranslationResourcesBase & {
+  devices: TranslationResourcesBase["devices"] & {
+    relay: { turnOff: RelayDevicePlurals; server: RelayDevicePlurals };
+  };
   composer: TranslationResourcesBase["composer"] & {
     queue: TranslationResourcesBase["composer"]["queue"] &
       Partial<Record<ComposerQueuePluralKey, string>>;

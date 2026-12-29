@@ -208,6 +208,7 @@ import {
 } from "./tools-config.js";
 import { createOrchestrationSkills } from "./orchestration-skills/index.js";
 import {
+  resolveRelayLaunchSources,
   resolveReloadableConfig,
   resolveListenAddress,
   type ResolvedDaemonSettings,
@@ -242,7 +243,9 @@ import { startWorkerTerminalManager } from "../terminal/worker-terminal-manager.
 import { withTerminalCreateHook } from "../terminal/terminal-create-hook.js";
 import { applyTerminalAgentHookSetting } from "../terminal/agent-hooks/terminal-agent-hook-setting.js";
 import { daemonKeyFingerprint, loadOrCreateDaemonKeyPair } from "./daemon-keypair.js";
-import { createRelayRuntime, type RelayRuntime } from "./relay-runtime.js";
+import { createRelayControl } from "./relay-control.js";
+import { createRelayRuntime } from "./relay-runtime.js";
+import { resolveRelayLocks, resolveRelayRuntimeConfig } from "./relay-settings.js";
 import { admitSecuredRelaySocket } from "./websocket/secure-relay-ingress.js";
 import type { PushNotifications, PushNotificationSender } from "./push/index.js";
 import { getOrCreateServerId } from "./server-id.js";
@@ -492,7 +495,6 @@ export interface PaseoDaemonConfig {
   agentClients: Partial<Record<AgentProvider, AgentClient>>;
   agentStoragePath: string;
   relayEnabled?: boolean;
-  relayEnabledMutable?: boolean;
   relayRequireProtectedSecurity?: boolean;
   relayEndpoint?: string;
   relayPublicEndpoint?: string;
@@ -621,7 +623,13 @@ function resolveExpressTrustProxySetting(config: PaseoDaemonConfig): true | stri
 
 function createInitialRelayConfig(config: ResolvedDaemonSettings): MutableDaemonConfig["relay"] {
   return {
-    enabled: config.relayEnabled ?? true,
+    ...resolveRelayRuntimeConfig({
+      enabled: config.relayEnabled,
+      endpoint: config.relayEndpoint,
+      publicEndpoint: config.relayPublicEndpoint,
+      useTls: config.relayUseTls,
+      publicUseTls: config.relayPublicUseTls,
+    }),
     requireProtectedSecurity: config.relayRequireProtectedSecurity ?? true,
   };
 }
@@ -915,8 +923,11 @@ async function assemblePaseoDaemon({
       speechConfig: config.speech,
     });
   logger.info({ elapsed: elapsed() }, "Speech service created");
+  const relayLocks = resolveRelayLocks(
+    resolveRelayLaunchSources(resolveReloadEnv(config), config.configReload?.cli),
+  );
   const daemonConfigStore = new DaemonConfigStore(config.paseoHome, initialMutableConfig, logger, {
-    relayEnabledMutable: config.relayEnabledMutable ?? true,
+    relayLocks,
     startupPersisted: config.configReload?.startupPersisted,
     speech: createSpeechSettingsOwner({
       paseoHome: config.paseoHome,
@@ -1037,7 +1048,43 @@ async function assemblePaseoDaemon({
   void reconcileManagedProcessLedger(managedProcesses, logger).catch((error) => {
     logger.warn({ err: error }, "Failed to reconcile managed helper process ledger");
   });
-  let relayRuntime: RelayRuntime | null = null;
+  const relaySecurityLogger = logger.child({ module: "relay-security" });
+  const relayRuntime = createRelayRuntime({
+    config: resolveRelayRuntimeConfig(daemonConfigStore.get().relay),
+    logger,
+    attachSocket: (ws, metadata) =>
+      admitSecuredRelaySocket(
+        ws,
+        {
+          daemonKeyPair: daemonKeyPair.keyPair,
+          logger: relaySecurityLogger,
+          requireProtectedMode: () => relayControl.settings().requireProtectedSecurity,
+        },
+        async (secured) => {
+          if (!wsServer) throw new Error("WebSocket server is not ready");
+          await wsServer.attachExternalSocket(secured.socket, {
+            ...metadata,
+            transport: "relay",
+            securityMode: secured.securityMode,
+          });
+        },
+      ),
+    clients: {
+      count: () => wsServer?.countRelayClients() ?? 0,
+      disconnect: () => wsServer?.disconnectRelayClients(),
+    },
+    serverId,
+  });
+  daemonConfigStore.onFieldChange("relay", (relay) => {
+    relayRuntime.reconfigure(
+      resolveRelayRuntimeConfig(relay as NonNullable<MutableDaemonConfig["relay"]>),
+    );
+  });
+  const relayControl = createRelayControl({
+    store: daemonConfigStore,
+    runtime: relayRuntime,
+    locks: relayLocks,
+  });
 
   const downloadTokenTtlMs = config.downloadTokenTtlMs ?? 60000;
 
@@ -2916,11 +2963,6 @@ async function assemblePaseoDaemon({
             daemonConfigStore.onFieldChange("appendSystemPrompt", (value) => {
               agentManager.setAppendSystemPrompt(typeof value === "string" ? value : "");
             });
-            const relayEnabled = config.relayEnabled ?? true;
-            const relayEndpoint = config.relayEndpoint ?? "relay.paseo.sh:443";
-            const relayPublicEndpoint = config.relayPublicEndpoint ?? relayEndpoint;
-            const relayUseTls = config.relayUseTls ?? relayEndpoint === "relay.paseo.sh:443";
-            const relayPublicUseTls = config.relayPublicUseTls ?? relayUseTls;
             if (boundListenTarget.type === "tcp") {
               logger.info(
                 {
@@ -3014,17 +3056,8 @@ async function assemblePaseoDaemon({
                   return appBaseUrl;
                 },
                 desktopManaged: config.desktopManaged === true,
-                getRelayConfig: () => ({
-                  ...(relayRuntime?.getConfig() ?? {
-                    enabled: daemonConfigStore.get().relay?.enabled ?? relayEnabled,
-                    endpoint: relayEndpoint,
-                    publicEndpoint: relayPublicEndpoint,
-                    useTls: relayUseTls,
-                    publicUseTls: relayPublicUseTls,
-                  }),
-                  requireProtectedSecurity:
-                    daemonConfigStore.get().relay?.requireProtectedSecurity !== false,
-                }),
+                relay: relayControl,
+                getRelayConfig: () => relayControl.settings(),
               },
               browserToolsBroker,
               hubRelationships,
@@ -3120,39 +3153,7 @@ async function assemblePaseoDaemon({
               .catch((err) =>
                 logger.warn({ err }, "Could not migrate legacy queued agent messages"),
               );
-            const relaySecurityLogger = logger.child({ module: "relay-security" });
-            relayRuntime = createRelayRuntime({
-              config: {
-                enabled: relayEnabled,
-                endpoint: relayEndpoint,
-                publicEndpoint: relayPublicEndpoint,
-                useTls: relayUseTls,
-                publicUseTls: relayPublicUseTls,
-              },
-              logger,
-              attachSocket: (ws, metadata) =>
-                admitSecuredRelaySocket(
-                  ws,
-                  {
-                    daemonKeyPair: daemonKeyPair.keyPair,
-                    logger: relaySecurityLogger,
-                    requireProtectedMode: () =>
-                      daemonConfigStore.get().relay?.requireProtectedSecurity !== false,
-                  },
-                  async (secured) => {
-                    if (!wsServer) throw new Error("WebSocket server is not ready");
-                    await wsServer.attachExternalSocket(secured.socket, {
-                      ...metadata,
-                      transport: "relay",
-                      securityMode: secured.securityMode,
-                    });
-                  },
-                ),
-              serverId,
-            });
-            daemonConfigStore.onFieldChange("relay.enabled", (value) => {
-              relayRuntime?.setEnabled(value === true);
-            });
+            relayRuntime.start();
             await hubRelationships.start();
           };
 
@@ -3387,7 +3388,7 @@ async function assemblePaseoDaemon({
       }
       await speechService.stop();
       await scheduleService.stop().catch(() => undefined);
-      await relayRuntime?.stop().catch(() => undefined);
+      await relayRuntime.stop().catch(() => undefined);
       await listeners.stop();
       if (wsServer) {
         await wsServer.close();

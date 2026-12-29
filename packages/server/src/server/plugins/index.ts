@@ -43,7 +43,7 @@ import {
   type UsageObservation,
   UsageSourceRegistry,
 } from "./usage-sources/index.js";
-import { selectProviderUsageEnv } from "./usage-sources/provider-env.js";
+import { localAccountEnv } from "./usage-sources/provider-env.js";
 import type { UsageReportEntry } from "@getpaseo/protocol/messages";
 
 const BUILTIN_PROVIDER_ID_SET: ReadonlySet<string> = new Set(BUILTIN_PROVIDER_IDS);
@@ -163,8 +163,7 @@ export class PluginService {
           (profile) =>
             profile.provider === "claude" &&
             profile.configuredEnvKeys?.includes("CLAUDE_CONFIG_DIR") &&
-            selectProviderUsageEnv({ ...profile, locatorEnvKeys: ["CLAUDE_CONFIG_DIR"] })
-              ?.CLAUDE_CONFIG_DIR === dir,
+            localAccountEnv(profile)?.CLAUDE_CONFIG_DIR === dir,
         ) ?? false
     );
   }

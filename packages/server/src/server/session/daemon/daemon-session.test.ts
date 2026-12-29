@@ -1,3 +1,4 @@
+import { createFixedRelayControl } from "../../test-utils/relay-control.js";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -266,7 +267,7 @@ describe("DaemonSession", () => {
     const { subsystem, emitted } = makeSubsystem({
       serverId: "srv-1",
       daemonVersion: "1.2.3",
-      daemonRuntimeConfig: { listen: "127.0.0.1:6767", getRelayConfig: () => null },
+      daemonRuntimeConfig: { listen: "127.0.0.1:6767", relay: null },
       listProviderAvailability: async () => [
         { provider: "claude", available: true, error: null },
         { provider: "codex", available: false, error: "boom" },
@@ -323,7 +324,7 @@ describe("DaemonSession", () => {
     const { subsystem, emitted } = makeSubsystem({
       serverId: "srv-1",
       daemonVersion: "1.2.3",
-      daemonRuntimeConfig: { listen: "127.0.0.1:6767", getRelayConfig: () => null },
+      daemonRuntimeConfig: { listen: "127.0.0.1:6767", relay: null },
       listProviderAvailability: async () => {
         throw new Error("provider listing failed");
       },
@@ -354,12 +355,13 @@ describe("DaemonSession", () => {
     const { subsystem, emitted } = makeSubsystem({
       daemonRuntimeConfig: {
         listen: "127.0.0.1:6767",
-        getRelayConfig: () => ({
+        relay: createFixedRelayControl({
           enabled: false,
           endpoint: "relay.paseo.sh:443",
           publicEndpoint: "relay.paseo.sh:443",
           useTls: true,
           publicUseTls: true,
+          requireProtectedSecurity: true,
         }),
       },
     });
@@ -382,12 +384,13 @@ describe("DaemonSession", () => {
       daemonRuntimeConfig: {
         listen: "127.0.0.1:6767",
         appBaseUrl: "https://app.example.test",
-        getRelayConfig: () => ({
+        relay: createFixedRelayControl({
           enabled: true,
           endpoint: "relay.example.test:443",
           publicEndpoint: "relay.example.test:443",
           useTls: true,
           publicUseTls: true,
+          requireProtectedSecurity: true,
         }),
       },
     });
@@ -421,7 +424,7 @@ describe("DaemonSession", () => {
       daemonRuntimeConfig: {
         listen: "127.0.0.1:6767",
         appBaseUrl: "https://app.example.test",
-        getRelayConfig: () => ({
+        relay: createFixedRelayControl({
           enabled: true,
           endpoint: "relay.example.test:443",
           publicEndpoint: "relay.example.test:443",
@@ -456,12 +459,15 @@ describe("DaemonSession", () => {
       daemonRuntimeConfig: {
         listen: "127.0.0.1:6767",
         appBaseUrl: "https://app.example.test",
-        getRelayConfig: () => ({
-          enabled,
+        relay: createFixedRelayControl({
+          get enabled() {
+            return enabled;
+          },
           endpoint: "relay.example.test:443",
           publicEndpoint: "relay.example.test:443",
           useTls: true,
           publicUseTls: true,
+          requireProtectedSecurity: true,
         }),
       },
     });
@@ -490,12 +496,13 @@ describe("DaemonSession", () => {
       daemonVersion: "1.2.3",
       daemonRuntimeConfig: {
         listen: "127.0.0.1:6767",
-        getRelayConfig: () => ({
+        relay: createFixedRelayControl({
           enabled: true,
           endpoint: "relay.secret.test:443",
           publicEndpoint: "relay.secret.test:443",
           useTls: true,
           publicUseTls: true,
+          requireProtectedSecurity: true,
         }),
       },
     });

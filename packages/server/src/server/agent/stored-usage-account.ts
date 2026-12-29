@@ -15,7 +15,19 @@ const route = z.union([
     .strict(),
   z.object({ store: z.literal("keychain"), service: name, account: name }).strict(),
 ]);
+// Claude verifies the account again before reading usage. Keep its native input
+// shape so reloading a stored profile cannot drop the expected identity.
+const ClaudeLocatorInput = z
+  .object({
+    route: z.union([
+      z.object({ store: z.literal("claude"), path: file }).strict(),
+      z.object({ store: z.literal("keychain"), service: name, account: name }).strict(),
+    ]),
+    accountKey: Identity,
+  })
+  .strict();
 const LocatorInput = z.union([
+  ClaudeLocatorInput,
   z.object({ route, expectedAccountKey: Identity }).strict(),
   z
     .object({ store: z.enum(["file", "sqlite"]), locator: file, expectedAccountKey: Identity })
@@ -30,7 +42,11 @@ const UsageAccountLocatorSchema = z
     input: LocatorInput,
   })
   .strict()
-  .refine((value) => value.accountKey === value.input.expectedAccountKey);
+  .refine(({ sourceId, accountKey, input }) =>
+    "accountKey" in input
+      ? sourceId === "claude" && accountKey === input.accountKey
+      : accountKey === input.expectedAccountKey,
+  );
 export type UsageAccountLocator = z.infer<typeof UsageAccountLocatorSchema>;
 
 export const StoredUsageAccountsSchema = z

@@ -117,3 +117,60 @@ test("file-only rollback, upgrade, provider handover and an unavailable index pr
     await removeTempDir(dir);
   }
 });
+
+test("a rebuilt registry retains the profile binding across restart and drops stale sessions", async () => {
+  const dir = await createTempDir("neko-registry-profile-", { cleanup: "manual" });
+  const logger = createTestLogger();
+  const open = () =>
+    openDaemonDatabase({
+      path: path.join(dir, "registry.db"),
+      modules: [agentStorageSchema, workspaceRegistrySchema],
+      logger,
+    });
+  let db = open();
+  try {
+    const stamp = "2026-01-01T00:00:00.000Z";
+    const count = 1024;
+    const records = new Map(
+      Array.from({ length: count }, (_, i) => {
+        const id = "lead-" + i;
+        const record = parseStoredAgentRecord({
+          id,
+          cwd: dir,
+          provider: "claude",
+          createdAt: stamp,
+          updatedAt: stamp,
+          labels: {},
+          accountPoolBinding: { id: i % 2 ? "home" : "work", identity: "c".repeat(64) },
+          persistence: { provider: "claude", sessionId: "s-" + i },
+        });
+        return [id, record] as const;
+      }),
+    );
+    const versions = new Map([...records.keys()].map((id) => [id, "revision-" + id]));
+    const index = new RegistryIndex(db, logger);
+    index.reconcileAgents(records, versions);
+    expect(index.bySession("claude", "s-1001", false)).toEqual(["lead-1001"]);
+    db.close();
+    db = open();
+    const restored = new RegistryIndex(db, logger);
+    expect(
+      parseStoredAgentRecord(
+        JSON.parse(restored.readAgentRevision("revision-lead-1001")!.record_json),
+      ).accountPoolBinding?.id,
+    ).toBe("home");
+    records.delete("lead-1001");
+    versions.delete("lead-1001");
+    restored.reconcileAgents(records, versions);
+    expect(restored.bySession("claude", "s-1001", false)).toEqual([]);
+    expect(restored.readAgentRevision("revision-lead-1001")).toBeFalsy();
+    expect(
+      parseStoredAgentRecord(
+        JSON.parse(restored.readAgentRevision("revision-lead-1000")!.record_json),
+      ).accountPoolBinding?.id,
+    ).toBe("work");
+  } finally {
+    db.close();
+    await removeTempDir(dir);
+  }
+});

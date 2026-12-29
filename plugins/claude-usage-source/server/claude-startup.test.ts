@@ -1,3 +1,4 @@
+import contribute from "../index.server.js";
 import { it, expect, vi } from "vitest";
 import { createClaudeWake } from "./claude-startup.js";
 import { fetchUsage, claudeKeychainAccount } from "./usage.js";
@@ -51,4 +52,34 @@ it("re-reads only after waking the matching native login and never uses the stal
   expect((await fetchUsage({ route }, api, lookup)).status).toBe("available");
   expect(wakeNative).toHaveBeenCalledOnce();
   expect(api).toHaveBeenCalledOnce();
+});
+
+it("waits exactly thirty minutes between distinct Claude Code wake attempts, even after failure", async () => {
+  let time = 100;
+  const start = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+  const wake = createClaudeWake(start, () => time);
+  await wake(10);
+  time += 30 * 60_000 - 1;
+  await wake(11);
+  expect(start).toHaveBeenCalledTimes(1);
+  time++;
+  await Promise.all([wake(11), wake(11)]);
+  expect(start).toHaveBeenCalledTimes(2);
+  time += 30 * 60_000;
+  await wake(11);
+  expect(start).toHaveBeenCalledTimes(2);
+});
+
+it("registers Claude with dormant account verification and native profile locators", () => {
+  const registerUsageSource = vi.fn();
+  contribute({ registerUsageSource } as unknown as Parameters<typeof contribute>[0]);
+  expect(registerUsageSource).toHaveBeenCalledWith(
+    expect.objectContaining({
+      verifiesDormantAccount: true,
+      locatorEnvKeys: expect.arrayContaining([
+        "CLAUDE_CONFIG_DIR",
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+      ]),
+    }),
+  );
 });

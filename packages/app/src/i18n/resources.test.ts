@@ -1112,3 +1112,11 @@ describe("translation resources", () => {
     }
   });
 });
+
+it("keeps the Neko worktree name in every locale after a Git actions update", () => {
+  for (const [locale, resource] of Object.entries({ en, ...locales })) {
+    expect(resource.workspace.git.actions.unavailable.archiveNotWorktree, locale).toContain(
+      "Neko Agent",
+    );
+  }
+});

@@ -25,6 +25,11 @@ export interface NetworkTunnelServiceOptions {
 
 export class NetworkTunnelService {
   private readonly tickets: NetworkTunnelTicketStore;
+  private readonly relaySessions = new WeakSet<TunnelSession>();
+  revokeRelay() {
+    for (const session of this.activeSessions)
+      if (this.relaySessions.has(session)) session.close(1001, "Relay disconnected");
+  }
   private readonly activeSessions = new Set<TunnelSession>();
   private readonly options: NetworkTunnelServiceOptions;
 
@@ -55,6 +60,7 @@ export class NetworkTunnelService {
       principalId: string;
       sessionId?: string;
       logger: pino.Logger;
+      viaRelay?: boolean;
       loopbackOnly?: boolean;
     },
   ): TunnelSession {
@@ -78,6 +84,7 @@ export class NetworkTunnelService {
     });
     if (!session.isClosed) {
       this.activeSessions.add(session);
+      if (params.viaRelay) this.relaySessions.add(session);
     }
     return session;
   }

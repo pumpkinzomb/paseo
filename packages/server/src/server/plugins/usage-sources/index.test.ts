@@ -4,7 +4,7 @@ import { UsageSourceRegistry } from "./index.js";
 import {
   CLAUDE_ISOLATING_FLAGS as SERVER_CLAUDE_ISOLATING_FLAGS,
   CODEX_ISOLATING_FLAGS as SERVER_CODEX_ISOLATING_FLAGS,
-  selectProviderUsageEnv,
+  localAccountEnv,
 } from "./provider-env.js";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1287,11 +1287,12 @@ test("#3589: host listings discover configured providers with distinct config di
   const registry = new UsageSourceRegistry(Date.now, 300_000, undefined, {
     hasAgent: () => false,
     usageSession: () => null,
-    providerEnvironments: () => providers,
+    providerEnvironments: async () => providers,
   });
   registry.register({
     id: "claude",
     label: "Claude",
+    locatorEnvKeys: ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"],
     providers: ["claude", "pi", "omp"],
     discover: async (scope) => {
       if (scope.kind === "global") return [{ key: "default", input: "/default" }];
@@ -1310,6 +1311,7 @@ test("#3589: host listings discover configured providers with distinct config di
   registry.register({
     id: "codex",
     label: "Codex",
+    locatorEnvKeys: ["CODEX_HOME"],
     providers: ["codex", "opencode", "pi", "omp"],
     discover: async (scope) => {
       if (scope.kind === "global") return [];
@@ -1348,7 +1350,7 @@ test("#3589: configured provider discovery dispatches ONLY to sources whose prov
   const registry = new UsageSourceRegistry(Date.now, 300_000, undefined, {
     hasAgent: () => false,
     usageSession: () => null,
-    providerEnvironments: () => [
+    providerEnvironments: async () => [
       { provider: "claude", label: "Claude (work)", env: { CLAUDE_CONFIG_DIR: "/claude-work" } },
       { provider: "codex", label: "Codex (work)", env: { CODEX_HOME: "/codex-work" } },
     ],
@@ -1356,6 +1358,7 @@ test("#3589: configured provider discovery dispatches ONLY to sources whose prov
   registry.register({
     id: "claude",
     label: "Claude",
+    locatorEnvKeys: ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"],
     providers: ["claude", "pi", "omp"],
     discover: async (scope) => {
       record("claude", scope);
@@ -1366,6 +1369,7 @@ test("#3589: configured provider discovery dispatches ONLY to sources whose prov
   registry.register({
     id: "codex",
     label: "Codex",
+    locatorEnvKeys: ["CODEX_HOME"],
     providers: ["codex", "opencode"],
     discover: async (scope) => {
       record("codex", scope);
@@ -1412,7 +1416,7 @@ test("#3589: configured provider discovery strips secret and arbitrary env vars 
   const registry = new UsageSourceRegistry(Date.now, 300_000, undefined, {
     hasAgent: () => false,
     usageSession: () => null,
-    providerEnvironments: () => [
+    providerEnvironments: async () => [
       {
         provider: "claude",
         label: "Claude (mixed)",
@@ -1596,6 +1600,7 @@ test("#3589: configured provider discovery strips secret and arbitrary env vars 
   registry.register({
     id: "claude",
     label: "Claude",
+    locatorEnvKeys: ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"],
     providers: ["claude"],
     discover: async (scope) => {
       if (scope.kind === "session") receivedEnvs.push({ source: "claude", env: scope.env });
@@ -1606,6 +1611,7 @@ test("#3589: configured provider discovery strips secret and arbitrary env vars 
   registry.register({
     id: "codex",
     label: "Codex",
+    locatorEnvKeys: ["CODEX_HOME"],
     providers: ["codex"],
     discover: async (scope) => {
       if (scope.kind === "session") receivedEnvs.push({ source: "codex", env: scope.env });
@@ -1625,15 +1631,7 @@ test("#3589: configured provider discovery strips secret and arbitrary env vars 
         CLAUDE_SECURESTORAGE_CONFIG_DIR: "/claude-secure",
         XDG_CONFIG_HOME: "/home/alice/.config",
         XDG_DATA_HOME: "/home/alice/.local/share",
-        OPENCODE_CONFIG_DIR: "/opencode-cfg",
-        OPENCODE_DB: "/opencode-data/opencode.db",
-      },
-    },
-    {
-      source: "codex",
-      env: {
-        HOME: "/home/alice",
-        CODEX_HOME: "/codex-work",
+        // OpenCode paths are deliberately not declared by the Claude source.
       },
     },
     {
@@ -1641,6 +1639,13 @@ test("#3589: configured provider discovery strips secret and arbitrary env vars 
       env: {
         HOME: "/home/alice",
         CLAUDE_CONFIG_DIR: "/claude-chrome",
+      },
+    },
+    {
+      source: "codex",
+      env: {
+        HOME: "/home/alice",
+        CODEX_HOME: "/codex-work",
       },
     },
     {
@@ -1657,7 +1662,7 @@ test("#3589: a failed provider login is named after its provider; one the host a
   const registry = new UsageSourceRegistry(Date.now, 300_000, undefined, {
     hasAgent: () => false,
     usageSession: () => null,
-    providerEnvironments: () => [
+    providerEnvironments: async () => [
       { provider: "claude", label: "Claude (home)", env: { CLAUDE_CONFIG_DIR: "/default" } },
       { provider: "claude", label: "Claude (a)", env: { CLAUDE_CONFIG_DIR: "/a" } },
       { provider: "claude", label: "Claude (b)", env: { CLAUDE_CONFIG_DIR: "/b" } },
@@ -1667,6 +1672,7 @@ test("#3589: a failed provider login is named after its provider; one the host a
   registry.register({
     id: "claude",
     label: "Claude",
+    locatorEnvKeys: ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"],
     providers: ["claude"],
     discover: async (scope) => {
       const dir = scope.kind === "global" ? "/default" : scope.env.CLAUDE_CONFIG_DIR;
@@ -1699,12 +1705,13 @@ test("#3589: a provider's failed discovery keeps only that provider's last login
     {
       hasAgent: () => false,
       usageSession: () => null,
-      providerEnvironments: () => providers,
+      providerEnvironments: async () => providers,
     },
   );
   registry.register({
     id: "claude",
     label: "Claude",
+    locatorEnvKeys: ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"],
     providers: ["claude"],
     discover: async (scope) => {
       const dir = scope.kind === "global" ? "/default" : scope.env.CLAUDE_CONFIG_DIR;
@@ -1742,13 +1749,14 @@ test("#3589: renaming a provider preserves cached usage and recovery history whi
   const registry = new UsageSourceRegistry(Date.now, 300_000, undefined, {
     hasAgent: () => false,
     usageSession: () => null,
-    providerEnvironments: () => [
+    providerEnvironments: async () => [
       { provider: "claude", label, env: { CLAUDE_CONFIG_DIR: "/work" } },
     ],
   });
   registry.register({
     id: "claude",
     label: "Claude",
+    locatorEnvKeys: ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"],
     providers: ["claude"],
     discover: async (scope) =>
       scope.kind === "global" ? [] : [{ key: "work", input: { path: "/work" } }],
@@ -2322,18 +2330,29 @@ test.each(["claude", "codex"] as const)(
       id: provider,
       label: provider,
       verifiesDormantAccount: true,
+      locatorEnvKeys: [provider === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"],
       discover: async (scope) => {
         if (scope.kind !== "session" || scope.provider !== provider) throw Error("wrong scope");
         const root = scope.env.CODEX_HOME ?? scope.env.CLAUDE_CONFIG_DIR;
         if (!root) return [];
         const key = root.endsWith("/work") ? "org-account-work" : "org-account-personal";
         const locator = join(root, provider === "codex" ? "auth.json" : ".credentials.json");
-        return [{ key, input: { store: "file", locator, expectedAccountKey: key } }];
+        return [
+          {
+            key,
+            input:
+              provider === "claude"
+                ? { route: { store: "claude", path: locator }, accountKey: key }
+                : { store: "file", locator, expectedAccountKey: key },
+          },
+        ];
       },
       fetch: async (input) => {
         if (failed) return { status: "unavailable", problem: { kind: "rejected", status: 429 } };
         const exhausted =
-          (input as { expectedAccountKey: string }).expectedAccountKey === "org-account-personal";
+          (input as Record<string, string>)[
+            provider === "claude" ? "accountKey" : "expectedAccountKey"
+          ] === "org-account-personal";
         return {
           status: "available",
           windows: [
@@ -2394,15 +2413,13 @@ test("Claude auth observations log a redacted reason once, separately from usage
   expect(JSON.stringify(warn.mock.calls)).not.toContain("sensitive-");
 });
 
-test("#11529: selectProviderUsageEnv keeps stock binaries with harmless flags and isolates wrapper or account-switching flags", () => {
+test("#11529: localAccountEnv keeps stock binaries with harmless flags and isolates wrapper or account-switching flags", () => {
   const claudeEnv = { HOME: "/home/alice", CLAUDE_CONFIG_DIR: "/claude-work" };
   for (const launch of [
     { command: "claude", args: ["--chrome"] },
     { command: "C:\\Users\\alice\\.local\\bin\\claude.exe", args: ["--chrome", "-p", "-c"] },
   ]) {
-    expect(selectProviderUsageEnv({ provider: "claude", env: claudeEnv, launch })).toEqual(
-      claudeEnv,
-    );
+    expect(localAccountEnv({ provider: "claude", env: claudeEnv, launch })).toEqual(claudeEnv);
   }
   for (const launch of [
     { command: "/home/alice/.local/bin/claude-worker-sdk", args: [] },
@@ -2411,7 +2428,7 @@ test("#11529: selectProviderUsageEnv keeps stock binaries with harmless flags an
     { command: "claude", args: ["--setting-sources", "project,local"] },
     { command: "claude", args: ["--bare"] },
   ]) {
-    expect(selectProviderUsageEnv({ provider: "claude", env: claudeEnv, launch })).toBeNull();
+    expect(localAccountEnv({ provider: "claude", env: claudeEnv, launch })).toBeNull();
   }
 
   const codexEnv = { HOME: "/home/alice", CODEX_HOME: "/codex-work" };
@@ -2419,7 +2436,7 @@ test("#11529: selectProviderUsageEnv keeps stock binaries with harmless flags an
     { command: "codex", args: ["--search"] },
     { command: "codex.exe", args: ["--no-alt-screen", "-C", "/tmp/work"] },
   ]) {
-    expect(selectProviderUsageEnv({ provider: "codex", env: codexEnv, launch })).toEqual(codexEnv);
+    expect(localAccountEnv({ provider: "codex", env: codexEnv, launch })).toEqual(codexEnv);
   }
   for (const launch of [
     { command: "/usr/local/bin/codex-proxy-wrapper", args: [] },
@@ -2433,7 +2450,7 @@ test("#11529: selectProviderUsageEnv keeps stock binaries with harmless flags an
     { command: "codex", args: ["--remote-auth-token-env", "TOK"] },
     { command: "codex", args: ["--startup-sign-out"] },
   ]) {
-    expect(selectProviderUsageEnv({ provider: "codex", env: codexEnv, launch })).toBeNull();
+    expect(localAccountEnv({ provider: "codex", env: codexEnv, launch })).toBeNull();
   }
 
   expect(SERVER_CLAUDE_ISOLATING_FLAGS).toEqual(PLUGIN_CLAUDE_ISOLATING_FLAGS);
@@ -3712,7 +3729,8 @@ test("deduplicates concurrent shared-scope discovery and respects discoveryTtlMs
 
   const first = registry.listReports();
   const second = registry.listReports();
-  expect(discoverCount).toBe(1);
+  // Configured launch lookup is asynchronous. Keep the gate closed until discovery starts.
+  await expect.poll(() => discoverCount, { timeout: 1000 }).toBe(1);
   releasePending();
   await expect(Promise.all([first, second])).resolves.toEqual([[], []]);
 

@@ -1053,7 +1053,6 @@
               "server/plugins/settings.e2e.test.ts",
               "server/plugins/subscription-handlers.test.ts",
               "server/plugins/usage-sources.e2e.test.ts",
-              "server/plugins/usage-sources/index.test.ts",
               "server/session.create-agent-worktree-autoarchive.e2e.test.ts",
               "server/session.test.ts",
               "server/session.workspaces.test.ts",

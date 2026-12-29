@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { SettingsCard, SettingsDetailRow, SettingsSection } from "@/components/settings";
+import { SettingsCard, SettingsSection } from "@/components/settings";
 import { PairDeviceModal } from "./pair-device-modal";
 import { CONNECTIVITY_DOCS_URL } from "./pair-device-section";
+import { RelaySettings } from "./relay-settings";
 import { TailscaleRow } from "./tailscale-row";
 
 export interface WaysToConnectProps {
@@ -38,12 +39,7 @@ export function WaysToConnect({ serverId, onOpenRelay }: WaysToConnectProps) {
   return (
     <SettingsSection title={t("devices.waysToConnect")} link={docsLink}>
       <SettingsCard>
-        <SettingsDetailRow
-          label={t("devices.relay.title")}
-          hint={t("devices.relay.hint")}
-          onPress={openPairing}
-          testID="devices-relay"
-        />
+        <RelaySettings key={serverId} serverId={serverId} openPairing={openPairing} />
         <TailscaleRow serverId={serverId} />
       </SettingsCard>
       {onOpenRelay ? null : (

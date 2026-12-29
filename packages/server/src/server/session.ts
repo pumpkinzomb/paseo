@@ -938,6 +938,8 @@ export interface SessionOptions {
   daemonVersion?: string;
   daemonRuntimeConfig?: DaemonRuntimeConfig;
   getSourceLocalEndpoint?: (source: object) => string | undefined;
+
+  isSourceOnRelay?: (source: object | undefined) => boolean;
   getWebSocketRuntimeMetrics?: () => DaemonWebSocketRuntimeDiagnosticSnapshot | null;
   listConnectedClients?: (options?: {
     includeInternal?: boolean;
@@ -1281,6 +1283,7 @@ export class Session {
   private readonly projectConfigSession: ProjectConfigSession;
   private readonly daemonSession: DaemonSession;
   private readonly getSourceLocalEndpoint?: (source: object) => string | undefined;
+  private readonly isSourceOnRelay?: (source: object | undefined) => boolean;
   private readonly hubExecutionController: HubExecutionController | null;
   private readonly workspaceScripts: WorkspaceScriptsService;
   private readonly conversationReplacementReceipts = new ConversationReplacementReceipts();
@@ -1942,6 +1945,7 @@ export class Session {
       logger: this.sessionLogger,
     });
     this.getSourceLocalEndpoint = options.getSourceLocalEndpoint;
+    this.isSourceOnRelay = options.isSourceOnRelay;
     this.daemonSession = new DaemonSession({
       host: {
         emit: (msg) => this.emit(msg),
@@ -4994,10 +4998,14 @@ export class Session {
   ): Promise<void> | undefined {
     switch (msg.type) {
       case "daemon.get_status.request":
-        return this.daemonSession.handleGetStatusRequest(
-          msg,
-          source && this.getSourceLocalEndpoint?.(source),
-        );
+        return this.daemonSession.handleGetStatusRequest(msg, {
+          localEndpoint: source && this.getSourceLocalEndpoint?.(source),
+          usesRelay: this.isSourceOnRelay?.(source) === true,
+        });
+      case "daemon.relay.set.request":
+        return this.daemonSession.handleSetRelayRequest(msg, {
+          usesRelay: this.isSourceOnRelay?.(source) === true,
+        });
       case "daemon.tailscale.set.request":
         return this.daemonSession.handleSetTailscaleRequest(
           msg,

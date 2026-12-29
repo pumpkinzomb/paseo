@@ -1260,7 +1260,8 @@ export const fr: TranslationResources = {
           updateNoBase: "Branche de base introuvable.",
           updateDirty: "Commitez ou remisez les modifications locales avant la mise à jour.",
           updateCurrent: "Déjà à jour avec {{baseRef}}.",
-          archiveNotWorktree: "Seuls les worktrees Paseo peuvent être archivés ici.",
+          archiveNotWorktree:
+            "Archivage indisponible : cet espace de travail n’a pas été créé comme worktree Neko Agent",
           autoMergeCannotDisable:
             "La fusion automatique est activée, mais ce compte ne peut pas la désactiver",
         },
@@ -2420,9 +2421,70 @@ export const fr: TranslationResources = {
     waysToConnect: "Moyens de connexion",
     docs: "Docs",
     docsAccessibility: "Ouvrir la documentation sur la connectivité",
+    launchSource: "Défini par {{source}}",
     relay: {
       title: "Relais",
       hint: "Aucune configuration, chiffré de bout en bout, scannez un QR code",
+      connected: "Connecté",
+      connecting: "Connexion...",
+      reconnecting: "Reconnexion...",
+      unreachable: "Connexion impossible",
+      off: "Désactivé",
+      launch: "Défini par PASEO_RELAY_ENABLED ou --relay",
+      update: "Mettez cet hôte à jour pour contrôler le relais",
+      statusError: "Impossible de vérifier le relais",
+      turnOnError: "Impossible d’activer le relais",
+      turnOffError: "Impossible de désactiver le relais",
+      turnOff: {
+        title: "Désactiver le relais ?",
+        confirm: "Désactiver le relais",
+        confirming: "Désactivation...",
+        thisDevice:
+          "Cet appareil utilise le relais et sera déconnecté immédiatement. Il vous faudra un accès local ou direct pour réactiver le relais.",
+        allDevices:
+          "Tous les appareils listés seront déconnectés jusqu’à ce que vous réactiviez le relais.",
+        devices: "Ces appareils seront déconnectés jusqu’à ce que vous réactiviez le relais.",
+        deviceCount_one:
+          "{{count}} appareil connecté sera déconnecté jusqu’à ce que vous réactiviez le relais.",
+        deviceCount_other:
+          "{{count}} appareils connectés seront déconnectés jusqu’à ce que vous réactiviez le relais.",
+      },
+      server: {
+        title: "Serveur relais",
+        default: "Par défaut",
+        defaultHint: "relay.paseo.sh (hébergé par Paseo)",
+        custom: "Personnalisé",
+        customHint: "Votre propre serveur relais",
+        encryption: "Le trafic est chiffré de bout en bout. Le relais ne peut pas le lire.",
+        encryptionDocs: "Fonctionnement du chiffrement du relais",
+        endpoint: "Adresse",
+        endpointEmpty: "Saisissez l’adresse d’un relais",
+        endpointTls: "Utilise wss://{{endpoint}} (TLS)",
+        endpointNoTls: "Utilise ws://{{endpoint}} (sans TLS)",
+        publicDisclosure: "Adresse différente pour les autres appareils",
+        publicEndpoint: "Adresse pour les autres appareils",
+        publicTls: "Les liens d’invitation utiliseront wss://{{endpoint}} (TLS)",
+        publicNoTls: "Les liens d’invitation utiliseront ws://{{endpoint}} (sans TLS)",
+        saving: "Enregistrement…",
+        saveError: "Impossible d’enregistrer le serveur relais",
+        needsNewInvite: {
+          onlyThisDevice:
+            "Cet appareil sera déconnecté et aura besoin d’un nouveau lien d’invitation pour se reconnecter.",
+          thisDevice:
+            "Cet appareil et ceux ci-dessous seront déconnectés et auront besoin d’un nouveau lien d’invitation pour se reconnecter.",
+          devices:
+            "Ces appareils seront déconnectés et auront besoin d’un nouveau lien d’invitation pour se reconnecter.",
+        },
+        reconnects: {
+          onlyThisDevice:
+            "Cet appareil sera brièvement déconnecté pendant que l’hôte se reconnecte.",
+          thisDevice:
+            "Cet appareil et ceux ci-dessous seront brièvement déconnectés pendant que l’hôte se reconnecte.",
+          devices: "Ces appareils seront brièvement déconnectés pendant que l’hôte se reconnecte.",
+        },
+        deviceCount_one: "{{count}} appareil est connecté via le relais.",
+        deviceCount_other: "{{count}} appareils sont connectés via le relais.",
+      },
     },
     tailscale: {
       hint: "Connexion directe via votre tailnet, saisissez une adresse",

@@ -163,6 +163,11 @@ function projectAgentStatusAndTurn(
   };
 }
 
+function projectAccountAlias({
+  accountPoolBinding,
+}: Pick<StoredAgentRecord, "accountPoolBinding">) {
+  return accountPoolBinding ? { accountProfileId: accountPoolBinding.id } : {};
+}
 export function toAgentPayload(
   agent: ManagedAgent,
   options?: ProjectionOptions,
@@ -178,6 +183,7 @@ export function toAgentPayload(
     id: agent.id,
     provider: agent.provider,
     cwd: agent.cwd,
+    ...projectAccountAlias(agent),
     ...(agent.workspaceId ? { workspaceId: agent.workspaceId } : {}),
     model: agent.config.model ?? null,
     thinkingOptionId,
@@ -349,6 +355,7 @@ export function buildStoredAgentPayload(
     id: record.id,
     provider: record.provider,
     cwd: record.cwd,
+    ...projectAccountAlias(record),
     ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
     model: record.config?.model ?? null,
     thinkingOptionId: record.config?.thinkingOptionId ?? null,

@@ -40,6 +40,15 @@ function createSnapshot(
 }
 
 describe("normalizeAgentSnapshot", () => {
+  it("keeps the assigned account profile on refresh and clears it when the provider changes", () => {
+    const snapshot = { ...createSnapshot({ provider: "codex" }), accountProfileId: "work" };
+    expect(projectAgentSnapshot(normalizeAgentSnapshot(snapshot, "s")).accountProfileId).toBe(
+      "work",
+    );
+    expect(
+      normalizeAgentSnapshot(createSnapshot({ provider: "claude" }), "s").accountProfileId,
+    ).toBeUndefined();
+  });
   it("keeps a closed agent's stored options and controls, so its Fast control draws", () => {
     const speed = {
       type: "select" as const,

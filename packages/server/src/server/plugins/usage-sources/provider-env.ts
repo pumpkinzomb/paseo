@@ -134,3 +134,19 @@ export function selectProviderUsageEnv({
   }
   return Object.keys(filtered).length > 0 ? filtered : null;
 }
+
+// Checking whether a named account is active must use the same routing rules
+// as discovery, even while the provider's default profile is disabled.
+export function localAccountEnv(
+  input: SelectProviderUsageEnvInput & {
+    provider: string;
+    launch?: Pick<ProviderLaunch, "command" | "args">;
+  },
+) {
+  if (input.provider !== "claude" && input.provider !== "codex") return null;
+  if (targetsForeignUsageEndpoint(input.provider, input.env, input.launch)) return null;
+  return selectProviderUsageEnv({
+    ...input,
+    locatorEnvKeys: input.provider === "claude" ? ["CLAUDE_CONFIG_DIR"] : ["CODEX_HOME"],
+  });
+}

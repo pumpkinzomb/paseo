@@ -8,7 +8,7 @@ import type { ManagedAgent, ProviderAvailability } from "../../agent/agent-manag
 import type { WebSocketRuntimeDiagnosticSnapshot } from "../../websocket/runtime-metrics.js";
 import type { PersistedProjectRecord, PersistedWorkspaceRecord } from "../../workspace-registry.js";
 import { execCommand } from "../../../utils/spawn.js";
-import type { DaemonRuntimeConfig } from "./daemon-session.js";
+import { currentRelaySettings, type DaemonRuntimeConfig } from "./daemon-session.js";
 
 interface DiagnosticEntry {
   label: string;
@@ -144,7 +144,7 @@ function collectProcessEntries(options: DaemonDiagnosticsOptions): DiagnosticEnt
 }
 
 function collectRuntimeConfigEntries(options: DaemonDiagnosticsOptions): DiagnosticEntry[] {
-  const relay = options.daemonRuntimeConfig?.getRelayConfig() ?? null;
+  const relay = currentRelaySettings(options.daemonRuntimeConfig);
   return [
     { label: "Listen", value: formatListenKind(options.daemonRuntimeConfig?.listen ?? null) },
     { label: "Relay enabled", value: relay ? String(relay.enabled) : "false" },
@@ -547,8 +547,8 @@ export function redactDiagnostic(
   let redacted = value;
   const sensitiveValues = [
     options?.daemonRuntimeConfig?.listen,
-    options?.daemonRuntimeConfig?.getRelayConfig()?.endpoint,
-    options?.daemonRuntimeConfig?.getRelayConfig()?.publicEndpoint,
+    currentRelaySettings(options?.daemonRuntimeConfig)?.endpoint,
+    currentRelaySettings(options?.daemonRuntimeConfig)?.publicEndpoint,
   ].filter((item): item is string => Boolean(item));
 
   for (const sensitive of sensitiveValues) {

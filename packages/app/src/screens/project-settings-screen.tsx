@@ -37,6 +37,8 @@ import { SettingsGroup } from "@/components/settings/headings/settings-group";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import type { PageTitleParent } from "@/components/page-layout";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { ProjectAccountPriority } from "./project-account-priority";
+import { updatePool } from "./project-account-order";
 import { SettingsCard, SettingsDetailHeader, SettingsRow } from "@/components/settings";
 import { settingsStyles } from "@/styles/settings";
 import { useProjects } from "@/hooks/use-projects";
@@ -541,13 +543,15 @@ function ProjectAccountRolloverSettings({
     retry: false,
   });
   const mutate = useMutation({
-    mutationFn: async ({ provider, enabled }: { provider: string; enabled: boolean }) => {
+    mutationFn: async (
+      change: { provider: string; enabled: boolean } | { provider: string; order: string[] },
+    ) => {
+      const { provider } = change;
+      const previous = query.data?.config.leadAccountPools?.[projectId]?.[provider];
       const latest = await client.getDaemonConfig();
       const pool = latest.config.leadAccountPools?.[projectId]?.[provider];
-      if (!pool || pool.order.length < 2) throw new Error("Account pool changed");
-      await client.patchDaemonConfig({
-        leadAccountPools: { [projectId]: { [provider]: { ...pool, enabled } } },
-      });
+      const next = updatePool(previous, pool, change);
+      await client.patchDaemonConfig({ leadAccountPools: { [projectId]: { [provider]: next } } });
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
   });
@@ -562,15 +566,24 @@ function ProjectAccountRolloverSettings({
       <View style={settingsStyles.card}>
         {pools.map(([provider, pool]) =>
           pool && pool.order.length >= 2 ? (
-            <ProjectAccountRolloverRow
-              key={provider}
-              provider={provider}
-              hint={pool.order.join(" → ")}
-              accessibilityLabel={`${t("settings.project.accountRollover.title")}: ${provider}`}
-              enabled={pool.enabled !== false}
-              disabled={disabled || mutate.isPending}
-              onChange={mutate.mutate}
-            />
+            <View key={provider}>
+              <ProjectAccountRolloverRow
+                provider={provider}
+                hint={pool.order.join(" → ")}
+                accessibilityLabel={`${t("settings.project.accountRollover.title")}: ${provider}`}
+                enabled={pool.enabled !== false}
+                disabled={disabled || mutate.isPending}
+                onChange={mutate.mutate}
+              />
+              <ProjectAccountPriority
+                provider={provider}
+                projectId={projectId}
+                serverId={serverId}
+                order={pool.order}
+                disabled={disabled || mutate.isPending}
+                onChange={mutate.mutate}
+              />
+            </View>
           ) : null,
         )}
       </View>

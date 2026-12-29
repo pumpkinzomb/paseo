@@ -108,6 +108,14 @@ const tests = [
   "agent/project-git-roots",
   "agent/agent-run-state",
   "agent/agent-projections",
+  "agent/account-profile-router",
+  "agent/stored-usage-account",
+  "registry-index",
+  "plugins/usage-sources/index",
+  "daemon-e2e/relay-controls.e2e",
+  "session/daemon/daemon-session",
+  "relay-settings",
+  "relay-runtime",
   "schedule/service",
   "session/schedule/owner-heartbeat",
   "connected-hosts/memory-search",
@@ -277,6 +285,7 @@ function runServerTests() {
   // Real shell startup competes with the other suites on busy macOS build hosts.
   const workers = process.platform === "darwin" && loadavg()[0] >= availableParallelism() ? 2 : 3;
   console.log("Agent regression workers:", workers);
+  if (!checkAccountAndRelayContracts(workers)) return false;
   const result = spawnSync(
     process.execPath,
     [vitest, "run", "--fileParallelism", "--maxWorkers=" + workers, ...tests],
@@ -293,7 +302,7 @@ function runServerTests() {
         "src/server/agent/agent-manager.test.ts",
         "src/server/plugins/agent-tools.e2e.test.ts",
         "-t",
-        "live management automation|lead group archive|assistant lifecycle|queued MCP restart|group deletion leaves an already registering|turn scratch isolates|connected document tool publishes",
+        "eligible account after verified primary exhaustion|persisted automatic binding|live management automation|lead group archive|assistant lifecycle|queued MCP restart|group deletion leaves an already registering|turn scratch isolates|connected document tool publishes",
         "--passWithNoTests=false",
       ],
       { cwd: server, env, stdio: "inherit" },
@@ -304,5 +313,31 @@ function runServerTests() {
       return;
     }
   }
+  return result.status === 0;
+}
+
+// The normal server filters never see plugin sources or client-side expiry timers.
+function checkAccountAndRelayContracts(workers) {
+  const root = dirname(dirname(fileURLToPath(import.meta.url)));
+  const suites = [
+    "plugins/claude-usage-source/server/claude-startup.test.ts",
+    "plugins/claude-usage-source/server/usage.test.ts",
+    "packages/app/src/usage/model.test.ts",
+    "packages/app/src/usage/copy.test.ts",
+    "packages/app/src/utils/agent-snapshots.test.ts",
+    "packages/app/src/screens/project-account-order.test.ts",
+    "packages/app/src/devices/relay-server-form.test.ts",
+    "packages/app/src/devices/relay-hint.test.ts",
+  ];
+  for (const suite of suites)
+    if (!statSync(join(root, suite)).isFile())
+      throw Error("Missing account or relay regression suite " + suite);
+  const result = spawnSync(
+    process.execPath,
+    [vitest, "run", "--maxWorkers=" + workers, ...suites],
+    { cwd: root, env, stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exitCode = result.status ?? 1;
   return result.status === 0;
 }

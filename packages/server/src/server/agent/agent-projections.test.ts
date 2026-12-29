@@ -219,6 +219,15 @@ describe("toStoredAgentRecord", () => {
 });
 
 describe("toAgentPayload", () => {
+  it("projects only the account alias, never the verified login fingerprint", () => {
+    const identity = "a".repeat(64);
+    const payload = toAgentPayload(
+      createManagedAgent({ accountPoolBinding: { id: "work", identity } }),
+    );
+    expect(payload.accountProfileId).toBe("work");
+    expect(JSON.stringify(payload)).not.toContain(identity);
+    expect(toAgentPayload(createManagedAgent({})).accountProfileId).toBeUndefined();
+  });
   it("serializes dates, clones arrays, and hides session", () => {
     const permissionA = createPermission({ id: "perm-a" });
     const permissionB = createPermission({
