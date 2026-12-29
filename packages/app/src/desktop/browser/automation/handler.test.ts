@@ -526,7 +526,7 @@ describe("mountBrowserAutomationHandler", () => {
   });
 
   test.each([true, false])(
-    "Chrome opens only the picker and rolls back failed starts (%s)",
+    "Chrome launches the target site with pairing and rolls back failed starts (%s)",
     async (available) => {
       const h = new BrowserAutomationHandlerHarness();
       const chromeTab = vi.fn(async () => (available ? { image: null } : null));
@@ -540,12 +540,14 @@ describe("mountBrowserAutomationHandler", () => {
       expect(h.resident.ensuredWebviews[0]?.url).toBe("about:blank");
       expect(chromeTab).toHaveBeenCalledWith(
         expect.any(String),
-        "start",
+        "launch",
         "Chrome",
         "https://example.org/",
       );
       expect(h.client.payloadAt(0)).toMatchObject(
-        available ? { ok: true, result: { chromeStatus: "awaiting_tab" } } : { ok: false },
+        available
+          ? { ok: true, result: { chromeStatus: "awaiting_tab", url: "https://example.org/" } }
+          : { ok: false },
       );
       expect(h.browser.unregisteredWorkspaceBrowsers).toHaveLength(available ? 0 : 1);
       h.unmount();

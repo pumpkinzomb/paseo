@@ -294,6 +294,9 @@ export const BrowserAutomationCommandSchema = z.discriminatedUnion("command", [
 ]);
 
 export const BrowserAutomationTabInfoSchema = z.object({
+  chromeStatus: z
+    .enum(["awaiting_tab", "view_only", "connected", "paused", "disconnected"])
+    .optional(),
   panel: z.enum(["right", "main", "sheet", "background"]).optional(),
   selectedInPanel: z.boolean().optional(),
   panelHidden: z.boolean().optional(),

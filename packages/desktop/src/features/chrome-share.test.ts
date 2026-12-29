@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { Script } from "node:vm";
-import { chromeShare, startChromeShare } from "./chrome-share.js";
+import { automationChromeShare, chromeShare, startChromeShare } from "./chrome-share.js";
 
 it("binds one Chrome picker to one guest, strips login parameters and forgets the frame on stop", async () => {
   const guest = {};
@@ -481,4 +481,31 @@ it("sends only changed pixels and recovers a dropped transfer with a fresh frame
   } finally {
     chromeShare(guest)?.stop();
   }
+});
+
+it("launches a separate site alongside pairing only for explicit launches", async () => {
+  for (const launch of [true, false]) {
+    const guest = { getURL: () => "about:blank" };
+    const open = vi.fn(async (_url: string, _site?: string) => {});
+    await startChromeShare(guest, "https://example.org/path?private=secret", false, open, launch);
+    try {
+      const [picker, site] = open.mock.calls[0]!;
+      expect(site).toBe(launch ? "https://example.org/" : undefined);
+      const page = await (await fetch(picker)).text();
+      expect(page).toContain("if(root && " + launch + ") control.click()");
+      expect(page).not.toContain("secret");
+      expect(chromeShare(guest)?.control).toBeUndefined();
+    } finally {
+      chromeShare(guest)?.stop();
+      if (launch) expect(automationChromeShare(guest)).toMatchObject({ disconnected: true });
+      else expect(automationChromeShare(guest)).toBeUndefined();
+      guest.getURL = () => "https://example.org/";
+      expect(automationChromeShare(guest)).toBeUndefined();
+    }
+  }
+  const open = vi.fn();
+  await expect(
+    startChromeShare({}, "https://accounts.google.com/", false, open, true),
+  ).rejects.toThrow();
+  expect(open).not.toHaveBeenCalled();
 });

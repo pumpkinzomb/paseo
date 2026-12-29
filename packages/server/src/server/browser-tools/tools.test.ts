@@ -755,6 +755,23 @@ describe("registerBrowserTools", () => {
     });
   });
 
+  test("lists Chrome approval status in both tool output forms", async () => {
+    const harness = new BrowserToolHarness();
+    const payload = listTabsPayload();
+    if (payload.result.command !== "list_tabs") throw Error("expected tab list");
+    Object.assign(payload.result.tabs[0]!, {
+      chromeStatus: "awaiting_tab",
+      url: "https://example.org/",
+    });
+    harness.broker.setResponse(payload);
+    const response = await harness.execute("browser_list_tabs", { profile: "shared" });
+    expect(JSON.stringify(response.content)).toContain(
+      "chromeStatus=awaiting_tab url=https://example.org/",
+    );
+    expect(response.structuredContent).toMatchObject({
+      result: { tabs: [{ chromeStatus: "awaiting_tab" }] },
+    });
+  });
   test("list shows right-panel selection independently of the browser profile and active flag", async () => {
     const harness = new BrowserToolHarness();
     const payload = listTabsPayload();

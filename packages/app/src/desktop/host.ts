@@ -278,7 +278,7 @@ export interface DesktopBrowserBridge {
   ) => Promise<ChromePanelReply>;
   chromeTab?: (
     id: string,
-    action: "start" | "stop" | "read" | "extension",
+    action: "launch" | "start" | "stop" | "read" | "extension",
     target?: string,
     savedSite?: string,
   ) => Promise<{

@@ -2760,3 +2760,49 @@ test("login pauses the original guest and connected controls stay inside their w
   signingIn = false;
   expect(await browser.snapshot()).toMatchObject({ ok: true });
 });
+
+test("Chrome launch reports pending, view-only, connected and paused without reading the blank guest", async () => {
+  const browser = new BrowserAutomationHarness();
+  const { chromeControl } = await import("../chrome-control.js");
+  const site = "https://example.org/";
+  const control = chromeControl(site);
+  let ready = false;
+  const share: NonNullable<TabContents["chromeTab"]> = {
+    requestedSite: site,
+    frame: () => (ready ? { width: 1, height: 1, dataBase64: "YWJj" } : undefined),
+  };
+  Object.assign(browser.tab, { chromeTab: share });
+  const list = () => browser.execute({ command: "list_tabs", args: {} });
+  const expectTab = async (chromeStatus: string, url: string) =>
+    expect(await list()).toMatchObject({
+      ok: true,
+      result: {
+        tabs: expect.arrayContaining([
+          expect.objectContaining({ browserId: BROWSER_A, chromeStatus, url }),
+        ]),
+      },
+    });
+  await expectTab("awaiting_tab", site);
+  expect(await browser.snapshot()).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining("approval") },
+  });
+  ready = true;
+  await expectTab("view_only", "");
+  share.control = control;
+  share.connectedSite = site;
+  await expectTab("connected", site);
+  const read = browser.snapshot();
+  await vi.waitFor(() => expect(control.take()).toBeTruthy()).catch(() => {});
+  control.stop();
+  await read;
+  ready = false;
+  await expectTab("paused", "");
+  Object.assign(browser.tab, { chromeTab: { disconnected: true, frame: () => undefined } });
+  await expectTab("disconnected", "");
+  expect(await browser.snapshot()).toMatchObject({
+    ok: false,
+    error: { code: "browser_tab_not_found" },
+  });
+  expect(browser.tab.scripts).toEqual([]);
+});

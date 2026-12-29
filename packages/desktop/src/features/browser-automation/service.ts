@@ -28,6 +28,9 @@ import {
 export interface TabContents {
   loginActive?: () => boolean;
   chromeTab?: {
+    disconnected?: boolean;
+    requestedSite?: string;
+    connectedSite?: string;
     control?: ReturnType<typeof import("../chrome-control.js").chromeControl>;
     frame: () => { dataBase64: string; width: number; height: number } | undefined;
   };
@@ -332,11 +335,20 @@ function tabInfoFromContents(
   activeBrowserId: string | null,
   workspaceId: string | null,
 ) {
+  const share = contents.chromeTab;
+  const chromeStatus = share ? chromeState(share) : undefined;
+  // Only disclose the requested origin or a verified origin. A view-only
+  // capture can be a different tab and can cross origins.
+  let url = "";
+  if (!share) url = contents.loginActive?.() ? "about:blank" : contents.getURL();
+  else if (chromeStatus === "connected") url = share.connectedSite ?? "";
+  else if (chromeStatus === "awaiting_tab") url = share.requestedSite ?? "";
   return {
     browserId,
     ...(workspaceId ? { workspaceId } : {}),
-    url: contents.chromeTab || contents.loginActive?.() ? "about:blank" : contents.getURL(),
-    title: tabTitle(contents),
+    url,
+    ...(chromeStatus ? { chromeStatus } : {}),
+    title: tabTitle(contents, chromeStatus),
     isActive: activeBrowserId === browserId,
     isLoading: contents.isLoading(),
     canGoBack: contents.canGoBack(),
@@ -344,11 +356,19 @@ function tabInfoFromContents(
   };
 }
 
-function tabTitle(contents: TabContents) {
-  if (contents.chromeTab && !contents.chromeTab.frame()) return "Chrome · Waiting for tab";
-  if (contents.chromeTab?.control)
-    return "Chrome · Connected (snapshot, click, fill, type, screenshot)";
-  if (contents.chromeTab) return "Chrome · Shared tab (viewport screenshots only)";
+function chromeState(
+  share: NonNullable<TabContents["chromeTab"]>,
+): "awaiting_tab" | "view_only" | "connected" | "paused" | "disconnected" {
+  if (share.disconnected) return "disconnected";
+  if (!share.frame()) return share.control ? "paused" : "awaiting_tab";
+  return share.control ? "connected" : "view_only";
+}
+function tabTitle(contents: TabContents, status?: ReturnType<typeof chromeState>) {
+  if (status === "disconnected") return "Chrome · Disconnected";
+  if (status === "awaiting_tab") return "Chrome · Waiting for tab approval";
+  if (status === "paused") return "Chrome · Waiting for a verified frame";
+  if (status === "connected") return "Chrome · Connected (snapshot, click, fill, type, screenshot)";
+  if (status === "view_only") return "Chrome · Shared tab (viewport screenshots only)";
   if (contents.loginActive?.()) return "Sign-in · Waiting for user";
   return contents.getTitle();
 }
@@ -1962,39 +1982,53 @@ function handleConnectedTab(
           "Sign-in in progress. Wait for the user to finish in the browser. Do not capture or enter credentials.",
         );
       }
-      if (share) {
-        if (share.control && command.command !== "screenshot") {
-          return share.control.execute(command).then((result) => {
-            if (!result || registry.getTabContents(browserId)?.chromeTab !== share)
-              return fail(
-                requestId,
-                "browser_unsupported",
-                "Chrome tab unavailable or action unsupported. Refresh the snapshot before another action.",
-              );
-            return { requestId, ok: true as const, result };
-          });
-        }
-        if (command.command !== "screenshot" || command.args.fullPage)
-          return fail(
-            requestId,
-            "browser_unsupported",
-            "Chrome tab is view-only. Use a viewport screenshot. Interact in Chrome.",
-          );
-        const frame = share.frame();
-        if (!frame)
-          return fail(
-            requestId,
-            "screenshot_no_frame",
-            "Waiting for a shared Chrome tab frame.",
-            true,
-          );
-        return {
-          requestId,
-          ok: true,
-          result: { command: "screenshot", browserId, mimeType: "image/png", ...frame },
-        };
-      }
+      if (share) return handleChromeCommand(request, registry, browserId, share);
     }
   }
   return undefined;
+}
+function handleChromeCommand(
+  { requestId, command }: BrowserAutomationExecuteRequest,
+  registry: BrowserRegistry,
+  browserId: string,
+  share: NonNullable<TabContents["chromeTab"]>,
+): AutomationCommandPayload | Promise<AutomationCommandPayload> | undefined {
+  if (command.command === "close_tab") return undefined;
+  if (share.disconnected)
+    return fail(
+      requestId,
+      "browser_tab_not_found",
+      "Chrome sharing ended. Reconnect the intended tab before reading it.",
+    );
+  if (!share.control && !share.frame())
+    return fail(
+      requestId,
+      "browser_unsupported",
+      "Chrome is awaiting tab approval. Finish sign-in and click the Neko Agent extension on the site tab. Keep the pairing tab open, then check browser_list_tabs for this browserId. Do not open another tab.",
+    );
+  if (share.control && command.command !== "screenshot") {
+    return share.control.execute(command).then((result) => {
+      if (!result || registry.getTabContents(browserId)?.chromeTab !== share)
+        return fail(
+          requestId,
+          "browser_unsupported",
+          "Chrome tab unavailable or action unsupported. Refresh the snapshot before another action.",
+        );
+      return { requestId, ok: true as const, result };
+    });
+  }
+  if (command.command !== "screenshot" || command.args.fullPage)
+    return fail(
+      requestId,
+      "browser_unsupported",
+      "Chrome tab is view-only. Use a viewport screenshot. Interact in Chrome.",
+    );
+  const frame = share.frame();
+  if (!frame)
+    return fail(requestId, "screenshot_no_frame", "Waiting for a shared Chrome tab frame.", true);
+  return {
+    requestId,
+    ok: true,
+    result: { command: "screenshot", browserId, mimeType: "image/png", ...frame },
+  };
 }

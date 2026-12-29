@@ -328,7 +328,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       }),
       title: "List browser tabs",
       description:
-        "List this agent's tabs and shared workspace tabs together by default. Use shownBeside=true to identify the selected right-panel tab. Profile and active do not indicate position. Reuse the matching browserId after a refresh before opening a duplicate. Browser IDs route subsequent commands automatically. To read page content or status on the selected tab, use browser_snapshot first.",
+        "List this agent's tabs and shared workspace tabs together by default. Use shownBeside=true to identify the selected right-panel tab. Profile and active do not indicate position. Reuse the matching browserId after a refresh before opening a duplicate. Browser IDs route subsequent commands automatically. For Chrome check chromeStatus first. Use browser_snapshot when connected, browser_screenshot for view_only, wait for approval when awaiting_tab, and recheck paused or disconnected shares before proceeding. For other tabs use browser_snapshot first.",
       inputSchema: {
         profile: BrowserProfileInput.describe(
           "Optional filter: agent for your own tabs, shared for workspace tabs. Omit to search both.",
@@ -488,7 +488,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       outputSchema: NewTabSchema,
       title: "Create browser tab",
       description:
-        "Open an isolated background tab by default for agent checks, tests and screenshots. For remote localhost, open the URL directly from the service workspace (SOCKS routes to that host). A SOCKS failure is a routing error, not proof of isolation. For an authenticated view reuse the matching authorized shared browserId via browser_list_tabs and browser_screenshot without reloading; never copy credentials. When asked to show ongoing work, reveal the exact existing browserId with browser_snapshot showBeside=true. For NEW user-requested browsing beside chat use purpose together. It opens the Chrome picker at the original site root for public HTTPS. Use profile shared only for an explicit embedded preview. For one-off public text use purpose research (no live tab). For an explicit external browser or Chrome request (외부 브라우저, 크롬), reuse the matching connected Chrome browserId or use profile chrome with the original HTTPS site. This launches the Chrome tab picker, not a logged-in tab. Let the user handle login, passkeys or repeated verification in Chrome and select the site with the extension. Never silently switch browsers. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
+        "Open an isolated background tab by default for agent checks, tests and screenshots. For remote localhost, open the URL directly from the service workspace (SOCKS routes to that host). A SOCKS failure is a routing error, not proof of isolation. For an authenticated view reuse the matching authorized shared browserId via browser_list_tabs and browser_screenshot without reloading; never copy credentials. When asked to show ongoing work, reveal the exact existing browserId with browser_snapshot showBeside=true. For NEW user-requested browsing beside chat use purpose together. It opens a new Chrome site tab and a pairing tab for public HTTPS. Use profile shared only for an explicit embedded preview. For one-off public text use purpose research (no live tab). For an explicit external browser or Chrome request (외부 브라우저, 크롬), reuse the matching connected Chrome browserId or use profile chrome with the original HTTPS site. This opens a new site tab in Chrome plus its pairing tab. Only chromeStatus=connected supports DOM snapshots. For view_only use browser_screenshot. Let the user handle login, passkeys or repeated verification in Chrome and select the site with the extension. Never silently switch browsers. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
       inputSchema: {
         readId: z
           .string()
@@ -586,7 +586,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       outputSchema: createBrowserToolOutputSchema("snapshot"),
       title: "Snapshot browser page",
       description:
-        "Read page content or status first with this structured snapshot (visible text, headings, and controls). For the page beside this conversation, pass browserId='beside' directly without listing tabs. This read-only shortcut returns the actual browserId for subsequent tools. Otherwise use the selected browserId from browser_new_tab or browser_list_tabs. If the page is blank or expected content is missing, use browser_logs or browser_wait on that same tab, then take a fresh snapshot. Refs expire when the page changes; a text-only page may have no refs.",
+        "Read page content or status first with this structured snapshot (visible text, headings, and controls). For the page beside this conversation, pass browserId='beside' directly without listing tabs. This read-only shortcut returns the actual browserId for subsequent tools. Otherwise use the selected browserId from browser_new_tab or browser_list_tabs. For Chrome, use browser_list_tabs to check connection status; view-only sharing supports viewport screenshots only. For other tabs, if the page is blank or expected content is missing, use browser_logs or browser_wait on that same tab, then take a fresh snapshot. Refs expire when the page changes; a text-only page may have no refs.",
       inputSchema: {
         browserId: z.union([BrowserAutomationBrowserIdSchema, z.literal("beside")], {
           error: "browserId must be a real id returned by browser_new_tab or browser_list_tabs",
@@ -1421,7 +1421,7 @@ function summarizeBrowserSuccess(
         .filter((key) => tab[key] !== undefined)
         .map((key) => " " + key + "=" + tab[key])
         .join("");
-      return `- browserId=${tab.browserId}${active} profile=${isAgentBrowserId(tab.browserId) ? "agent" : "shared"}${position} title=${JSON.stringify(tab.title || "Untitled")} url=${tab.url} host=${JSON.stringify(tab.browserHost.label)}`;
+      return `- browserId=${tab.browserId}${active} profile=${isAgentBrowserId(tab.browserId) ? "agent" : "shared"}${position} title=${JSON.stringify(tab.title || "Untitled")}${tab.chromeStatus ? " chromeStatus=" + tab.chromeStatus : ""}${tab.url ? " url=" + tab.url : ""} host=${JSON.stringify(tab.browserHost.label)}`;
     });
     return withDialogs(
       [
@@ -1440,7 +1440,7 @@ function summarizeBrowserSuccess(
   if (payload.result.command === "new_tab") {
     if (payload.result.chromeStatus === "awaiting_tab")
       return withDialogs(
-        `Chrome picker opened on ${payload.result.browserHost.label}. Awaiting user tab selection for browserId=${payload.result.browserId}. Have the user finish sign-in or verification and select the site via the Neko extension. Check browser_list_tabs (shared) for Chrome · Connected and snapshot this same ID before acting. Do not open another picker or repeat submissions.`,
+        `Chrome launch requested on ${payload.result.browserHost.label}. Site and pairing tabs requested. Awaiting approval for browserId=${payload.result.browserId}. Have the user finish sign-in or verification and select the site via the Neko extension. Check browser_list_tabs (shared) for chromeStatus=connected and snapshot this same ID before acting. Do not open another picker or repeat submissions.`,
       );
     return withDialogs(
       `Created browser tab browserId=${payload.result.browserId} url=${payload.result.url} on ${payload.result.browserHost.label}. Use this browserId for tab-scoped browser tools.${placement}`,

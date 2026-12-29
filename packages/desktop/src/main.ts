@@ -785,17 +785,31 @@ ipcMain.handle("neko:tab-browsers", (event) =>
     ? installedTabBrowsers(os.homedir(), existsSync)
     : [],
 );
+function validChromeLaunch(target: unknown, site: unknown) {
+  return target === "Chrome" && typeof site === "string";
+}
 async function connectChromeTab(
   guest: Electron.WebContents,
   site: string,
   target: unknown = "Chrome",
+  launchSite = false,
 ) {
   const bundle = browserBundle(target);
-  await startChromeShare(guest, site, app.getLocale().startsWith("ko"), async (url) => {
-    await macControlAsync(execFile)("/usr/bin/open", ["-b", bundle, url], {
-      timeout: 8000,
-    });
-  });
+  await startChromeShare(
+    guest,
+    site,
+    app.getLocale().startsWith("ko"),
+    async (url, destination) => {
+      await macControlAsync(execFile)(
+        "/usr/bin/open",
+        ["-b", bundle, url, ...(destination ? [destination] : [])],
+        {
+          timeout: 8000,
+        },
+      );
+    },
+    launchSite,
+  );
   const tab = chromeShare(guest);
   if (tab && !tab.browserName && typeof target === "string") tab.browserName = target;
 }
@@ -877,10 +891,11 @@ ipcMain.handle(
       chromeShare(guest)?.stop();
       return null;
     }
-    if (action === "start") {
+    if (action === "start" || action === "launch") {
+      if (action === "launch" && !validChromeLaunch(target, savedSite)) return null;
       const root = connectionRoot(guest, savedSite);
       if (root === null) return null;
-      await connectChromeTab(guest, root, target);
+      await connectChromeTab(guest, root, target, action === "launch");
       if (!event.sender.isDestroyed()) event.sender.send("neko:chrome-started", browserId);
     }
     const sharedTab = chromeShare(guest);

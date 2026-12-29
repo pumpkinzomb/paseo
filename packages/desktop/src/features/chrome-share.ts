@@ -6,7 +6,7 @@ import { googleSignInHome, siteRoot } from "./browser-webviews/passkeys.js";
 
 // The capture picker runs in Chrome. Neither Chrome's profile nor a debugger
 // endpoint is available to the desktop. Control requires a separate toolbar gesture after login.
-function picker(korean: boolean, nonce: string, google: boolean) {
+function picker(korean: boolean, nonce: string, google: boolean, launchSite: boolean) {
   const labels = korean
     ? [
         "브라우저 탭 연결",
@@ -157,6 +157,7 @@ post("/start").then(r=>r.text()).then(root=>{
  if(!root)msg.textContent=${JSON.stringify(korean ? "Google 로그인 후 원하는 사이트에서 Neko Agent 확장을 누르세요." : "After Google sign-in, open the site you want and click the Neko Agent extension.")};
  }
  btn.disabled=false;
+ if(root && ${launchSite}) control.click();
 }).catch(stop);
 btn.onclick=async()=>{
  if(track)return stop();
@@ -265,10 +266,21 @@ export interface Share {
   revision?: string;
   frameId?: string;
   browserName?: string;
+  requestedSite?: string;
   connectedSite?: string;
   control?: ReturnType<typeof chromeControl>;
   stop: () => void;
   frame: () => Awaited<ReturnType<typeof receive>>;
+}
+// A launched tab owns an empty mirror. After disconnecting, never present
+// the mirror's blank document as a successful read of the Chrome page.
+const launched = new WeakSet<object>();
+export function automationChromeShare(guest: { getURL: () => string }) {
+  const share = chromeShare(guest);
+  if (share || !launched.has(guest)) return share;
+  if (guest.getURL() === "about:blank") return { disconnected: true, frame: () => undefined };
+  launched.delete(guest);
+  return undefined;
 }
 const shares = new WeakMap<object, Share>();
 export const chromeShare = (guest: object) => shares.get(guest);
@@ -276,10 +288,12 @@ export async function startChromeShare(
   guest: object,
   url: string,
   korean: boolean,
-  open: (url: string) => Promise<void>,
+  open: (url: string, destination?: string) => Promise<void>,
+  launchSite = false,
 ) {
   if (shares.has(guest)) return;
   const root = siteRoot(url);
+  if (launchSite && !root) throw Error("Chrome launch requires a public HTTPS site");
   const key = randomBytes(32).toString("hex");
   let host = "",
     claimed = false;
@@ -313,7 +327,7 @@ export async function startChromeShare(
           "'",
       );
       res.setHeader("Content-Type", "text/html;charset=utf-8");
-      res.end(picker(korean, nonce, url === googleSignInHome));
+      res.end(picker(korean, nonce, url === googleSignInHome, launchSite));
       return true;
     }
     return false;
@@ -417,6 +431,7 @@ export async function startChromeShare(
   }
   const share: Share = {
     code: key.slice(0, 6),
+    requestedSite: root,
     frame: () => (Date.now() - received < 5000 ? latest : undefined),
     stop: () => {
       if (shares.get(guest) !== share) return;
@@ -437,7 +452,11 @@ export async function startChromeShare(
     const addr = server.address();
     if (!addr || typeof addr === "string") throw Error("Chrome connection unavailable");
     host = "127.0.0.1:" + addr.port;
-    await open("http://" + host + "/#" + key);
+    const pickerUrl = "http://" + host + "/#" + key;
+    if (launchSite) {
+      launched.add(guest);
+      await open(pickerUrl, root);
+    } else await open(pickerUrl);
   } catch (error) {
     share.stop();
     throw error;

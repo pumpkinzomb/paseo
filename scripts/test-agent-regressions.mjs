@@ -190,6 +190,8 @@ function checkDesktop() {
         desktopVitest,
         "run",
         "src/features/personal-chat.test.ts",
+        "src/features/chrome-share.test.ts",
+        "src/features/browser-automation/service.test.ts",
         "src/features/google-agenda.test.ts",
         "src/features/calendar-brief.test.ts",
         "src/features/resource-monitor.test.ts",

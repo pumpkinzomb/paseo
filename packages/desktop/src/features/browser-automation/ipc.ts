@@ -1,5 +1,5 @@
 import { loginActive } from "../browser-webviews/passkeys.js";
-import { chromeShare } from "../chrome-share.js";
+import { automationChromeShare, chromeShare } from "../chrome-share.js";
 import { updateActivity } from "../../dev-update/activity.js";
 import { beginBrowserAutomation } from "../../dev-update/browser-guard.js";
 import { ipcMain, nativeImage } from "electron";
@@ -190,7 +190,7 @@ export function adaptWebContents(
   return {
     id: contentsId,
     get chromeTab() {
-      return chromeShare(contents);
+      return automationChromeShare(contents);
     },
     loginActive: () => loginActive(contents),
     getURL: () => contents.getURL(),

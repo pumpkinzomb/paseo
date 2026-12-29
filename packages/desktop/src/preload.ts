@@ -206,7 +206,7 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
           ) => ipcRenderer.invoke("neko:chrome-tab", id, "panel", point),
           chromeTab: (
             id: string,
-            action: "start" | "stop" | "read" | "extension",
+            action: "launch" | "start" | "stop" | "read" | "extension",
             target?: string,
             savedSite?: string,
           ) => ipcRenderer.invoke("neko:chrome-tab", id, action, target, savedSite),

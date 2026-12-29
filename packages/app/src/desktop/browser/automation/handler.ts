@@ -1098,7 +1098,7 @@ async function openSharedBrowserTabForRequest(params: {
 
   if (chromeSite) {
     const started = await browserHost
-      ?.chromeTab?.(browserId, "start", "Chrome", chromeSite)
+      ?.chromeTab?.(browserId, "launch", "Chrome", chromeSite)
       .catch(() => null);
     if (!started) {
       await discardBrowserTab(workspaceKey, tabId, browserId, browserHost);
@@ -1120,7 +1120,7 @@ async function openSharedBrowserTabForRequest(params: {
       shownBeside,
       browserId,
       workspaceId,
-      url: normalizedUrl,
+      url: chromeSite ?? normalizedUrl,
     },
   };
 }
