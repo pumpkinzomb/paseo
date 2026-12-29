@@ -359,26 +359,31 @@ test("remote worker archive forwards the bound session instead of checking the L
   });
 });
 
-test("remote bounded worker receives review intent from an automatic lead", async () => {
-  const { client } = await olderHost();
-  const create = vi.spyOn(client, "createAgent").mockResolvedValue({
-    id: "child",
-    provider: "codex",
-    status: "idle",
-  } as Awaited<ReturnType<DaemonClient["createAgent"]>>);
-  vi.spyOn(client, "getDaemonConfig").mockResolvedValue({
-    config: { projectWorkerDelegation: { [workspace.projectId]: true } },
-  } as Awaited<ReturnType<DaemonClient["getDaemonConfig"]>>);
-  await resolverFor(
-    client,
-    { provider: "claude", currentModeId: "auto", background: false },
-    true,
-  ).use("srv_older", (host) => host.createAgent(createArgs, {} as never));
-  expect(create.mock.calls[0]?.[0]).toMatchObject({
-    config: { modeId: "project-write" },
-    labels: { "paseo.project-auto-review": "true" },
-  });
-});
+test.each(["  Child instructions  ", "   ", undefined])(
+  "remote bounded worker receives review intent and explicit instructions %s",
+  async (systemPrompt) => {
+    const { client } = await olderHost();
+    const create = vi.spyOn(client, "createAgent").mockResolvedValue({
+      id: "child",
+      provider: "codex",
+      status: "idle",
+    } as Awaited<ReturnType<DaemonClient["createAgent"]>>);
+    vi.spyOn(client, "getDaemonConfig").mockResolvedValue({
+      config: { projectWorkerDelegation: { [workspace.projectId]: true } },
+    } as Awaited<ReturnType<DaemonClient["getDaemonConfig"]>>);
+    await resolverFor(
+      client,
+      { provider: "claude", currentModeId: "auto", background: false },
+      true,
+    ).use("srv_older", (host) =>
+      host.createAgent({ ...createArgs, settings: { systemPrompt } }, {} as never),
+    );
+    expect(create.mock.calls[0]?.[0]).toMatchObject({
+      config: { modeId: "project-write", systemPrompt: systemPrompt?.trim() || undefined },
+      labels: { "paseo.project-auto-review": "true" },
+    });
+  },
+);
 
 test("a visible caller still creates agents on a host without background agents", async () => {
   const { client, socket } = await olderHost();

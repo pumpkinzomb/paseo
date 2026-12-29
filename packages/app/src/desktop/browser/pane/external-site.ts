@@ -47,3 +47,13 @@ export function takeChromeHome(browserId: string) {
   freshSites.delete(browserId);
   return site;
 }
+
+// A submitted address can start Chrome only from a fresh tab. Never lose a path or an existing partition.
+export function submittedChromeHome(
+  url: string,
+  currentUrl: string | null | undefined,
+  sharing: boolean,
+) {
+  if (sharing || (currentUrl && currentUrl !== "about:blank")) return null;
+  return exactChromeHome(url);
+}

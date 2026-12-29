@@ -1,3 +1,5 @@
+import { pathExists, READ_ONLY_GIT_ENV } from "./worktree-io.js";
+import { countUnpushedSubmoduleCommits } from "./worktree-submodules.js";
 import { promisify } from "util";
 import { constants as fsConstants, type Dirent, realpath } from "fs";
 import { copyFile, lstat, mkdir, readdir, rm, rmdir, stat } from "fs/promises";
@@ -72,10 +74,6 @@ import { validateWorktreePath } from "./worktree-path.js";
 import type { PluginWorktreeManagerRuntime } from "../server/plugins/runtime.js";
 
 export { slugify, validateBranchSlug } from "@getpaseo/protocol/branch-slug";
-
-const READ_ONLY_GIT_ENV = {
-  GIT_OPTIONAL_LOCKS: "0",
-} as const;
 
 export interface WorktreeConfig {
   branchName: string;
@@ -1746,18 +1744,59 @@ async function deletePaseoWorktreeAtRepositoryRoot({
   await pruneWorktreesBestEffort(cwd);
 }
 
-async function assertCleanWorktree(worktreePath: string): Promise<void> {
+export interface WorktreeRisks {
+  /** `git status` of every checkout inside the worktree. */
+  statuses: { checkoutPath: string; status: string }[];
+  unpushedSubmoduleCommits: number;
+}
+
+/** Everything that removing a worktree would delete for good. */
+export async function readWorktreeRisks(
+  worktreePath: string,
+  options: { includeNestedWorktrees: boolean },
+): Promise<WorktreeRisks> {
+  const paths = [worktreePath];
+  // Git can list a moved checkout at its old path even after another repository
+  // takes its place. Only the directories inside the removal target are at risk.
+  if (options.includeNestedWorktrees) {
+    for await (const path of nestedLinkedWorktrees(worktreePath)) paths.push(path);
+  }
+  const [statuses, commits] = await Promise.all([
+    Promise.all(paths.map(readCheckoutStatus)),
+    Promise.all(paths.map(countUnpushedSubmoduleCommits)),
+  ]);
+  return {
+    statuses,
+    unpushedSubmoduleCommits: commits.reduce((total, count) => total + count, 0),
+  };
+}
+
+async function readCheckoutStatus(checkoutPath: string) {
+  const { stdout } = await runGitCommand(
+    ["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"],
+    { cwd: checkoutPath, envOverlay: READ_ONLY_GIT_ENV },
+  );
+  return { checkoutPath, status: stdout };
+}
+
+async function assertCleanWorktree(
+  worktreePath: string,
+  nested: "inspect" | "reject",
+): Promise<void> {
+  if (nested === "reject") await assertNoNestedLinkedWorktrees(worktreePath);
   if (!(await pathExists(join(worktreePath, ".git")))) {
     throw new Error("Git could not check the worktree for uncommitted changes.");
   }
-  const status = await runGitCommand(
-    ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"],
-    { cwd: worktreePath, envOverlay: READ_ONLY_GIT_ENV },
-  ).catch(() => {
+  const risks = await readWorktreeRisks(worktreePath, {
+    includeNestedWorktrees: nested === "inspect",
+  }).catch(() => {
     throw new Error("Git could not check the worktree for uncommitted changes.");
   });
-  if (status.stdout.length > 0) {
+  if (risks.statuses.some(({ status }) => status.length > 0)) {
     throw new Error("The worktree has uncommitted changes.");
+  }
+  if (risks.unpushedSubmoduleCommits > 0) {
+    throw new Error("The worktree has unpushed commits in a submodule.");
   }
 }
 
@@ -1787,13 +1826,20 @@ async function removeCleanWorktree(cwd: string | null, worktreePath: string): Pr
     }
     // Git refuses even a clean initialized submodule. Recheck the contents
     // before using Git's submodule removal path, without a recursive fallback.
-    await assertNoNestedLinkedWorktrees(worktreePath);
-    await assertCleanWorktree(worktreePath);
+    await assertCleanWorktree(worktreePath, "reject");
     await runGitCommand(["worktree", "remove", "--force", worktreePath], options);
   }
 }
 
 async function assertNoNestedLinkedWorktrees(worktreePath: string): Promise<void> {
+  for await (const directory of nestedLinkedWorktrees(worktreePath)) {
+    throw new Error(
+      `Refusing to delete worktree ${worktreePath}: contains nested Git worktree ${directory}`,
+    );
+  }
+}
+
+async function* nestedLinkedWorktrees(worktreePath: string): AsyncGenerator<string> {
   const pending = [worktreePath];
   for (let directory = pending.pop(); directory !== undefined; directory = pending.pop()) {
     let entries: Dirent[];
@@ -1808,9 +1854,7 @@ async function assertNoNestedLinkedWorktrees(worktreePath: string): Promise<void
       entries.some((entry) => entry.name === ".git" && !entry.isDirectory()) &&
       (await isLinkedGitWorktree(directory))
     ) {
-      throw new Error(
-        `Refusing to delete worktree ${worktreePath}: contains nested Git worktree ${directory}`,
-      );
+      yield directory;
     }
     for (const entry of entries) {
       if (entry.name !== ".git" && entry.isDirectory()) {
@@ -1827,8 +1871,8 @@ async function isLinkedGitWorktree(directory: string): Promise<boolean> {
   const result = await runGitCommand(
     ["rev-parse", "--path-format=absolute", "--git-path", "commondir"],
     { cwd: directory, envOverlay: READ_ONLY_GIT_ENV },
-  ).catch(() => null);
-  return result !== null && (await pathExists(result.stdout.replace(/\r?\n$/, "")));
+  );
+  return pathExists(result.stdout.replace(/\r?\n$/, ""));
 }
 
 async function pruneWorktreesBestEffort(cwd: string | null): Promise<void> {
@@ -1871,14 +1915,15 @@ async function prepareAndTryPluginWorktreeRemove(options: {
       });
     }
   }
-  if (!force) await assertCleanWorktree(resolvedWorktree);
 
   const effectiveManagerPluginId =
     worktreeManagerPluginId !== undefined
       ? worktreeManagerPluginId
       : ((await readPaseoWorktreeMetadata(resolvedWorktree).catch(() => null))
           ?.worktreeManagerPluginId ?? null);
-  if (effectiveManagerPluginId) {
+  if (!force) {
+    await assertCleanWorktree(resolvedWorktree, effectiveManagerPluginId ? "reject" : "inspect");
+  } else if (effectiveManagerPluginId) {
     await assertNoNestedLinkedWorktrees(resolvedWorktree);
   }
   const branch = effectiveManagerPluginId
@@ -1934,18 +1979,6 @@ export async function rollbackCreatedPaseoWorktree(
     throw failure;
   }
   throw cause;
-}
-
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return false;
-    }
-    throw error;
-  }
 }
 
 async function removeDirectoryWithRetries(

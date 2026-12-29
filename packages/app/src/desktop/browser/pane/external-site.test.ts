@@ -1,6 +1,7 @@
 import { it, expect } from "vitest";
 import {
   exactChromeHome,
+  submittedChromeHome,
   queueChromeHome,
   takeChromeHome,
   chromeHintKey,
@@ -71,4 +72,12 @@ it("starts a fresh Chrome home once without rewriting links or relaunching on re
   expect(takeChromeHome("other")).toBeUndefined();
   expect(takeChromeHome("demo")).toBe("https://example.org/");
   expect(takeChromeHome("demo")).toBeUndefined();
+});
+
+it("only routes an explicit clean root in an unused tab to Chrome", () => {
+  const root = "https://app.example/";
+  expect(submittedChromeHome(root, "about:blank", false)).toBe(root);
+  expect(submittedChromeHome(root, root, false)).toBeNull();
+  expect(submittedChromeHome(root, null, true)).toBeNull();
+  expect(submittedChromeHome(root + "editor", null, false)).toBeNull();
 });

@@ -1,3 +1,6 @@
+import { advanceTimelinePosition, type TimelinePosition } from "../timeline/position";
+import { findCompactionStart, reconcileCompaction } from "../timeline/compaction";
+export { reconcileSplitCompactions } from "../timeline/compaction";
 import type { AvatarGestureAudit, AvatarActionAudit } from "@getpaseo/protocol/avatar-gesture";
 import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
@@ -608,9 +611,12 @@ function removeUserMessageAt(items: UserMessageItem[], index: number): UserMessa
   return [...items.slice(0, index), ...items.slice(index + 1)];
 }
 
-// Older starts can stay unmatched in history after an interrupted attempt.
-
-function mergeRetainedLifecycleItem(tail: StreamItem[], retained: StreamItem): StreamItem[] | null {
+function mergeRetainedLifecycleItem(
+  tail: StreamItem[],
+  retainedHead: readonly StreamItem[],
+  headIndex: number,
+): StreamItem[] | null {
+  const retained = retainedHead[headIndex];
   if (retained.kind === "plugin") {
     return replaceTimelineIdentityItem(tail, retained);
   }
@@ -652,7 +658,7 @@ function mergeRetainedLifecycleItem(tail: StreamItem[], retained: StreamItem): S
     return next;
   }
   if (retained.kind === "compaction") {
-    const reconciled = reconcileCompaction(tail, retained);
+    const reconciled = reconcileCompaction(tail, retained, 0, retainedHead.slice(0, headIndex));
     if (reconciled !== null) return reconciled;
   }
   return null;
@@ -681,8 +687,8 @@ function reconcileReplacementHeadAgainstTail(
 ): { tail: StreamItem[]; head: StreamItem[] } {
   let reconciledTail = tail;
   const reconciledHeadIndexes = new Set<number>();
-  for (const [headIndex, item] of retainedHead.entries()) {
-    const nextTail = mergeRetainedLifecycleItem(reconciledTail, item);
+  for (const headIndex of retainedHead.keys()) {
+    const nextTail = mergeRetainedLifecycleItem(reconciledTail, retainedHead, headIndex);
     if (!nextTail) {
       continue;
     }
@@ -924,30 +930,7 @@ export interface AssistantMessageItem {
   timestamp: Date;
 }
 
-export interface TimelinePosition {
-  epoch: string;
-  /** The latest seq that changed this row. */
-  seq: number;
-  /** The seq the row started at. Updates never move it; rewinds retire rows by it. */
-  anchorSeq: number;
-}
-
-/**
- * The position of a row after an update: it moves to the update's seq and stays anchored where it
- * started. Without an incoming position the row keeps the one it has.
- */
-export function advanceTimelinePosition(
-  existing: TimelinePosition | undefined,
-  incoming: TimelinePosition | undefined,
-): { timelineCursor?: TimelinePosition } {
-  if (!incoming) return existing ? { timelineCursor: existing } : {};
-  if (!existing || existing.epoch !== incoming.epoch) return { timelineCursor: incoming };
-  const anchorSeq = Math.min(existing.anchorSeq, incoming.anchorSeq);
-  if (existing.seq === incoming.seq && existing.anchorSeq === anchorSeq) {
-    return { timelineCursor: existing };
-  }
-  return { timelineCursor: { ...incoming, anchorSeq } };
-}
+export { advanceTimelinePosition, type TimelinePosition } from "../timeline/position";
 
 export type ThoughtStatus = "loading" | "ready";
 
@@ -1120,6 +1103,8 @@ interface StreamUpdateOptions {
   source?: StreamUpdateSource;
   reservedItemIds?: ReadonlySet<string>;
   timelineCursor?: TimelinePosition;
+  /** Oldest seq loaded without a gap up to this event. */
+  contiguousFromSeq?: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1821,29 +1806,6 @@ function reduceTimelineToolCall(
   });
 }
 
-// Operation IDs cross turn and page boundaries. Legacy records must not use an
-// earlier turn's orphaned loading marker to represent a later successful operation.
-function reconcileCompaction(state: StreamItem[], incoming: CompactionItem): StreamItem[] | null {
-  if (incoming.status === "loading" && !incoming.operationId) return null;
-  const index = state.findLastIndex((row) => {
-    if (row.kind !== "compaction") return false;
-    if (incoming.operationId) return row.operationId === incoming.operationId;
-    return !row.operationId && row.status === "loading" && row.turnId === incoming.turnId;
-  });
-  const existing = state[index];
-  if (!existing || existing.kind !== "compaction") return null;
-  if (existing.status === "completed" || incoming.status === "loading") return state;
-  const updated: CompactionItem = {
-    ...existing,
-    ...advanceTimelinePosition(existing.timelineCursor, incoming.timelineCursor),
-    status: "completed",
-    trigger: incoming.trigger ?? existing.trigger,
-    preTokens: incoming.preTokens ?? existing.preTokens,
-    outcome: incoming.outcome,
-  };
-  return [...state.slice(0, index), updated, ...state.slice(index + 1)];
-}
-
 function reduceTimelineCompaction(
   state: StreamItem[],
   item: Extract<
@@ -1853,6 +1815,7 @@ function reduceTimelineCompaction(
   timestamp: Date,
   timelineCursor?: TimelinePosition,
   turnId?: string,
+  contiguousFromSeq?: number,
 ): StreamItem[] {
   const compaction: CompactionItem = {
     kind: "compaction",
@@ -1873,17 +1836,13 @@ function reduceTimelineCompaction(
   // An interrupted Codex turn closes the spinner without proving compaction.
   // Handle both live events and persisted markers, including page boundaries.
   if (item.completionEvidence === "turn-ended" && !compaction.outcome) {
-    const index = state.findLastIndex(
-      (row) =>
-        row.kind === "compaction" &&
-        row.status === "loading" &&
-        (compaction.operationId
-          ? row.operationId === compaction.operationId
-          : !row.operationId && row.turnId === turnId),
-    );
-    return index < 0 ? state : [...state.slice(0, index), ...state.slice(index + 1)];
+    const index = findCompactionStart(state, compaction, contiguousFromSeq);
+    const start = state[index];
+    return start?.kind !== "compaction" || start.status !== "loading"
+      ? state
+      : [...state.slice(0, index), ...state.slice(index + 1)];
   }
-  return reconcileCompaction(state, compaction) ?? [...state, compaction];
+  return reconcileCompaction(state, compaction, contiguousFromSeq) ?? [...state, compaction];
 }
 
 function reduceTimelineProviderSwitch(
@@ -1974,9 +1933,7 @@ function reduceTimelineEvent(
   state: StreamItem[],
   event: Extract<AgentStreamEventPayload, { type: "timeline" }>,
   timestamp: Date,
-  source: StreamUpdateSource,
-  reservedItemIds?: ReadonlySet<string>,
-  timelineCursor?: TimelinePosition,
+  { source = "live", reservedItemIds, timelineCursor, contiguousFromSeq }: StreamUpdateOptions = {},
 ): StreamItem[] {
   const item = event.item;
   switch (item.type) {
@@ -2042,7 +1999,14 @@ function reduceTimelineEvent(
       return appendNotification(state, notification);
     }
     case "compaction":
-      return reduceTimelineCompaction(state, item, timestamp, timelineCursor, event.turnId);
+      return reduceTimelineCompaction(
+        state,
+        item,
+        timestamp,
+        timelineCursor,
+        event.turnId,
+        contiguousFromSeq,
+      );
     case "provider_switch":
       return reduceTimelineProviderSwitch(state, item, timestamp, timelineCursor);
 
@@ -2071,19 +2035,11 @@ export function reduceStreamUpdate(
       options?.timelineCursor,
       options?.source === "canonical",
     );
-  const source = options?.source ?? "live";
   switch (event.type) {
     case "timeline": {
       const updated = applyTimelineTurnId(
         state,
-        reduceTimelineEvent(
-          state,
-          event,
-          timestamp,
-          source,
-          options?.reservedItemIds,
-          options?.timelineCursor,
-        ),
+        reduceTimelineEvent(state, event, timestamp, options),
         event,
       );
       const stamped = event.turnMetrics?.length
@@ -2466,6 +2422,7 @@ export function applyStreamEvent(params: {
   timestamp: Date;
   source?: StreamUpdateSource;
   timelineCursor?: TimelinePosition;
+  contiguousFromSeq?: number;
   unmatchedUserMessageInsert?: "tail" | "head";
 }): ApplyStreamEventResult {
   const { tail, head, event, timestamp } = params;
@@ -2579,6 +2536,7 @@ export function applyStreamEvent(params: {
   const reduced = reduceStreamUpdate(nextTail, event, timestamp, {
     source,
     timelineCursor: params.timelineCursor,
+    contiguousFromSeq: params.contiguousFromSeq,
   });
   if (reduced !== nextTail) {
     nextTail = reduced;

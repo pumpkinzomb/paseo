@@ -4,7 +4,12 @@ import Bookmark from "lucide-react-native/icons/bookmark";
 import ScreenShare from "lucide-react-native/icons/screen-share";
 import ScreenShareOff from "lucide-react-native/icons/screen-share-off";
 import { useChromeReconnect } from "./use-chrome-reconnect";
-import { externalSiteHome, savedSiteRoots, exactChromeHome, takeChromeHome } from "./external-site";
+import {
+  externalSiteHome,
+  savedSiteRoots,
+  submittedChromeHome,
+  takeChromeHome,
+} from "./external-site";
 import { openExternalUrl } from "@/utils/open-external-url";
 import ExternalLink from "lucide-react-native/icons/external-link";
 import { resolveExplicitHostAddress } from "@/desktop/browser/explicit-host-address";
@@ -1851,15 +1856,8 @@ export function BrowserPane({
     const raw = urlInputRef.current?.getText()?.trim();
     if (!raw) return;
     const url = normalizeWorkspaceBrowserUrl(raw);
-    const root = exactChromeHome(url);
-    // Only an explicit address submission can start a new Chrome connection.
-    // Preserve full URLs, local service paths and the partition of existing work.
-    if (
-      chromeTab &&
-      !sharing &&
-      root &&
-      (browserRef.current?.url === "about:blank" || !browserRef.current?.url)
-    ) {
+    const root = submittedChromeHome(url, browserRef.current?.url, sharing);
+    if (chromeTab && root) {
       void changeShare("Chrome", root);
       return;
     }

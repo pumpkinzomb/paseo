@@ -349,6 +349,11 @@ its completion advances `seqEnd`, followed by a merged assistant message. The ap
 remaining page through the existing stream reducer. It must not append full projected text to a
 live prefix.
 
+Compaction starts and completions may arrive on different pages. Neko pairs explicit operation IDs
+and preserves failed and canceled outcomes. Legacy events without IDs use the nearest open start in
+the same turn, without crossing a history gap or an unrelated prompt. A turn end alone is not
+evidence of successful compaction.
+
 Every path that sends a message to an agent — composer send, dictation accept-and-send, queued
 send-now, and the host runtime's automatic queue drain — goes through
 `dispatchComposerAgentMessage` with a submission writer. There is no second transport for the same

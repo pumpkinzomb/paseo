@@ -279,3 +279,21 @@ export function toScheduleSummary(schedule: z.infer<typeof StoredScheduleSchema>
   const { runs: _runs, ...summary } = schedule;
   return { ...summary, health: scheduleHealth(schedule, Date.now()) };
 }
+
+export const CreateAgentSettingsInputSchema = z
+  .object({
+    modeId: z.string().optional().describe("Session mode to configure before the first run."),
+    thinkingOptionId: z.string().optional().describe("Thinking option ID."),
+    features: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe("Provider-specific feature values, for example { fast_mode: true } for Codex."),
+    systemPrompt: z
+      .string()
+      .optional()
+      .describe("Optional system prompt applied to the new agent."),
+  })
+  .strict();
+export function normalizeSystemPrompt(prompt?: string) {
+  return prompt?.trim() || undefined;
+}

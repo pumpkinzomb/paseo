@@ -6008,12 +6008,13 @@ export class CodexAppServerAgentSession implements AgentSession {
     try {
       await this.pendingNotifications;
       await this.connect();
-      if (!this.client) {
+      const client = this.client;
+      if (!client) {
         throw new Error("Codex client not initialized");
       }
 
       if (!this.deps.customCodexConfig) {
-        await verifyDefaultCodexLeadAccount(this.deps.leadRuntime, this.client);
+        await verifyDefaultCodexLeadAccount(this.deps.leadRuntime, client);
       }
       const isLiteralFollowUp =
         typeof prompt === "string" &&
@@ -6073,7 +6074,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       if (pendingStart.cancelRequested) {
         throw new AgentTurnStartCanceledError();
       }
-      const turnStartResponse = await this.client.request(
+      const turnStartResponse = await client.request(
         "turn/start",
         turnStart.params,
         TURN_START_TIMEOUT_MS,

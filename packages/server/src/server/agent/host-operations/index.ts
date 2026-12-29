@@ -18,7 +18,11 @@ import { OWNER_PERMISSIONS, type DaemonPermission } from "../../authorization/in
 import type { ConnectedHosts } from "../../connected-hosts/index.js";
 import { fitsInlineRead } from "../mcp-inline-read-pages.js";
 import { addModelVisibleStructuredContent } from "../tools/paseo-tool-serialization.js";
-import { resolveRequiredProviderModel } from "../mcp-shared.js";
+import {
+  CreateAgentSettingsInputSchema,
+  normalizeSystemPrompt,
+  resolveRequiredProviderModel,
+} from "../mcp-shared.js";
 import { resolveAgentListActivityTime } from "../agent-projections.js";
 import {
   selectCompatAgentMcpList,
@@ -397,13 +401,7 @@ const remoteCreate = z
     notifyOnFinish: z.boolean().optional(),
     background: z.boolean().optional(),
     idempotencyKey: z.string().optional(),
-    settings: z
-      .object({
-        modeId: z.string().optional(),
-        thinkingOptionId: z.string().optional(),
-        features: z.record(z.string(), z.unknown()).optional(),
-      })
-      .optional(),
+    settings: CreateAgentSettingsInputSchema.optional(),
   })
   .strict();
 const result = (structuredContent: unknown): PaseoToolResult => ({
@@ -948,6 +946,7 @@ export function createHostResolver(input: {
                 modeId,
                 thinkingOptionId: parsed.settings?.thinkingOptionId,
                 featureValues: parsed.settings?.features,
+                systemPrompt: normalizeSystemPrompt(parsed.settings?.systemPrompt),
               },
               workspaceId: parsed.workspaceId,
               delegationProjectId,

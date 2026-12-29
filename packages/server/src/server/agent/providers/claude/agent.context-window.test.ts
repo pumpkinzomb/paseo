@@ -17,9 +17,10 @@ function contextQuery({
   modelWindowsByTurn?: Array<Record<string, number>>;
   requestInputsByTurn?: number[];
 }): ClaudeQueryFactory {
+  // Model switches can restart the SDK query; the simulated session survives a restart.
+  let model = runtimeModel;
+  let turn = 0;
   return ({ prompt }) => {
-    let model = runtimeModel;
-    let turn = 0;
     const messages = (async function* () {
       if (typeof prompt === "string") throw new Error("Expected streaming input");
       for await (const _message of prompt) {
@@ -80,6 +81,7 @@ function contextQuery({
         void messages.return();
       },
       interrupt: async () => undefined,
+      applyFlagSettings: async () => undefined,
       setModel: async (value: string) => {
         model = value;
       },

@@ -7776,7 +7776,7 @@ export class AgentManager {
             provider: agent.provider,
             reason: "interrupted",
           });
-          const wakeFollowUp = this.finalizeForegroundTurn(agent);
+          const wakeFollowUp = this.finalizeForegroundTurn(agent, undefined, true);
           this.runs.settleForegroundRun(agentId, pendingRun.token);
           if (wakeFollowUp) this.queuedFollowUpHook?.onForegroundTurnFinalized(agent.id);
         }
@@ -8367,7 +8367,11 @@ export class AgentManager {
   }
 
   /** Returns true when a ready queued follow-up should be woken after `turn_completed` broadcasts. */
-  private finalizeForegroundTurn(agent: ActiveManagedAgent, turnId?: string): boolean {
+  private finalizeForegroundTurn(
+    agent: ActiveManagedAgent,
+    turnId?: string,
+    canceled = false,
+  ): boolean {
     const mutableAgent = agent;
     if (turnId) {
       this.runs.rememberFinalizedTurn(mutableAgent, turnId);
@@ -8427,7 +8431,7 @@ export class AgentManager {
     );
     if (!mutableAgent.pendingTurnClaim) {
       this.touchUpdatedAt(mutableAgent);
-      this.emitState(mutableAgent, { finishedTurnId: turnId });
+      this.emitState(mutableAgent, { finishedTurnId: turnId, canceled });
       return false;
     }
     return hasQueuedFollowUpClaim;
@@ -9853,7 +9857,7 @@ export class AgentManager {
       if (agent.pendingTurnClaim !== "replacement") {
         agent.lifecycle = "idle";
         this.touchUpdatedAt(agent);
-        this.emitState(agent);
+        this.emitState(agent, { canceled: true });
       }
       return;
     }
@@ -12705,13 +12709,20 @@ export class AgentManager {
         settledTurnId,
       );
     if (isForegroundEvent) {
-      const followUp = this.finalizeForegroundTurn(agent, eventTurnId);
+      const followUp = this.finalizeForegroundTurn(
+        agent,
+        eventTurnId,
+        event.type === "turn_canceled",
+      );
       this.settleLeadCompaction(agent, eventTurnId, event.type === "turn_completed");
       return followUp;
     }
     if (terminalDisposition !== "stale" && !agent.activeForegroundTurnId) {
       // Publish autonomous readiness only after the tracked run has settled.
-      this.emitState(agent, { finishedTurnId: eventTurnId });
+      this.emitState(agent, {
+        finishedTurnId: eventTurnId,
+        canceled: event.type === "turn_canceled",
+      });
     }
     return false;
   }
@@ -13624,7 +13635,7 @@ export class AgentManager {
 
   private emitState(
     agent: ManagedAgent,
-    options?: { persist?: boolean; finishedTurnId?: string },
+    options?: { persist?: boolean; finishedTurnId?: string; canceled?: boolean },
   ): void {
     if (
       agent.lifecycle === "closed" ||
@@ -13635,7 +13646,7 @@ export class AgentManager {
       this.avatarReactionOwners.get(agent.id)?.abort();
     }
     // Keep attention as an edge-triggered unread signal, not a level signal.
-    this.checkAndSetAttention(agent, options?.finishedTurnId);
+    this.checkAndSetAttention(agent, options?.finishedTurnId, options?.canceled);
     if (options?.persist !== false) {
       this.enqueueBackgroundPersist(agent);
     }
@@ -13668,7 +13679,11 @@ export class AgentManager {
     }
   }
 
-  private checkAndSetAttention(agent: ManagedAgent, finishedTurnId?: string): void {
+  private checkAndSetAttention(
+    agent: ManagedAgent,
+    finishedTurnId?: string,
+    canceled = false,
+  ): void {
     const previousStatus = this.previousStatuses.get(agent.id);
     const currentStatus = agent.lifecycle;
 
@@ -13684,7 +13699,7 @@ export class AgentManager {
       return;
     }
 
-    if (finishedTurnId && this.isSilentReview(agent.id, finishedTurnId)) return;
+    if (canceled || (finishedTurnId && this.isSilentReview(agent.id, finishedTurnId))) return;
     const finished = previousStatus === "running" && currentStatus === "idle";
     if (agent.attention.requiresAttention) {
       // The unread finish stays the same; the notifier knows whether the user was told about it.
