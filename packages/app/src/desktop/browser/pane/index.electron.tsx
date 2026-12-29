@@ -5,6 +5,7 @@ import ScreenShare from "lucide-react-native/icons/screen-share";
 import ScreenShareOff from "lucide-react-native/icons/screen-share-off";
 import { useChromeReconnect } from "./use-chrome-reconnect";
 import {
+  chromePanelAction,
   externalSiteHome,
   savedSiteRoots,
   submittedChromeHome,
@@ -1812,12 +1813,12 @@ export function BrowserPane({
   }, [focusUrlBar, isInteractive]);
 
   const changeShare = useCallback(
-    async (target?: string, savedSite?: string) => {
+    async (target?: string, savedSite?: string, fresh = false) => {
       if (!chromeTab) return;
       const version = ++generation.current;
       const result = await chromeTab(
         browserId,
-        sharing ? "stop" : "start",
+        chromePanelAction(sharing, fresh ? savedSite : undefined),
         target,
         savedSite,
       ).catch(() => null);
@@ -1845,7 +1846,7 @@ export function BrowserPane({
     const start = () => {
       if (!webview.isConnected || !webview.dataset.registeredPartition) return;
       const site = takeChromeHome(browserId);
-      if (site) void changeShare("Chrome", site);
+      if (site) void changeShare("Chrome", site, true);
     };
     webview.addEventListener("paseo-profile-registered", start);
     start();
@@ -1858,7 +1859,7 @@ export function BrowserPane({
     const url = normalizeWorkspaceBrowserUrl(raw);
     const root = submittedChromeHome(url, browserRef.current?.url, sharing);
     if (chromeTab && root) {
-      void changeShare("Chrome", root);
+      void changeShare("Chrome", root, true);
       return;
     }
     navigate(raw);

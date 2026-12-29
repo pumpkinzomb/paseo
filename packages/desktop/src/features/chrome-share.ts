@@ -185,9 +185,9 @@ async function display(stream,connected){
  while(!ended&&track.readyState==="live"){
  try{
  const before=connected?await verify(null).catch(()=>({paused:true})):null;
- if(connected&&(before?.paused||track.muted)){await pause();continue}
+ if(before?.paused||track.muted||!video.videoWidth||!video.videoHeight){await pause();continue}
  if(connected&&!before?.ok)break;
- if(track.muted||!video.videoWidth||!video.videoHeight)break;
+
  const scale=Math.min(1,1440/video.videoWidth,1080/video.videoHeight);
  const width=Math.max(1,Math.round(video.videoWidth*scale)),height=Math.max(1,Math.round(video.videoHeight*scale));
  if(canvas.width!==width)canvas.width=width;
@@ -198,8 +198,8 @@ async function display(stream,connected){
  if(connected){
    const after=await verify(null).catch(()=>null);
    if(!after?.ok||before.epoch!==after.epoch){await pause();continue}
-   pausedAt=0;
  }
+ pausedAt=0;
  // Only reuse pixels that were acknowledged for this document. Refresh
  // the hit targets even when the image does not need to cross the bridge.
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await frame.arrayBuffer()))).join(".");
@@ -266,6 +266,7 @@ export interface Share {
   revision?: string;
   frameId?: string;
   browserName?: string;
+  paused?: boolean;
   requestedSite?: string;
   connectedSite?: string;
   control?: ReturnType<typeof chromeControl>;
@@ -372,9 +373,10 @@ export async function startChromeShare(
       res.end();
       return;
     }
-    if (req.url === "/pause" && share.control) {
+    if (req.url === "/pause") {
       latest = undefined;
-      share.control.pause();
+      share.paused = true;
+      share.control?.pause();
       clearTimeout(timer);
       timer = setTimeout(share.stop, 65000);
       res.end();
@@ -424,6 +426,7 @@ export async function startChromeShare(
       share.control && typeof marker === "string" && /^[a-f0-9-]{36}$/.test(marker)
         ? marker
         : undefined;
+    share.paused = false;
     received = Date.now();
     clearTimeout(timer);
     timer = setTimeout(share.stop, 15000);

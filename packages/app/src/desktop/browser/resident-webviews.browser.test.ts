@@ -616,6 +616,33 @@ describe("resident browser webviews", () => {
     expect(webview.parentElement).toBe(permanentParent);
   });
 
+  it("keeps a launched Chrome mirror in its original surface when the right pane mounts", () => {
+    const clip = document.createElement("div");
+    const anchor = document.createElement("div");
+    clip.appendChild(anchor);
+    document.body.appendChild(clip);
+    try {
+      const id = "chrome-stable";
+      const guest = ensureResidentBrowserWebview({
+        browserId: id,
+        serverId: "server",
+        workspaceId: "room",
+        url: "about:blank",
+        keepGuestMounted: true,
+        profileHost,
+      })!;
+      const original = guest.parentElement!;
+      expect(original).not.toBe(anchor);
+      for (const active of [true, false, true]) {
+        showPaneOwnedBrowserWebview(id, guest, anchor, clip, { mode: "responsive" }, active);
+        expect(guest.parentElement).toBe(original);
+        expect(guest.isConnected).toBe(true);
+        expect(getResidentBrowserWebview(id)).toBe(guest);
+      }
+    } finally {
+      clip.remove();
+    }
+  });
   it("uses the actual pane parent for visible user guests without reparenting on tab switch", () => {
     const clip = document.createElement("div");
     const anchor = document.createElement("div");

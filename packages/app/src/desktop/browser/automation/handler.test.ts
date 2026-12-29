@@ -537,7 +537,10 @@ describe("mountBrowserAutomationHandler", () => {
         command: { command: "new_tab", args: { chromeSite: "https://example.org/" } },
       });
       await vi.waitFor(() => expect(h.client.sentResponses).toHaveLength(1));
-      expect(h.resident.ensuredWebviews[0]?.url).toBe("about:blank");
+      expect(h.resident.ensuredWebviews[0]).toMatchObject({
+        url: "about:blank",
+        keepGuestMounted: true,
+      });
       expect(chromeTab).toHaveBeenCalledWith(
         expect.any(String),
         "launch",

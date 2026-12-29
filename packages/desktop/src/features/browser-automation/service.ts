@@ -29,6 +29,7 @@ export interface TabContents {
   loginActive?: () => boolean;
   chromeTab?: {
     disconnected?: boolean;
+    paused?: boolean;
     requestedSite?: string;
     connectedSite?: string;
     control?: ReturnType<typeof import("../chrome-control.js").chromeControl>;
@@ -360,7 +361,7 @@ function chromeState(
   share: NonNullable<TabContents["chromeTab"]>,
 ): "awaiting_tab" | "view_only" | "connected" | "paused" | "disconnected" {
   if (share.disconnected) return "disconnected";
-  if (!share.frame()) return share.control ? "paused" : "awaiting_tab";
+  if (!share.frame()) return share.control || share.paused ? "paused" : "awaiting_tab";
   return share.control ? "connected" : "view_only";
 }
 function tabTitle(contents: TabContents, status?: ReturnType<typeof chromeState>) {
@@ -2000,7 +2001,15 @@ function handleChromeCommand(
       "browser_tab_not_found",
       "Chrome sharing ended. Reconnect the intended tab before reading it.",
     );
-  if (!share.control && !share.frame())
+  const state = chromeState(share);
+  if (state === "paused")
+    return fail(
+      requestId,
+      "screenshot_no_frame",
+      "Chrome is paused. Wait for a fresh frame on this browserId. No action was sent.",
+      true,
+    );
+  if (state === "awaiting_tab")
     return fail(
       requestId,
       "browser_unsupported",
@@ -2017,7 +2026,13 @@ function handleChromeCommand(
       return { requestId, ok: true as const, result };
     });
   }
-  if (command.command !== "screenshot" || command.args.fullPage)
+  if (command.command === "screenshot" && command.args.fullPage)
+    return fail(
+      requestId,
+      "browser_unsupported",
+      "Chrome sharing supports viewport screenshots only. Omit fullPage.",
+    );
+  if (command.command !== "screenshot")
     return fail(
       requestId,
       "browser_unsupported",

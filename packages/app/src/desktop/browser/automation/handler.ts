@@ -1064,6 +1064,8 @@ async function openSharedBrowserTabForRequest(params: {
         serverId,
         workspaceId,
         url: normalizedUrl,
+        // The Chrome bridge is bound to the original guest WebContents.
+        ...(chromeSite ? { keepGuestMounted: true } : {}),
         ...(targetPartition ? { partition: targetPartition } : {}),
         routingServerId: targetPartition ? preview?.serverId : undefined,
       });

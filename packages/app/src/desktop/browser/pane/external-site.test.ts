@@ -1,5 +1,6 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import {
+  chromePanelAction,
   exactChromeHome,
   submittedChromeHome,
   queueChromeHome,
@@ -80,4 +81,28 @@ it("only routes an explicit clean root in an unused tab to Chrome", () => {
   expect(submittedChromeHome(root, root, false)).toBeNull();
   expect(submittedChromeHome(root, null, true)).toBeNull();
   expect(submittedChromeHome(root + "editor", null, false)).toBeNull();
+});
+
+it("launches fresh homes once and keeps existing-tab pairing separate", () => {
+  vi.useFakeTimers();
+  try {
+    queueChromeHome("fresh", "https://old.example/");
+    vi.advanceTimersByTime(10000);
+    queueChromeHome("fresh", "https://new.example/");
+    vi.advanceTimersByTime(5100);
+    const site = takeChromeHome("fresh");
+    expect(site).toBe("https://new.example/");
+    expect(chromePanelAction(false, site)).toBe("launch");
+    expect(chromePanelAction(false, takeChromeHome("fresh"))).toBe("start");
+    expect(chromePanelAction(true, site)).toBe("stop");
+    expect(
+      chromePanelAction(
+        false,
+        submittedChromeHome("https://new.example/", "about:blank", false) ?? undefined,
+      ),
+    ).toBe("launch");
+    expect(chromePanelAction(false, "https://example.org/login")).toBe("start");
+  } finally {
+    vi.useRealTimers();
+  }
 });

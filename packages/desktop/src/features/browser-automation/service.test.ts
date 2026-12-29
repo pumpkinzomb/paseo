@@ -2731,7 +2731,7 @@ test("login pauses the original guest and connected controls stay inside their w
   const control = chromeControl("https://example.org/");
   const tab = Object.assign(browser.tab, {
     loginActive: () => signingIn,
-    chromeTab: undefined as undefined | { control: typeof control; frame: () => undefined },
+    chromeTab: undefined as TabContents["chromeTab"],
   });
   expect(await browser.snapshot()).toMatchObject({ ok: false, error: { code: "browser_denied" } });
   expect(
@@ -2740,7 +2740,7 @@ test("login pauses the original guest and connected controls stay inside their w
       args: { browserId: BROWSER_A, fullPage: false },
     }),
   ).toMatchObject({ ok: false });
-  tab.chromeTab = { control, frame: () => undefined };
+  tab.chromeTab = { control, frame: () => ({ width: 1, height: 1, dataBase64: "YWJj" }) };
   const fill = {
     command: "fill",
     args: { browserId: BROWSER_A, ref: "@e1", value: "hello" },
@@ -2793,11 +2793,30 @@ test("Chrome launch reports pending, view-only, connected and paused without rea
   share.connectedSite = site;
   await expectTab("connected", site);
   const read = browser.snapshot();
-  await vi.waitFor(() => expect(control.take()).toBeTruthy()).catch(() => {});
-  control.stop();
-  await read;
+  await Promise.resolve();
+  const job = control.take() as { id: string };
+  expect(job).toMatchObject({ task: { command: "snapshot" } });
+  expect(control.reply(job.id, { snapshot: "Site content", title: "Page", count: 0 })).toBe(true);
+  expect(await read).toMatchObject({
+    ok: true,
+    result: { url: site, title: "Page", snapshot: "Site content" },
+  });
   ready = false;
   await expectTab("paused", "");
+  expect(
+    await browser.execute({
+      command: "click",
+      args: { browserId: BROWSER_A, ref: "@e1", button: "left", doubleClick: false, modifiers: [] },
+    }),
+  ).toMatchObject({ ok: false, error: { retryable: true } });
+  expect(control.take()).toBeUndefined();
+  control.stop();
+  share.control = undefined;
+  share.paused = true;
+  await expectTab("paused", "");
+  ready = true;
+  share.paused = false;
+  await expectTab("view_only", "");
   Object.assign(browser.tab, { chromeTab: { disconnected: true, frame: () => undefined } });
   await expectTab("disconnected", "");
   expect(await browser.snapshot()).toMatchObject({

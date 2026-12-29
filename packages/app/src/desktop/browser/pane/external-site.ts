@@ -32,20 +32,27 @@ export function savedSiteRoots(raw: string | null): string[] {
 
 // Only fresh user actions can start the picker. Never persist or infer that
 // intent from a restored tab, an agent URL, a page redirect or a popup.
-const freshSites = new Map<string, string>();
+const freshSites = new Map<string, { site: string; timer: ReturnType<typeof setTimeout> }>();
+export function chromePanelAction(sharing: boolean, freshSite?: string) {
+  if (sharing) return "stop";
+  return freshSite && exactChromeHome(freshSite) ? "launch" : "start";
+}
 export function exactChromeHome(raw?: string) {
   const root = externalSiteHome(raw);
   return raw && root && new URL(raw).href === root ? root : null;
 }
 export function queueChromeHome(browserId: string, site: string) {
   if (!exactChromeHome(site)) return;
-  freshSites.set(browserId, site);
-  setTimeout(() => freshSites.delete(browserId), 15000);
+  const prior = freshSites.get(browserId);
+  if (prior) clearTimeout(prior.timer);
+  freshSites.set(browserId, { site, timer: setTimeout(() => freshSites.delete(browserId), 15000) });
 }
 export function takeChromeHome(browserId: string) {
-  const site = freshSites.get(browserId);
+  const entry = freshSites.get(browserId);
+  if (!entry) return;
+  clearTimeout(entry.timer);
   freshSites.delete(browserId);
-  return site;
+  return entry.site;
 }
 
 // A submitted address can start Chrome only from a fresh tab. Never lose a path or an existing partition.

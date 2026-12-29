@@ -44,6 +44,12 @@ it("binds one Chrome picker to one guest, strips login parameters and forgets th
     expect((await send("/frame", undefined, undefined, Buffer.alloc(35))).status).toBe(403);
     expect((await send("/frame", undefined, undefined, frame)).status).toBe(200);
     expect(chromeShare(guest)?.frame()).toEqual({ width: 1, height: 1, dataBase64 });
+    expect((await send("/pause")).ok).toBe(true);
+    expect(chromeShare(guest)?.paused).toBe(true);
+    expect(chromeShare(guest)?.frame()).toBeUndefined();
+    expect((await send("/same")).ok).toBe(false);
+    expect((await send("/frame", undefined, undefined, frame)).ok).toBe(true);
+    expect(chromeShare(guest)?.paused).toBe(false);
     const revision = chromeShare(guest)?.revision;
     expect(revision).toBeTruthy();
     expect((await send("/same")).ok).toBe(true);
@@ -448,7 +454,11 @@ it("sends only changed pixels and recovers a dropped transfer with a fresh frame
       html.indexOf("</script>", html.indexOf("async function display(")),
     );
     const paths: string[] = [];
-    const track = { readyState: "live", getSettings: () => ({ displaySurface: "browser" }) };
+    const track = {
+      muted: true,
+      readyState: "live",
+      getSettings: () => ({ displaySurface: "browser" }),
+    };
     const frames = ["A", "A", "B", "B", "B"];
     const canvas = {
       getContext: () => ({ drawImage: () => {} }),
@@ -469,15 +479,16 @@ it("sends only changed pixels and recovers a dropped transfer with a fresh frame
       labels: [],
       ended: false,
       setTimeout: (cb: () => void) => {
+        track.muted = false;
         if (!frames.length) track.readyState = "ended";
         cb();
       },
       post: async (path: string) => {
         paths.push(path);
-        if (paths.length === 4) throw Error("connection dropped");
+        if (paths.length === 5) throw Error("connection dropped");
       },
     });
-    expect(paths).toEqual(["/frame", "/same", "/frame", "/same", "/frame"]);
+    expect(paths).toEqual(["/pause", "/frame", "/same", "/frame", "/same", "/frame"]);
   } finally {
     chromeShare(guest)?.stop();
   }

@@ -619,6 +619,12 @@ export function showPaneOwnedBrowserWebview(
   viewport: BrowserViewport,
   isPresented: boolean,
 ): void {
+  // A Chrome mirror can be registered before the pane mounts. Reparenting
+  // replaces its Electron guest, which would tear down the live tab connection.
+  if (stableGuests.has(webview)) {
+    presentBrowserWebview(browserId, webview, anchor, clip, viewport, isPresented);
+    return;
+  }
   const normalized = trimNonEmpty(browserId);
   if (!normalized) return;
   disposeStableGuestPlacement(webview);
