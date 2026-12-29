@@ -1,3 +1,4 @@
+import type { RegistryIndex } from "../registry-index.js";
 import { AccountPoolBindingSchema } from "./account-profile-router.js";
 import { LeadContextCheckpointSchema, type LeadContextCheckpoint } from "./lead-context.js";
 import {
@@ -376,6 +377,7 @@ export interface AgentRecordChange {
 export type AgentRecordChangeListener = (change: AgentRecordChange) => void;
 
 export interface AgentStorageOptions {
+  registryIndex?: RegistryIndex;
   /**
    * Persists one record to disk. Defaults to the atomic JSON writer; tests
    * inject a writer that signals when a write starts and can reject on
@@ -400,6 +402,7 @@ export class AgentStorage {
   private readonly promptTimeByAgent = new Map<string, string>();
   private readonly promptTimes = new Map<string, string>();
   private loaded = false;
+  private readonly registryIndex?: RegistryIndex;
   private baseDir: string;
   private loadPromise: Promise<void> | null = null;
   private logger: Logger;
@@ -410,6 +413,7 @@ export class AgentStorage {
 
   constructor(baseDir: string, logger: Logger, options?: AgentStorageOptions) {
     this.baseDir = baseDir;
+    this.registryIndex = options?.registryIndex;
     this.logger = logger.child({ module: "agent", component: "agent-storage" });
     this.writeRecordToDisk = options?.writeRecord ?? writeJsonFileAtomic;
   }
@@ -610,6 +614,10 @@ export class AgentStorage {
   ): Promise<StoredAgentRecord[]> {
     await this.load();
     const includePrevious = options?.includePreviousSessions === true;
+    const ids = providerHandleId
+      ? this.registryIndex?.bySession(provider, providerHandleId, includePrevious)
+      : undefined;
+    if (ids) return ids.flatMap((id) => this.cache.get(id) ?? []);
     const matchesHandle = (handle: StoredPersistenceHandle | null | undefined) =>
       !!handle &&
       (handle.sessionId === providerHandleId || handle.nativeHandle === providerHandleId) &&
@@ -699,6 +707,7 @@ export class AgentStorage {
 
     const previousRecord = this.cache.get(agentId) ?? null;
     this.cache.set(agentId, record);
+    this.registryIndex?.saveAgent(record);
     this.indexOwner(record);
     this.pathById.set(agentId, nextPath);
     this.emitRecordChange({ previous: previousRecord, next: record });
@@ -750,6 +759,7 @@ export class AgentStorage {
     }
     const removed = this.cache.get(agentId) ?? null;
     this.cache.delete(agentId);
+    this.registryIndex?.removeAgent(agentId);
     this.removeOwnerIndex(agentId);
     this.pathById.delete(agentId);
     this.pathsById.delete(agentId);
@@ -1039,6 +1049,7 @@ export class AgentStorage {
 
     try {
       await this.scanDisk();
+      this.registryIndex?.reconcileAgents(this.cache);
       this.loaded = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {

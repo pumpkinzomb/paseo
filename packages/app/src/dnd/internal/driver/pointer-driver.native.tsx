@@ -83,7 +83,7 @@ const NativeHandleContext = createContext<HandleTouchHandler | null>(null);
 
 function RetainedGestureDetector({
   panGesture,
-  retainedGestureHost: _retainedGestureHost,
+  retainedGestureHost,
   gestureHostPresented,
   onHidden,
   children,
@@ -94,7 +94,9 @@ function RetainedGestureDetector({
   onHidden: () => void;
   children: ReactElement;
 }): ReactElement {
-  const panelActive = useRetainedPanelActive();
+  const panelActive = useRetainedPanelActive({
+    subscribe: retainedGestureHost && gestureHostPresented === undefined,
+  });
   const presented = gestureHostPresented ?? panelActive;
   useEffect(() => {
     if (!presented) onHidden();

@@ -1,3 +1,4 @@
+import type { RegistryIndex } from "./registry-index.js";
 import {
   WorkspaceLeadAssociationSchema,
   ProjectStorageLocationsSchema,
@@ -738,9 +739,14 @@ export class FileBackedWorkspaceRegistry
   extends FileBackedRegistry<PersistedWorkspaceRecord>
   implements WorkspaceRegistry
 {
+  private readonly registryIndex?: RegistryIndex;
   private readonly archivedChildren = new Map<string, PersistedWorkspaceRecord[]>();
 
   protected override onIndexRebuilt(records: Iterable<PersistedWorkspaceRecord>): void {
+    if (this.registryIndex) {
+      this.registryIndex.syncWorkspaces(records);
+      return;
+    }
     this.archivedChildren.clear();
     for (const record of records) {
       if (!record.parentWorkspaceId || !record.archivedAt) continue;
@@ -752,6 +758,13 @@ export class FileBackedWorkspaceRegistry
 
   async listArchivedChildren(parentId: string): Promise<PersistedWorkspaceRecord[]> {
     await this.initialize();
+    if (this.registryIndex) {
+      const indexed = this.registryIndex.archivedChildren(parentId);
+      if (indexed) return indexed;
+      return (await this.listAll()).filter(
+        (record) => record.archivedAt && record.parentWorkspaceId === parentId,
+      );
+    }
     return [...(this.archivedChildren.get(parentId) ?? [])];
   }
 
@@ -776,6 +789,7 @@ export class FileBackedWorkspaceRegistry
     filePath: string,
     logger: Logger,
     options?: {
+      registryIndex?: RegistryIndex;
       legacyFilePath?: string;
       writeRecords?: (
         filePath: string,
@@ -792,6 +806,7 @@ export class FileBackedWorkspaceRegistry
       writeRecords: options?.writeRecords,
     });
     this.legacyFilePath = options?.legacyFilePath ?? null;
+    this.registryIndex = options?.registryIndex;
   }
 
   override existsOnDisk(): Promise<boolean> {

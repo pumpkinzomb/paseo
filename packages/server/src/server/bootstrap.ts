@@ -1,3 +1,4 @@
+import { RegistryIndex, agentStorageSchema, workspaceRegistrySchema } from "./registry-index.js";
 import { packagedEmbedder } from "./agent/local-embeddings.js";
 import { projectGitRoots } from "./agent/project-git-roots.js";
 import { createProductGapRelay, watchProductGapRoute } from "./agent/tools/paseo-product-gap.js";
@@ -842,6 +843,8 @@ export async function createPaseoDaemon(
         agentSubscriptionsSchema,
         mcpServerSchema,
         localMemorySchema,
+        agentStorageSchema,
+        workspaceRegistrySchema,
       ],
       logger: rootLogger.child({ module: "database" }),
     });
@@ -1305,7 +1308,9 @@ async function assemblePaseoDaemon({
   });
   daemonConfigStore.attachListeners(listeners);
 
-  const agentStorage = new AgentStorage(config.agentStoragePath, logger);
+  const registryIndex =
+    process.env.NEKO_REGISTRY_INDEX === "0" ? undefined : new RegistryIndex(database, logger);
+  const agentStorage = new AgentStorage(config.agentStoragePath, logger, { registryIndex });
   const projectRegistry = new FileBackedProjectRegistry(
     path.join(config.paseoHome, "projects", "projects.json"),
     logger,
@@ -1316,6 +1321,7 @@ async function assemblePaseoDaemon({
   });
   const workspaceRegistryFile = workspaceRegistryFiles(config.paseoHome);
   workspaceRegistry = new FileBackedWorkspaceRegistry(workspaceRegistryFile.filePath, logger, {
+    registryIndex,
     legacyFilePath: workspaceRegistryFile.legacyFilePath,
   });
   if (process.platform === "darwin") {
