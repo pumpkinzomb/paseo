@@ -2,6 +2,8 @@
  * @vitest-environment jsdom
  */
 import appPackage from "../../../package.json";
+import { router } from "expo-router";
+import { buildHostAgentDetailRoute } from "@/utils/host-routes";
 import { DaemonClient, type DaemonTransport } from "@getpaseo/client/internal/daemon-client";
 import React, { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -20,6 +22,7 @@ vi.mock("@/constants/layout", async (importOriginal) => ({
 }));
 vi.mock("../navigation", () => ({
   createPluginNavigation: () => ({}),
+  usePluginOpenScreen: () => () => {},
 }));
 vi.mock("../client-runtime", () => ({
   createPluginClientRuntime: () => ({
@@ -39,6 +42,7 @@ vi.mock("../icons", () => ({
 }));
 
 import { pluginExecutionApprovals } from "../execution-approval";
+import { catalogFixture } from "../catalog-fixture";
 import { pluginRegistry } from "../registry";
 import { PluginTimelineItemView } from "./view";
 
@@ -85,6 +89,23 @@ const recoveringBundle = `(function(require) {
       version: 1,
       schema: { safeParse(value) { return { success: true, data: value }; } },
       Component: RecoveringCard,
+    });
+    return function() {};
+  } };
+})`;
+
+const navigatingBundle = `(function(require) {
+  const React = require("react");
+  return { default: function(plugin) {
+    function Card(props) {
+      const open = () => props.navigation.openAgent({ agentId: "agent-2" });
+      return React.createElement("button", { onClick: open }, "Open agent");
+    }
+    plugin.addTimelineRenderer({
+      kind: "test-report",
+      version: 1,
+      schema: { safeParse(value) { return { success: true, data: value }; } },
+      Component: Card,
     });
     return function() {};
   } };
@@ -143,6 +164,35 @@ describe("PluginTimelineItemView", () => {
       ),
     );
     expect(container.textContent).toContain("Four tests passed");
+  });
+
+  it("passes navigation to the renderer", async () => {
+    const navigate = vi.spyOn(router, "navigate").mockImplementation(() => undefined);
+    pluginRegistry.installCatalog(
+      "host-1",
+      [
+        catalogFixture({
+          id: "reports",
+          requirements: { paseo: `>=${appPackage.version}` },
+          clientBundle: navigatingBundle,
+        }),
+      ],
+      { client: daemonClient, audio },
+    );
+    const container = document.createElement("div");
+    containers.push(container);
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    roots.push(root);
+    await act(async () =>
+      root.render(
+        <PluginTimelineItemView serverId="host-1" agentId="agent-1" item={timelineItem} />,
+      ),
+    );
+
+    act(() => container.querySelector("button")!.click());
+
+    expect(navigate).toHaveBeenCalledWith(buildHostAgentDetailRoute("host-1", "agent-2"));
   });
 
   it("contains renderer crashes to one timeline item", async () => {

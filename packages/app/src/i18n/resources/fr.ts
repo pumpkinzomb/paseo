@@ -309,6 +309,7 @@ export const fr: TranslationResources = {
     },
     attachments: {
       addImage: "Ajouter une image",
+      takePhoto: "Prendre une photo",
       pasteImage: "Coller une image",
       addFile: "Importer un fichier",
       addIssueOrPr: "Ajouter un ticket ou une PR",
@@ -346,6 +347,8 @@ export const fr: TranslationResources = {
       noClipboardImage:
         "Aucune image dans le presse-papiers. Essayez de coller depuis votre clavier.",
       pasteImageFailed: "Impossible de coller l’image",
+      relayFileTooLarge:
+        "{{fileName}} dépasse la limite d’envoi de {{size}} du relais. Utilisez une connexion directe ou Tailscale pour envoyer des fichiers plus volumineux.",
       fileTooLarge: "{{fileName}} est trop volumineux (maximum {{size}})",
     },
     providerSwitch: {
@@ -2247,6 +2250,9 @@ export const fr: TranslationResources = {
     permissionTitle: "Autorisation requise",
     permissionMessage: "Autorisez l’accès à votre photothèque pour joindre des images.",
     errorTitle: "Erreur",
+    cameraPermissionMessage: "Autorisez l’accès à l’appareil photo pour prendre une photo.",
+    openSettings: "Ouvrir les paramètres",
+    failedToCapture: "Impossible de prendre la photo",
     failedToSelect: "Impossible de sélectionner l’image",
     dialogTitle: "Joindre des images",
     dialogFilterName: "Images",

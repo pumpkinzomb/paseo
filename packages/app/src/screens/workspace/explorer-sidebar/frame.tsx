@@ -1,7 +1,7 @@
 import { shouldMountExplorerContent } from "@/mobile-panels/model";
 import { isNative } from "@/constants/platform";
 import { usePanelStore } from "@/stores/panel-store";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
@@ -13,9 +13,18 @@ import { MobilePanelOverlay } from "@/mobile-panels/presentation";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { useTrailingRegionLayout } from "@/shell-layout/provider";
 import { ResizableDockFrame } from "@/shell-layout/resizable-dock-frame";
-import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
+import {
+  selectIsExplorerSidebarVisible,
+  useWorkspaceLayoutStore,
+} from "@/stores/workspace-layout-store";
 import { useExplorerGeometry } from "./geometry";
 import type { ExplorerFrameProps } from "./frame-props";
+
+/** Builds its children the first time they are needed, then keeps them and their state. */
+function MountOnFirstUse({ needed, children }: { needed: boolean; children: ReactNode }) {
+  return useLatchedBoolean(needed) ? children : null;
+}
 
 function ExplorerFrameBase({
   children,
@@ -36,6 +45,16 @@ function ExplorerFrameBase({
     return () => cancelIdleCallback(task);
   }, [overlay, previewReady]);
   const active = isWorkspaceActive && (overlay ? settledOpen : dockOpen);
+  // `trailing` follows the route, so during a switch it can still say "dock" for the last
+  // workspace. Only this workspace's own visibility may build its content.
+  const openHere = useWorkspaceLayoutStore((state) =>
+    selectIsExplorerSidebarVisible(state, persistenceKey),
+  );
+  // A docked Explorer needs content once it is on screen. An overlay also needs it before a swipe
+  // reveals it, which only native can defer to idle time.
+  const contentNeeded = overlay
+    ? shouldMountExplorerContent({ defer: isNative, requested, previewReady })
+    : active && openHere;
   const resizeEnabled = isWorkspaceActive && dockOpen;
   const { gesture, gestureRef } = useCloseFileExplorerGesture(isWorkspaceActive && overlay);
   const resize = useWorkspaceLayoutStore((state) => state.resizeExplorerSidebar);
@@ -74,11 +93,9 @@ function ExplorerFrameBase({
           >
             <View style={styles.content}>
               {resizeEnabled ? geometry.resizeHandle : null}
-              {shouldMountExplorerContent({
-                defer: isNative && overlay,
-                requested,
-                previewReady,
-              }) && children}
+              <MountOnFirstUse key={persistenceKey} needed={contentNeeded}>
+                {children}
+              </MountOnFirstUse>
             </View>
           </ResizableDockFrame>
         </MobilePanelOverlay>

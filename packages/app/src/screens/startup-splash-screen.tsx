@@ -9,11 +9,12 @@ import Copy from "lucide-react-native/icons/copy";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { NekoLogo as PaseoLogo } from "@/components/icons/neko-logo";
+import { StartupSplashLogo } from "./startup-splash-logo";
+import { NekoLogo } from "@/components/icons/neko-logo";
 import { Button } from "@/components/ui/button";
 import { getDesktopDaemonLogs, type DesktopDaemonLogs } from "@/desktop/daemon/desktop-daemon";
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
-import { isNative, isWeb } from "@/constants/platform";
+import { isWeb } from "@/constants/platform";
 import { useNativeSplashHold } from "@/native-splash";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 
@@ -25,8 +26,6 @@ interface StartupSplashScreenProps {
 }
 
 const DOCS_URL = "https://paseo.sh/docs";
-
-const LOGO_SIZE = isNative ? 182 : 96;
 
 function openDocs(): void {
   void openExternalUrl(DOCS_URL);
@@ -217,7 +216,7 @@ export function StartupSplashScreen({ bootstrapState }: StartupSplashScreenProps
   if (!isError) {
     return (
       <TitlebarDragSurface testID="startup-splash" style={styles.container}>
-        <PaseoLogo size={LOGO_SIZE} />
+        <StartupSplashLogo color={theme.colors.foreground} />
       </TitlebarDragSurface>
     );
   }
@@ -231,7 +230,7 @@ export function StartupSplashScreen({ bootstrapState }: StartupSplashScreenProps
       >
         <View style={styles.errorContent}>
           <View style={styles.errorHeader}>
-            <PaseoLogo size={64} />
+            <NekoLogo size={64} />
             <Text style={styles.title}>{t("startup.errorTitle")}</Text>
           </View>
 

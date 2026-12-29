@@ -78,6 +78,8 @@ import { HostIdentity } from "@/components/sidebar/sidebar-lead-identity";
 import ArrowRightLeft from "lucide-react-native/icons/arrow-right-left";
 import Square from "lucide-react-native/icons/square";
 import AudioLines from "lucide-react-native/icons/audio-lines";
+import { supportsPhotoCapture } from "@/photo-capture";
+import Camera from "lucide-react-native/icons/camera";
 import ImageIcon from "lucide-react-native/icons/image";
 import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
 import Paperclip from "lucide-react-native/icons/paperclip";
@@ -1412,7 +1414,7 @@ function ComposerContentImpl({
     [pluginClientSlashCommands, runClientSlashCommand, runPluginClientSlashCommand],
   );
 
-  const { pickImages } = useImageAttachmentPicker();
+  const { pickImages, takePhoto } = useImageAttachmentPicker();
   const { pickFiles } = useFilePicker();
   const agentIdRef = useRef(agentId);
   const sendAgentMessageRef = useRef<
@@ -1801,27 +1803,34 @@ function ComposerContentImpl({
   const readDesktopPasteImage =
     desktopHost?.platform === "darwin" ? desktopHost.clipboard?.readImageForPaste : undefined;
 
-  const handlePickImage = useCallback(async () => {
-    const pending = beginImagePaste();
-    try {
-      const newImages = await pickAndPersistImages({
-        pickImages,
-        persister: composerImageAttachmentPersister,
-      });
-      if (!pending.signal.aborted && newImages.length > 0) addImages(newImages);
-      return newImages;
-    } catch (error) {
-      if (pending.signal.aborted) return;
-      // The native dialog has already returned; failures here are in the
-      // desktop attachment bridge or local storage, not the file picker.
-      console.error("[Composer] Failed to store picked image", {
-        errorType: error instanceof Error ? error.name : "unknown",
-      });
-      toastErrorRef.current(t("composer.errors.uploadFailed"));
-    } finally {
-      pending.finish();
-    }
-  }, [addImages, beginImagePaste, pickImages, t]);
+  const handlePickImage = useCallback(
+    async (picker = pickImages) => {
+      const pending = beginImagePaste();
+      try {
+        const newImages = await pickAndPersistImages({
+          pickImages: picker,
+          persister: composerImageAttachmentPersister,
+        });
+        if (!pending.signal.aborted && newImages.length > 0) addImages(newImages);
+        return newImages;
+      } catch (error) {
+        if (pending.signal.aborted) return;
+        // The native dialog has already returned; failures here are in the
+        // desktop attachment bridge or local storage, not the file picker.
+        console.error("[Composer] Failed to store picked image", {
+          errorType: error instanceof Error ? error.name : "unknown",
+        });
+        toastErrorRef.current(
+          picker === takePhoto
+            ? t("imageAttachmentPicker.failedToCapture")
+            : t("composer.errors.uploadFailed"),
+        );
+      } finally {
+        pending.finish();
+      }
+    },
+    [addImages, beginImagePaste, pickImages, takePhoto, t],
+  );
 
   const handlePasteImage = useCallback(async () => {
     const pending = beginImagePaste();
@@ -2230,6 +2239,15 @@ function ComposerContentImpl({
         },
       },
     ];
+    if (supportsPhotoCapture)
+      items.push({
+        id: "take-photo",
+        label: t("composer.attachments.takePhoto"),
+        icon: <ThemedCamera size={ICON_SIZE.md} uniProps={iconForegroundMutedMapping} />,
+        onSelect: () => {
+          void handlePickImage(takePhoto);
+        },
+      });
     if (isNative || readDesktopPasteImage) {
       items.push({
         id: "paste-image",
@@ -2268,6 +2286,7 @@ function ComposerContentImpl({
     readDesktopPasteImage,
     handlePickFile,
     handlePickImage,
+    takePhoto,
     pluginAttachments.menuItems,
     t,
   ]);
@@ -2839,6 +2858,7 @@ const ThemedAttachmentSpinner = withUnistyles(LoadingSpinner);
 const ThemedArrowRightLeft = withUnistyles(ArrowRightLeft);
 const ThemedAudioLines = withUnistyles(AudioLines);
 const ThemedPaperclip = withUnistyles(Paperclip);
+const ThemedCamera = withUnistyles(Camera);
 const ThemedImageIcon = withUnistyles(ImageIcon);
 const ThemedClipboardPaste = withUnistyles(ClipboardPaste);
 const iconForegroundMapping = (theme: Theme) => ({ color: theme.colors.foreground });

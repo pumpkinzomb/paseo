@@ -306,6 +306,7 @@ export const zhCN: TranslationResources = {
     },
     attachments: {
       addImage: "添加图片",
+      takePhoto: "拍照",
       pasteImage: "粘贴图片",
       addFile: "上传文件",
       addIssueOrPr: "添加议题或 PR",
@@ -341,6 +342,8 @@ export const zhCN: TranslationResources = {
       uploadFailed: "上传文件失败",
       noClipboardImage: "当前剪贴板中没有图片。请尝试通过键盘粘贴。",
       pasteImageFailed: "无法粘贴图片",
+      relayFileTooLarge:
+        "{{fileName}} 超过了中继的 {{size}} 上传限制。要上传更大的文件，请使用直接连接或 Tailscale。",
       fileTooLarge: "{{fileName}} 太大（最大 {{size}}）",
     },
     providerSwitch: {
@@ -2195,6 +2198,9 @@ export const zhCN: TranslationResources = {
     permissionTitle: "需要权限",
     permissionMessage: "请允许访问照片图库以附加图片。",
     errorTitle: "错误",
+    cameraPermissionMessage: "请允许访问相机以拍照。",
+    openSettings: "打开设置",
+    failedToCapture: "拍照失败",
     failedToSelect: "选择图片失败",
     dialogTitle: "附加图片",
     dialogFilterName: "图片",

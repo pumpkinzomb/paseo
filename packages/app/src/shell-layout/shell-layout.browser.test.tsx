@@ -1,6 +1,6 @@
 import { APP_SETTINGS_QUERY_KEY, DEFAULT_APP_SETTINGS } from "@/hooks/use-settings/storage";
 import { pluginScreensHostKey, rememberPluginContributionHost } from "@/plugins/contribution-host";
-import { PluginNavigateProvider } from "@/plugins/navigation";
+import { PluginNavigateProvider, type PluginNavigationRoute } from "@/plugins/navigation";
 import { installTestPlugins } from "@/plugins/testing";
 import { buildDeterministicWorkspaceTabId } from "@/workspace-tabs/identity";
 import { PortalProvider } from "@gorhom/portal";
@@ -60,8 +60,8 @@ vi.stubGlobal("React", React);
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
 const NOOP = () => {};
-const recordedPluginRoutes: string[] = [];
-const RECORD_PLUGIN_ROUTE = (route: string) => {
+const recordedPluginRoutes: PluginNavigationRoute[] = [];
+const RECORD_PLUGIN_ROUTE = (route: PluginNavigationRoute) => {
   recordedPluginRoutes.push(route);
 };
 const FLOATING_SAFE_AREA = { top: 44, right: 0, bottom: 34, left: 0 };
@@ -148,7 +148,7 @@ function SidebarFooterHarness({
 }: {
   queryClient: QueryClient;
   intent?: ShellIntent;
-  onNavigate?: (route: string) => void;
+  onNavigate?: (route: PluginNavigationRoute) => void;
 }) {
   const harnessStyle = useMemo(
     () => ({
@@ -487,10 +487,10 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
     const host = "exact-fit-host";
     const plugin = "exact-fit-footer";
     const queryClient = new QueryClient();
-    // 241px sidebar = 240px rowWidth, 16px horizontal padding, 0.5px tolerance, 28px controls -> 8 slots:
-    // 6 core actions + 2 plugin footer icons fit inline without an overflow button.
+    // 297px sidebar = 296px rowWidth, 16px horizontal padding, 0.5px tolerance, 28px controls -> 10 slots:
+    // 8 core actions + 2 plugin footer icons fit inline without an overflow button.
     const exactIntent = makeIntent({
-      leadingPreferredWidth: 241,
+      leadingPreferredWidth: 297,
       touchPrimaryPointer: false,
     });
     const bundle = `(function(require) {
@@ -609,10 +609,10 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
     const plugin = "sample-footer";
     const queryClient = new QueryClient();
     recordedPluginRoutes.length = 0;
-    // 230px with 28px pointer controls and 8px padding -> 7 slots (6 inline + caret):
-    // all 6 core icons (add-project, hosts, schedules, archived, help, settings) stay inline while plugin icons overflow.
+    // 286px with 28px pointer controls and 8px padding -> 9 slots (8 inline + caret):
+    // all 8 core icons (add-project, hosts, devices, identity, schedules, archived, help, settings) stay inline while plugin icons overflow.
     const narrowIntent = makeIntent({
-      leadingPreferredWidth: 230,
+      leadingPreferredWidth: 286,
       touchPrimaryPointer: false,
     });
     const bundle = `(function(require) {
@@ -692,7 +692,7 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
       await expect.element(page.getByText("Overflow popover")).toBeVisible();
 
       // When Help also overflows alongside plugin icons, plugin icons stay before Help in row order.
-      const tighterIntent = makeIntent({ leadingPreferredWidth: 185, touchPrimaryPointer: false });
+      const tighterIntent = makeIntent({ leadingPreferredWidth: 241, touchPrimaryPointer: false });
       await act(async () => {
         root.render(
           <SidebarFooterHarness key="tighter" queryClient={queryClient} intent={tighterIntent} />,
@@ -1841,3 +1841,5 @@ describe("ShellLayout subscription isolation (R2 + R3)", () => {
     expect(structuralRenderCount).toBe(1);
   });
 });
+
+vi.mock("@/avatar/assets.web", () => ({ sunnyAssets: { portrait: "portrait.png" } }));

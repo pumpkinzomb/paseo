@@ -460,6 +460,7 @@ export interface UploadedImage {
 export type AgentTimelineItem =
   | {
       type: "user_message";
+      author?: { accountId: string; label: string; avatarRevision?: string | null };
       avatarGesture?: AvatarGestureAudit;
       avatarAction?: AvatarActionAudit;
       voiceCallId?: string;

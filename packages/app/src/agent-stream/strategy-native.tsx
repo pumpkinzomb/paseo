@@ -473,7 +473,9 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
   );
   // A new identity re-renders LegendList's scroll component, which is how the pin follows the mode.
   const renderScrollComponent = useCallback(
-    (scrollProps: ScrollViewProps) => <EndPinnedScrollView {...scrollProps} pinEnd={pinsEnd} />,
+    (scrollProps: ScrollViewProps) => (
+      <EndPinnedScrollView {...scrollProps} endPinMode={pinsEnd ? "following" : "off"} />
+    ),
     [pinsEnd],
   );
   const topOverlayInset = useStreamTopOverlayInset();

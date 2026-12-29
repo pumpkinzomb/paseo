@@ -364,6 +364,7 @@ export const ko: TranslationResources = {
     },
     attachments: {
       addImage: "이미지 추가",
+      takePhoto: "사진 찍기",
       pasteImage: "이미지 붙여넣기",
       addFile: "파일 업로드",
       addIssueOrPr: "이슈 또는 PR 추가",
@@ -400,6 +401,8 @@ export const ko: TranslationResources = {
       uploadFailed: "파일을 업로드하지 못했습니다",
       noClipboardImage: "현재 클립보드에 이미지가 없습니다. 키보드에서 붙여넣기를 시도해 보세요.",
       pasteImageFailed: "이미지를 붙여넣지 못했습니다.",
+      relayFileTooLarge:
+        "{{fileName}}이(가) 릴레이 업로드 제한({{size}})을 초과합니다. 더 큰 파일을 업로드하려면 직접 연결 또는 Tailscale을 사용하세요.",
       fileTooLarge: "{{fileName}}이(가) 너무 큽니다 (최대 {{size}})",
     },
     providerSwitch: {
@@ -2349,6 +2352,9 @@ export const ko: TranslationResources = {
     permissionTitle: "권한 필요",
     permissionMessage: "이미지를 첨부하려면 사진 라이브러리 접근을 허용해 주세요.",
     errorTitle: "오류",
+    cameraPermissionMessage: "사진을 찍으려면 카메라 접근을 허용해 주세요.",
+    openSettings: "설정 열기",
+    failedToCapture: "사진을 찍지 못했습니다",
     failedToSelect: "이미지를 선택하지 못했습니다",
     dialogTitle: "이미지 첨부",
     dialogFilterName: "이미지",

@@ -1275,7 +1275,7 @@ function ResolvedWorkspaceDesktopTabsRow({
   const isCompact = useIsCompactFormFactor();
   const tabsContainerWidth = useTabRailWidth(availableWidth);
   const newTabKeys = useShortcutKeys("paseo/workspace.tab.menu.open");
-  const tabScrollBoundary = useHorizontalScrollBoundary();
+
   const { labelMeasurements, handleTabLabelLayout } = useTabLabelMeasurements(expectedTabKeys);
 
   const layoutMetrics = useMemo(
@@ -1364,10 +1364,13 @@ function ResolvedWorkspaceDesktopTabsRow({
     const activeTab = displayedTabs.find((item) => item.isActive);
     return activeTab ? tabKeyExtractor(activeTab) : null;
   }, [displayedTabs]);
-  const tabsScrollRef = useWorkspaceTabsScroll(
-    layout.requiresHorizontalScrollFallback,
-    activeTabKey,
-  );
+  const tabKeys = useMemo(() => displayedTabs.map(tabKeyExtractor), [displayedTabs]);
+  const {
+    ref: tabsScrollRef,
+    onViewportChange,
+    onItemLayout,
+  } = useWorkspaceTabsScroll(layout.requiresHorizontalScrollFallback, activeTabKey, tabKeys);
+  const tabScrollBoundary = useHorizontalScrollBoundary({ onViewportChange });
 
   // A scroll view keeps its offset when its content shrinks under the viewport, so a row that
   // stops scrolling would leave the tabs it had panned past out of view with no way back.
@@ -1548,6 +1551,7 @@ function ResolvedWorkspaceDesktopTabsRow({
           scrollEventThrottle={16}
         >
           <SortableInlineList
+            onItemLayout={onItemLayout}
             data={displayedTabs}
             keyExtractor={tabKeyExtractor}
             useDragHandle

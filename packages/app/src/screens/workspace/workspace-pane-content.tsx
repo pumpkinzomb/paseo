@@ -1,3 +1,4 @@
+import { PluginMarkdownSurface } from "@/plugins/markdown-surface";
 import { ComposerEditingScope } from "@/composer/editing-session";
 import React, { useMemo, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
@@ -199,7 +200,12 @@ export function WorkspacePaneContent({
               onError={logPanelRenderError}
               renderError={renderPanelError}
             >
-              <Component key={key} />
+              <PluginMarkdownSurface
+                serverId={paneContextValue.workspace.serverId}
+                workspaceId={paneContextValue.workspace.workspaceId}
+              >
+                <Component key={key} />
+              </PluginMarkdownSurface>
             </RenderErrorBoundary>
           </ComposerEditingScope>
         </PaneFocusProvider>

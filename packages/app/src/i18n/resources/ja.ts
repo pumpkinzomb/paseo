@@ -307,6 +307,7 @@ export const ja: TranslationResources = {
     },
     attachments: {
       addImage: "画像を追加",
+      takePhoto: "写真を撮る",
       pasteImage: "画像を貼り付け",
       addFile: "ファイルをアップロード",
       addIssueOrPr: "イシューまたはPRを追加",
@@ -344,6 +345,8 @@ export const ja: TranslationResources = {
       noClipboardImage:
         "現在のクリップボードに画像がありません。キーボードから貼り付けてみてください。",
       pasteImageFailed: "画像を貼り付けられませんでした",
+      relayFileTooLarge:
+        "{{fileName}}はリレーのアップロード上限（{{size}}）を超えています。大きいファイルをアップロードするには、直接接続またはTailscaleを使用してください。",
       fileTooLarge: "{{fileName}}が大きすぎます（最大{{size}}）",
     },
     providerSwitch: {
@@ -2211,6 +2214,9 @@ export const ja: TranslationResources = {
     permissionTitle: "権限が必要です",
     permissionMessage: "画像を添付するにはフォトライブラリへのアクセスを許可してください。",
     errorTitle: "エラー",
+    cameraPermissionMessage: "写真を撮るにはカメラへのアクセスを許可してください。",
+    openSettings: "設定を開く",
+    failedToCapture: "写真を撮影できませんでした",
     failedToSelect: "画像の選択に失敗しました",
     dialogTitle: "画像を添付",
     dialogFilterName: "画像",

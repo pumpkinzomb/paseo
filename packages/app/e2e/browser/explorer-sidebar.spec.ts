@@ -14,6 +14,10 @@ import {
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { parseWsJsonFrame } from "../support/helpers/ws-frames";
 import {
+  savedExplorerDraftTabs,
+  seedCorruptedWorkspaceLayout,
+} from "../support/helpers/workspace-layout";
+import {
   ensureExplorerSidebar,
   openFilesPanel,
   waitForWorkspaceTabsVisible,
@@ -610,4 +614,36 @@ test("loads Files and file filter automatically once the host connects after lau
     ).toBeVisible();
     await expect(explorer.getByText("Host is not connected", { exact: true })).toHaveCount(0);
   });
+});
+
+test("reloading a saved hidden generated Explorer recovers a usable workspace", async ({
+  page,
+  withWorkspace,
+}) => {
+  // Opening the saved Explorer renders 2,250 tabs.
+  test.slow();
+  const otherWorkspace = await withWorkspace({ prefix: "uncorrupted-explorer-" });
+  await gotoWorkspace(page, otherWorkspace.workspaceId);
+
+  const workspace = await withWorkspace({ prefix: "saved-hidden-explorer-" });
+  await gotoWorkspace(page, workspace.workspaceId);
+  await expect(page.getByTestId("workspace-explorer-toggle").first()).toBeVisible();
+  await seedCorruptedWorkspaceLayout(page, workspace.workspaceId);
+  await page.reload();
+  await expect(page.getByTestId("workspace-explorer-toggle").first()).toBeVisible();
+  // Building every saved tab for a closed Explorer froze the reload for seconds.
+  const savedDraftTabs = savedExplorerDraftTabs(page);
+  await expect(savedDraftTabs).toHaveCount(0);
+  // Arriving from a workspace with its Explorer open must not build them either.
+  await gotoWorkspace(page, otherWorkspace.workspaceId);
+  await page.getByTestId("workspace-explorer-toggle").first().click();
+  await expect(explorerSidebar(page)).toBeVisible();
+  await gotoWorkspace(page, workspace.workspaceId);
+  await expect(page.getByTestId("workspace-explorer-toggle").first()).toBeVisible();
+  await expect(savedDraftTabs).toHaveCount(0);
+  // Deferred, not lost: every saved tab is there once the Explorer is opened.
+  await page.getByTestId("workspace-explorer-toggle").first().click();
+  await expect(savedDraftTabs).toHaveCount(2250);
+  await gotoWorkspace(page, otherWorkspace.workspaceId);
+  await expect(explorerSidebar(page)).toBeVisible();
 });

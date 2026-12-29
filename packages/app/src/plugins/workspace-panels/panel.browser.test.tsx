@@ -17,6 +17,7 @@ import {
 } from "@/panels/pane-context";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { pluginExecutionApprovals } from "@/plugins/execution-approval";
+import { Markdown } from "@/plugins/react-native/markdown";
 import { pluginRegistry } from "@/plugins/registry";
 import { pluginWorkspaceLayoutSource } from "@/plugins/workspace-layout";
 import {
@@ -320,6 +321,31 @@ describe("PluginPanel bottom safe-area inset (browser)", () => {
     expect(barRect.bottom).toBeLessThanOrEqual(frameRect.bottom - 48 + 1);
     expect(barRect.bottom).toBeGreaterThanOrEqual(frameRect.bottom - 48 - 1);
     expect(queryEl(host, "panel-descendant-insets").textContent).toBe("24|0");
+  });
+
+  it("puts the code blocks of an agent panel in that agent", async () => {
+    useSessionStore.getState().setAgents(SERVER_ID, new Map([[AGENT_ID, agentDescriptor()]]));
+    const plugin = installPanelPlugin("agent");
+    plugin.codeBlockRenderers.push({
+      id: "chart",
+      languages: ["chart"],
+      render: (input) => (
+        <Text testID="chart">
+          {input.context === "agent" ? `${input.workspaceId}:${input.agentId}` : input.context}
+        </Text>
+      ),
+    });
+    plugin.workspacePanels[0] = {
+      ...plugin.workspacePanels[0]!,
+      Component: () => <Markdown>{"```chart\na,b\n```"}</Markdown>,
+    };
+    const opened = pluginWorkspaceLayoutSource(plugin)
+      .layout(WORKSPACE_ID)
+      .open({ panelId: "decision", params: { agentId: AGENT_ID } });
+
+    const view = mountPanel(opened.tabId, INSETS_0);
+
+    await expect.poll(() => queryEl(view, "chart").textContent).toBe(`${WORKSPACE_ID}:${AGENT_ID}`);
   });
 
   it("offers Allow on a declined plugin's panel through the shared blocked state", async () => {

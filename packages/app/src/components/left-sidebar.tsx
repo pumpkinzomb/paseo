@@ -3,6 +3,7 @@ import { SidebarLeadIdentitySheet } from "./sidebar/sidebar-lead-identity";
 import { SidebarConnectedDevicesMenu } from "./sidebar/sidebar-connected-devices";
 import { router, usePathname } from "expo-router";
 import { SidebarViewSlot } from "@/plugins/sidebar-view";
+import { CompactSidebarTopChrome } from "./desktop/compact-sidebar-top-chrome";
 import { useAddHost } from "@/hosts/add-host";
 import type { LucideIcon } from "lucide-react-native";
 import Archive from "lucide-react-native/icons/archive";
@@ -103,7 +104,7 @@ import {
 } from "@/sidebar-nav";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { selectPresentedMobilePanel, usePanelStore } from "@/stores/panel-store";
-import { useHasWindowChromeObstruction, WindowChromeSafeArea } from "@/utils/desktop-window";
+import { useHasWindowChromeObstruction } from "@/utils/desktop-window";
 import { useCloseAgentListGesture } from "@/mobile-panels/gestures";
 import { MobilePanelOverlay } from "@/mobile-panels/presentation";
 import {
@@ -605,7 +606,7 @@ const SidebarTopChrome = memo(function SidebarTopChrome({
   newWorkspaceLabel: string;
 }) {
   if (isCompact) {
-    return <WindowChromeSafeArea placement="below" />;
+    return <CompactSidebarTopChrome />;
   }
   return (
     <DesktopSidebarTopChrome

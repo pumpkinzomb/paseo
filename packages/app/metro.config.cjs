@@ -1,5 +1,6 @@
 const { getDefaultConfig } = require("expo/metro-config");
 const { resolve } = require("metro-resolver");
+const { applyInlineRequires } = require("./bundler/inline-requires.cjs");
 const path = require("path");
 
 const projectRoot = __dirname;
@@ -45,15 +46,18 @@ if (isWebProfilingBuild) {
 // stays eager and in source order; `index.ts` lists the startup side effects that way. A
 // module whose only purpose is an import-time side effect stops running once nothing
 // references it: start that work explicitly from `index.ts`.
-const getDefaultTransformOptions = config.transformer.getTransformOptions;
-config.transformer.getTransformOptions = async (...args) => {
-  const options = await getDefaultTransformOptions(...args);
-  return {
-    ...options,
-    transform: { ...options.transform, inlineRequires: true },
-  };
-};
-const defaultResolveRequest = config.resolver.resolveRequest ?? resolve;
+applyInlineRequires(config);
+// pnpm can install distinct Metro resolvers. Delegate to the caller's resolver to avoid recursion.
+const defaultResolveRequest =
+  config.resolver.resolveRequest ??
+  ((context, name, platform) =>
+    (context.resolveRequest === config.resolver.resolveRequest
+      ? resolve
+      : (context.resolveRequest ?? resolve))(
+      { ...context, resolveRequest: undefined },
+      name,
+      platform,
+    ));
 
 // Keep app exports deterministic across dev machines and CI. Metro's Watchman
 // crawler behavior depends on the host Watchman build/capabilities, while the

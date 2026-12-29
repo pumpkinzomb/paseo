@@ -307,6 +307,7 @@ export const ptBR: TranslationResources = {
     },
     attachments: {
       addImage: "Adicionar imagem",
+      takePhoto: "Tirar foto",
       pasteImage: "Colar imagem",
       addFile: "Enviar arquivo",
       addIssueOrPr: "Adicionar issue ou PR",
@@ -343,6 +344,8 @@ export const ptBR: TranslationResources = {
       uploadFailed: "Falha ao enviar arquivo",
       noClipboardImage: "Não há imagem na área de transferência atual. Tente colar pelo teclado.",
       pasteImageFailed: "Falha ao colar a imagem",
+      relayFileTooLarge:
+        "{{fileName}} excede o limite de envio de {{size}} do relay. Use uma conexão direta ou Tailscale para enviar arquivos maiores.",
       fileTooLarge: "{{fileName}} é grande demais (máximo {{size}})",
     },
     providerSwitch: {
@@ -2211,6 +2214,9 @@ export const ptBR: TranslationResources = {
     permissionTitle: "Permissão obrigatória",
     permissionMessage: "Permita acesso à sua biblioteca de fotos para anexar imagens.",
     errorTitle: "Erro",
+    cameraPermissionMessage: "Permita acesso à câmera para tirar uma foto.",
+    openSettings: "Abrir configurações",
+    failedToCapture: "Falha ao tirar foto",
     failedToSelect: "Falha ao selecionar imagem",
     dialogTitle: "Anexar imagens",
     dialogFilterName: "Imagens",

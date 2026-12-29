@@ -1771,8 +1771,8 @@ describe("plugin chat footer item SDK boundary", () => {
         const compact: boolean = layout.compact;
         // @ts-expect-error activeCalls is not exposed on PluginChatFooterItemProps
         void props.activeCalls;
-        // @ts-expect-error workspaceId is not exposed on PluginChatFooterItemProps
-        void props.workspaceId;
+        const workspace: string | undefined = props.workspaceId;
+        void workspace;
         void id;
         void hostId;
         void compact;
@@ -1796,6 +1796,131 @@ describe("plugin chat footer item SDK boundary", () => {
         // @ts-expect-error Component is required
         client.addChatFooterItem({ id: "missing-component" });
         return remove;
+      }
+    `),
+    ).toEqual([]);
+  });
+});
+
+describe("plugin chat surface workspace SDK boundary", () => {
+  it("gives chat footers and timeline renderers an optional workspaceId", () => {
+    expect(
+      typeErrors(`
+      import type {
+        PluginChatFooterItemProps,
+        PluginTimelineItemProps,
+      } from "@getpaseo/plugin/client";
+
+      export function read(footer: PluginChatFooterItemProps, row: PluginTimelineItemProps) {
+        const footerWorkspace: string | undefined = footer.workspaceId;
+        const rowWorkspace: string | undefined = row.workspaceId;
+        // @ts-expect-error older apps and unlinked agents pass no workspaceId
+        const footerRequired: string = footer.workspaceId;
+        // @ts-expect-error older apps and unlinked agents pass no workspaceId
+        const rowRequired: string = row.workspaceId;
+        void [footerWorkspace, rowWorkspace, footerRequired, rowRequired];
+      }
+    `),
+    ).toEqual([]);
+  });
+
+  it("gives timeline renderers an optional openScreen", () => {
+    expect(
+      typeErrors(`
+      import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
+
+      export function open({ openScreen }: PluginTimelineItemProps) {
+        openScreen?.({ screenId: "details", params: { from: "timeline" } });
+        // @ts-expect-error older apps pass no openScreen
+        openScreen({ screenId: "details" });
+        // @ts-expect-error openScreen takes { screenId, params? }
+        openScreen?.("details");
+      }
+    `),
+    ).toEqual([]);
+  });
+});
+
+describe("plugin Markdown workspace SDK boundary", () => {
+  it("names a Markdown workspace by ID or reference, never by directory", () => {
+    expect(
+      typeErrors(`
+      import { useWorkspace, type AgentRef, type WorkspaceRef } from "@getpaseo/plugin/client";
+      import { Markdown, type MarkdownProps } from "@getpaseo/plugin/client/ui";
+
+      export function Notes({ workspace, agent }: { workspace: WorkspaceRef; agent: AgentRef }) {
+        const props: MarkdownProps = { children: "#12", workspace };
+        const directory = useWorkspace(workspace, item => item.directory);
+        return (
+          <>
+            <Markdown {...props} />
+            <Markdown>inherited</Markdown>
+            <Markdown workspace="workspace-1">by ID</Markdown>
+            <Markdown workspace={workspace}>by reference</Markdown>
+            {/* @ts-expect-error another entity's reference names no workspace */}
+            <Markdown workspace={agent}>agent</Markdown>
+            {/* @ts-expect-error a bare host and ID pair is not a reference */}
+            <Markdown workspace={{ hostId: "host", id: "workspace-1" }}>pair</Markdown>
+            {/* @ts-expect-error Paseo resolves the directory itself */}
+            <Markdown workspaceRoot={directory}>root</Markdown>
+          </>
+        );
+      }
+    `),
+    ).toEqual([]);
+  });
+});
+
+describe("plugin host navigation SDK boundary", () => {
+  it("gives every host-scoped surface the same optional navigation", () => {
+    expect(
+      typeErrors(`
+      import type {
+        PluginAgentPanelProps,
+        PluginButtonContentProps,
+        PluginChatFooterItemProps,
+        PluginComposerPillItemProps,
+        PluginComposerPillPopoverProps,
+        PluginFilePanelProps,
+        PluginPopoverProps,
+        PluginScreenProps,
+        PluginSettingsScreenContribution,
+        PluginSidebarItemProps,
+        PluginSurfaceProps,
+        PluginTimelineItemProps,
+        PluginWorkspacePanelProps,
+      } from "@getpaseo/plugin/client";
+      // @ts-expect-error PluginSurfaceProps is the one public name for the shared shape
+      import type { PluginNavigableHostProps } from "@getpaseo/plugin/client";
+      import type { ComponentProps } from "react";
+
+      type Navigation = PluginSurfaceProps["navigation"];
+      type Equal<A, B> =
+        (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+      type Expect<T extends true> = T;
+      type SettingsProps = ComponentProps<PluginSettingsScreenContribution["Component"]>;
+
+      export type SameNavigation = [
+        Expect<Equal<PluginScreenProps["navigation"], Navigation>>,
+        Expect<Equal<SettingsProps["navigation"], Navigation>>,
+        Expect<Equal<PluginWorkspacePanelProps["navigation"], Navigation>>,
+        Expect<Equal<PluginAgentPanelProps["navigation"], Navigation>>,
+        Expect<Equal<PluginFilePanelProps["navigation"], Navigation>>,
+        Expect<Equal<PluginPopoverProps["navigation"], Navigation>>,
+        Expect<Equal<PluginComposerPillPopoverProps["navigation"], Navigation>>,
+        Expect<Equal<PluginComposerPillItemProps["navigation"], Navigation>>,
+        Expect<Equal<PluginSidebarItemProps["navigation"], Navigation>>,
+        Expect<Equal<PluginChatFooterItemProps["navigation"], Navigation>>,
+        Expect<Equal<PluginTimelineItemProps["navigation"], Navigation>>,
+        Expect<Equal<PluginButtonContentProps["navigation"], Navigation>>,
+      ];
+
+      export function open({ navigation }: PluginSurfaceProps) {
+        navigation?.openAgent({ agentId: "agent" });
+        navigation?.openWorkspace({ workspaceId: "workspace", focusHost: true });
+        navigation?.openBrowser?.({ url: "https://paseo.sh", workspaceId: "workspace" });
+        // @ts-expect-error older apps pass no navigation
+        navigation.openAgent({ agentId: "agent" });
       }
     `),
     ).toEqual([]);

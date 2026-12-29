@@ -40,6 +40,9 @@ patchedDependencies:
   '@opencode-ai/sdk@1.14.46':
     hash: 17b1bfa6f17f099e1ca2612e28a88aea5fd97ed8f7c2c5df46fb58cd190962aa
     path: patches-pnpm/@opencode-ai+sdk+1.14.46.patch
+  '@pierre/highlights@0.7.0':
+    hash: 706c80f548a332243a691786f5f06bc92c3cb18aacea328f2254772d88a8ac03
+    path: patches-pnpm/@pierre+highlights+0.7.0.patch
   app-builder-lib@26.18.0:
     hash: dabe32f414acfdaf49caebb3b8acc0f51696f014df2cea43551879cd2b96d443
     path: patches-pnpm/app-builder-lib+26.18.0.patch
@@ -53,7 +56,7 @@ patchedDependencies:
     hash: 1f5e3837dd0779147cd2ec6c848166d476a0d921a8a8af96aeddf132333e43a3
     path: patches-pnpm/lucide-react-native+1.50.0.patch
   mermaid@11.16.0:
-    hash: 4b3828746120cef5217fab3174d51693798a0d408eee46c5f869c689934e7baa
+    hash: 8ca7c554c68e6c6aec5310aee83d20b144246c2255817dd99c8db24aba4ab82c
     path: patches-pnpm/mermaid+11.16.0.patch
   node-pty@1.2.0-beta.15:
     hash: 409548d6c457f6f65d479bd47a50405678b14a2154fa8a6b0a1d805c79f3bc2b
@@ -168,6 +171,9 @@ importers:
       '@codemirror/language':
         specifier: 6.12.4
         version: 6.12.4
+      '@codemirror/legacy-modes':
+        specifier: 6.5.3
+        version: 6.5.3
       '@codemirror/search':
         specifier: 6.7.1
         version: 6.7.1
@@ -213,6 +219,54 @@ importers:
       '@legendapp/list':
         specifier: 3.7.1
         version: 3.7.1(patch_hash=80e9efe0677a9650e6dcba034889ccf1540aad4518e6b119e28b3da7f1f448db)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
+      '@lezer/common':
+        specifier: 1.5.1
+        version: 1.5.1
+      '@lezer/cpp':
+        specifier: 1.1.5
+        version: 1.1.5
+      '@lezer/css':
+        specifier: 1.3.1
+        version: 1.3.1
+      '@lezer/go':
+        specifier: 1.0.1
+        version: 1.0.1
+      '@lezer/highlight':
+        specifier: 1.2.3
+        version: 1.2.3
+      '@lezer/html':
+        specifier: 1.3.13
+        version: 1.3.13
+      '@lezer/java':
+        specifier: 1.1.3
+        version: 1.1.3
+      '@lezer/javascript':
+        specifier: 1.5.4
+        version: 1.5.4
+      '@lezer/json':
+        specifier: 1.0.3
+        version: 1.0.3
+      '@lezer/lr':
+        specifier: 1.4.8
+        version: 1.4.8
+      '@lezer/markdown':
+        specifier: 1.6.3
+        version: 1.6.3
+      '@lezer/php':
+        specifier: 1.0.5
+        version: 1.0.5
+      '@lezer/python':
+        specifier: 1.1.18
+        version: 1.1.18
+      '@lezer/rust':
+        specifier: 1.0.2
+        version: 1.0.2
+      '@lezer/xml':
+        specifier: 1.0.6
+        version: 1.0.6
+      '@lezer/yaml':
+        specifier: 1.0.4
+        version: 1.0.4
       '@marijn/find-cluster-break':
         specifier: 1.0.2
         version: 1.0.2
@@ -375,6 +429,9 @@ importers:
       katex:
         specifier: 0.16.47
         version: 0.16.47
+      lezer-elixir:
+        specifier: 1.1.3
+        version: 1.1.3
       lucide-react-native:
         specifier: 1.50.0
         version: 1.50.0(patch_hash=1f5e3837dd0779147cd2ec6c848166d476a0d921a8a8af96aeddf132333e43a3)(@types/react@19.2.14)(react-native-svg@15.15.4(patch_hash=52e8e1a5bca910354c1c9ea6d7121abd2ef7fe6f9fbf0d4578ae557bb641203e)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
@@ -389,7 +446,7 @@ importers:
         version: 2.0.0
       mermaid:
         specifier: 11.16.0
-        version: 11.16.0(patch_hash=4b3828746120cef5217fab3174d51693798a0d408eee46c5f869c689934e7baa)
+        version: 11.16.0(patch_hash=8ca7c554c68e6c6aec5310aee83d20b144246c2255817dd99c8db24aba4ab82c)
       micromark-extension-gfm-table:
         specifier: 2.1.2
         version: 2.1.2
@@ -743,63 +800,9 @@ importers:
 
   packages/highlight:
     dependencies:
-      '@codemirror/language':
-        specifier: 6.12.4
-        version: 6.12.4
-      '@codemirror/legacy-modes':
-        specifier: 6.5.3
-        version: 6.5.3
-      '@lezer/common':
-        specifier: 1.5.1
-        version: 1.5.1
-      '@lezer/cpp':
-        specifier: 1.1.5
-        version: 1.1.5
-      '@lezer/css':
-        specifier: 1.3.1
-        version: 1.3.1
-      '@lezer/go':
-        specifier: 1.0.1
-        version: 1.0.1
-      '@lezer/highlight':
-        specifier: 1.2.3
-        version: 1.2.3
-      '@lezer/html':
-        specifier: 1.3.13
-        version: 1.3.13
-      '@lezer/java':
-        specifier: 1.1.3
-        version: 1.1.3
-      '@lezer/javascript':
-        specifier: 1.5.4
-        version: 1.5.4
-      '@lezer/json':
-        specifier: 1.0.3
-        version: 1.0.3
-      '@lezer/lr':
-        specifier: 1.4.8
-        version: 1.4.8
-      '@lezer/markdown':
-        specifier: 1.6.3
-        version: 1.6.3
-      '@lezer/php':
-        specifier: 1.0.5
-        version: 1.0.5
-      '@lezer/python':
-        specifier: 1.1.18
-        version: 1.1.18
-      '@lezer/rust':
-        specifier: 1.0.2
-        version: 1.0.2
-      '@lezer/xml':
-        specifier: 1.0.6
-        version: 1.0.6
-      '@lezer/yaml':
-        specifier: 1.0.4
-        version: 1.0.4
-      lezer-elixir:
-        specifier: 1.1.3
-        version: 1.1.3
+      '@pierre/highlights':
+        specifier: 0.7.0
+        version: 0.7.0(patch_hash=706c80f548a332243a691786f5f06bc92c3cb18aacea328f2254772d88a8ac03)
     devDependencies:
       typescript:
         specifier: 5.9.3
@@ -4197,6 +4200,9 @@ packages:
   '@peculiar/webcrypto@1.7.2':
     resolution: {integrity: sha512-ktTSACRJ5WdpfjHjFT2EWJQQPacGv1cPCDfEbdmpAHOxdFiYqPe4lfnXGA3D8Dg9/0kHPYSvyRlgujIOVlTdvQ==}
     engines: {node: '>=14.18.0'}
+
+  '@pierre/highlights@0.7.0':
+    resolution: {integrity: sha512-ALiK8nPxIRwgJbQonY4xNxIpakVidT9WYsYZ55JQVlI9jGGdpWB/tvllzseU1TMQTxfmJhOT2UISFz2agL2fEw==}
 
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
@@ -15043,7 +15049,7 @@ snapshots:
       postcss: 8.5.30
       resolve-from: 5.0.0
     optionalDependencies:
-      expo: 57.0.30(471489b0a6dde502069acc028d86bd2d)
+      expo: 57.0.30(14e95bf78b5fe554630c0a1456a8b29a)
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -15238,14 +15244,14 @@ snapshots:
   '@expo/router-server@57.0.13(@expo/metro-runtime@57.0.17)(expo-constants@57.0.22)(expo-font@57.0.4)(expo-router@57.0.28)(expo-server@57.0.3)(expo@57.0.30)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react@19.2.3)':
     dependencies:
       debug: 4.4.3(supports-color@8.1.1)
-      expo: 57.0.30(471489b0a6dde502069acc028d86bd2d)
-      expo-constants: 57.0.22(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))
-      expo-font: 57.0.4(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
+      expo: 57.0.30(14e95bf78b5fe554630c0a1456a8b29a)
+      expo-constants: 57.0.22(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@18.3.28)(react@19.2.3))
+      expo-font: 57.0.4(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@18.3.28)(react@19.2.3))(react@19.2.3)
       expo-server: 57.0.3
       react: 19.2.3
     optionalDependencies:
-      '@expo/metro-runtime': 57.0.17(@expo/log-box@57.0.4)(expo@57.0.30)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@19.2.14)(react@19.2.3))(react@19.2.3)
-      expo-router: 57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(9858867f07cf16f891e4647c98104ec5)
+      '@expo/metro-runtime': 57.0.17(@expo/log-box@57.0.4)(expo@57.0.30)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@18.3.28)(react@19.2.3))(react@19.2.3)
+      expo-router: 57.0.28(patch_hash=3aabd0c8f271e9b985bff2e360e5caa5b8f16823a2ab12ed3f307ee810462077)(97ef01fb3f6bd57efebcf1884c66fd15)
       react-dom: 19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3)
     transitivePeerDependencies:
       - supports-color
@@ -16416,6 +16422,8 @@ snapshots:
       '@peculiar/utils': 2.0.3
       tslib: 2.8.1
       webcrypto-core: 1.9.2
+
+  '@pierre/highlights@0.7.0(patch_hash=706c80f548a332243a691786f5f06bc92c3cb18aacea328f2254772d88a8ac03)': {}
 
   '@pinojs/redact@0.4.0': {}
 
@@ -18767,7 +18775,7 @@ snapshots:
       sirv: 3.0.2
       tinyglobby: 0.2.17
       tinyrainbow: 3.1.0
-      vitest: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@22.19.21)(@vitest/browser-playwright@4.1.12)(@vitest/ui@4.1.12)(jsdom@20.0.3)(vite@7.3.3(@types/node@22.19.21)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.46.0)(tsx@4.21.0)(yaml@2.8.4))
+      vitest: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@22.20.5)(@vitest/browser-playwright@4.1.12)(@vitest/ui@4.1.12)(jsdom@20.0.3)(vite@7.3.3(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.30.1)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.1))
 
   '@vitest/utils@4.1.12':
     dependencies:
@@ -19342,7 +19350,7 @@ snapshots:
       react-refresh: 0.14.2
     optionalDependencies:
       '@babel/runtime': 7.29.7
-      expo: 57.0.30(471489b0a6dde502069acc028d86bd2d)
+      expo: 57.0.30(14e95bf78b5fe554630c0a1456a8b29a)
     transitivePeerDependencies:
       - '@babel/core'
       - supports-color
@@ -21375,7 +21383,7 @@ snapshots:
 
   expo-keep-awake@57.0.2(expo@57.0.30)(react@19.2.3):
     dependencies:
-      expo: 57.0.30(471489b0a6dde502069acc028d86bd2d)
+      expo: 57.0.30(14e95bf78b5fe554630c0a1456a8b29a)
       react: 19.2.3
 
   expo-linking@57.0.13(expo@57.0.30)(react-native@0.86.3(patch_hash=8271f19dab02bf48e0295f91fc641299bf6f19d81938da0dbccab92dca763de3)(@babel/core@7.29.17)(@react-native/metro-config@0.86.3(@babel/core@7.29.17))(@types/react@18.3.28)(react@19.2.3))(react@19.2.3):
@@ -24064,7 +24072,7 @@ snapshots:
 
   merge2@1.4.1: {}
 
-  mermaid@11.16.0(patch_hash=4b3828746120cef5217fab3174d51693798a0d408eee46c5f869c689934e7baa):
+  mermaid@11.16.0(patch_hash=8ca7c554c68e6c6aec5310aee83d20b144246c2255817dd99c8db24aba4ab82c):
     dependencies:
       '@braintree/sanitize-url': 7.1.2
       '@iconify/utils': 3.1.4

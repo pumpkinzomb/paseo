@@ -24,7 +24,7 @@ function UnsupportedNativeTerminal({ streamKey, onRendererReadyChange }: Termina
 
 export default function TerminalEmulator(props: TerminalEmulatorProps) {
   const rendererSelection = resolveTerminalRendererSelection({
-    supportsTerminalInputModeReplay: props.supportsTerminalInputModeReplay,
+    supportsTerminalInputModeReplay: props.supportsTerminalInputModeReplay ?? false,
   });
 
   if (rendererSelection === "update-host") {

@@ -3,6 +3,7 @@ import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
 import { QueryClient } from "@tanstack/react-query";
+import { emptyPluginContributions } from "@/plugins/empty-contributions";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Text, View } from "react-native";
@@ -96,6 +97,7 @@ function createPluginFilePanel(
     Component,
   };
   const plugin: InstalledPlugin = {
+    ...emptyPluginContributions(),
     id: "test-plugin",
     serverId: SERVER_ID,
     clientBundle: "",
@@ -109,27 +111,7 @@ function createPluginFilePanel(
       throw new Error("Subscriptions are not used here");
     },
     cleanup: noop,
-    settingsScreens: [],
-    surfaces: [],
-    sidebarViews: [],
-    sidebarItems: { header: [], footer: [] },
-    legacySidebarItems: [],
-    workspaceRowBadgeItems: [],
     filePanels: [contribution],
-    composerItems: [],
-    composerPillItems: [],
-    newWorkspaceItems: [],
-    workspacePanels: [],
-    actions: [],
-    keybindings: [],
-    commandCenterItems: [],
-    clientSlashCommands: [],
-    attachmentSources: [],
-    themes: [],
-    chatFooterItems: [],
-    timelineTransformers: [],
-    timelineRenderers: [],
-    notificationOpenHandlers: [],
   };
   return {
     id: "plugin:test-plugin/notes",

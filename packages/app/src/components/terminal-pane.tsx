@@ -1,6 +1,6 @@
 import { requestTerminalAutofocus } from "./terminal-autofocus";
 import { TerminalFind, type TerminalPaneFindHandle } from "@/terminal/find";
-import type { TerminalFindResult } from "@/terminal/runtime/terminal-emulator-runtime";
+import type { TerminalFindResult } from "@/components/terminal-emulator-contract";
 import type { TerminalCharacterWidths } from "@/terminal/character-widths";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useRetainedPanelActive } from "@/components/retained-panel";
@@ -85,7 +85,7 @@ import { resolveTerminalRestoreOptions } from "@/terminal/runtime/terminal-resto
 import { selectPresentedMobilePanel, usePanelStore } from "@/stores/panel-store";
 import { useBlockMobilePanelOpenGestures } from "@/mobile-panels/provider";
 import { useSessionStore } from "@/stores/session-store";
-import { toXtermTheme } from "@/utils/to-xterm-theme";
+
 import TerminalEmulator, { type TerminalEmulatorHandle } from "./terminal-emulator";
 import { TerminalFloatingCopyAction, TerminalPasteAction } from "./terminal-copy-paste-actions";
 import {
@@ -106,7 +106,7 @@ import { classifyForResolution, fetchDaemonResolution } from "@/assistant-file-l
 import type {
   TerminalLocalFileLinkSource,
   TerminalLocalFileLinkTarget,
-} from "@/terminal/local-links/terminal-local-link-provider";
+} from "@/components/terminal-emulator-contract";
 import type { OpenFileDisposition } from "@/workspace/file-open";
 import { shouldRouteWorkspaceUrlToProxiedBrowser } from "@/desktop/browser/proxy";
 import { openExternalUrl } from "@/utils/open-external-url";
@@ -283,7 +283,7 @@ export function TerminalPane({
   const isAppActivelyVisible = useAppActivelyVisible();
   const { theme } = useUnistyles();
   const { settings } = useAppSettings();
-  const xtermTheme = useMemo(() => toXtermTheme(theme.colors.terminal), [theme]);
+
   const {
     foreground: terminalForeground,
     background: terminalBackground,
@@ -1278,7 +1278,8 @@ export function TerminalPane({
             supportsTerminalInputModeReplay={supportsTerminalInputModeReplay}
             characterWidths={characterWidths}
             testId="terminal-surface"
-            xtermTheme={xtermTheme}
+            xtermTheme={theme.colors.terminal}
+            terminalTheme={theme.colors.terminal}
             scrollbackLines={settings.terminalScrollbackLines}
             fontFamily={terminalFontFamily}
             fontSize={settings.codeFontSize}

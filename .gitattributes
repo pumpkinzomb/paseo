@@ -1,2 +1,5 @@
 packages/app/gpui/package-lock.json linguist-generated
 packages/app/gpui/desktop/Cargo.lock linguist-generated
+
+# Unified diff context is indented by the patch format.
+patches-pnpm/*.patch whitespace=-space-before-tab

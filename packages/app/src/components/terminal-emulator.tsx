@@ -107,6 +107,7 @@ interface TerminalEmulatorProps {
   characterWidths: TerminalCharacterWidths;
   testId?: string;
   xtermTheme?: ITheme;
+  terminalTheme?: import("./terminal-emulator-contract").TerminalTheme;
   scrollbackLines: number;
   fontFamily?: string;
   fontSize?: number;

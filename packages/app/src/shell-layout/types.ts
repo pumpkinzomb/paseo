@@ -118,6 +118,10 @@ export interface ShellChromeCornersLayout {
 }
 
 /** Primitive 2 output: everything the shell needs to paint in one single commit. */
+export interface ContentArea {
+  readonly x: number;
+  readonly width: number;
+}
 export interface ShellLayout {
   readonly viewport: ViewportSnapshot;
   /** Viewport constraint (>= 600pt): sidebars can dock beside content. */

@@ -310,6 +310,7 @@ export const ar: TranslationResources = {
     },
     attachments: {
       addImage: "أضف صورة",
+      takePhoto: "التقاط صورة",
       pasteImage: "لصق صورة",
       addFile: "Upload file",
       addIssueOrPr: "أضف مشكلة أو PR",
@@ -349,6 +350,8 @@ export const ar: TranslationResources = {
       uploadFailed: "Failed to upload file",
       noClipboardImage: "لا توجد صورة في الحافظة الحالية. جرّب اللصق من لوحة المفاتيح.",
       pasteImageFailed: "تعذر لصق الصورة",
+      relayFileTooLarge:
+        "يتجاوز {{fileName}} حد الرفع عبر الترحيل البالغ {{size}}. استخدم اتصالاً مباشرًا أو Tailscale لرفع ملفات أكبر.",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
     },
     providerSwitch: {
@@ -2223,6 +2226,9 @@ export const ar: TranslationResources = {
     permissionTitle: "الإذن مطلوب",
     permissionMessage: "يرجى السماح بالوصول إلى مكتبة الصور الخاصة بك لإرفاق الصور.",
     errorTitle: "خطأ",
+    cameraPermissionMessage: "يرجى السماح بالوصول إلى الكاميرا لالتقاط صورة.",
+    openSettings: "فتح الإعدادات",
+    failedToCapture: "فشل في التقاط الصورة",
     failedToSelect: "فشل في تحديد الصورة",
     dialogTitle: "إرفاق الصور",
     dialogFilterName: "الصور",

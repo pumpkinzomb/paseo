@@ -1,5 +1,8 @@
 import { useCallback, useRef } from "react";
-import { Alert } from "react-native";
+import { confirmDialog } from "@/utils/confirm-dialog";
+import { capturePhoto } from "@/photo-capture";
+import { takePhotoOrOfferSettings } from "./take-photo";
+import { Alert, Linking } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { useTranslation } from "react-i18next";
 import { getDesktopHost, isElectronRuntime } from "@/desktop/host";
@@ -11,6 +14,7 @@ import {
 import { isWeb } from "@/constants/platform";
 
 interface UseImageAttachmentPickerResult {
+  takePhoto: () => Promise<PickedImageAttachmentInput[] | null>;
   pickImages: () => Promise<PickedImageAttachmentInput[] | null>;
 }
 
@@ -89,5 +93,24 @@ export function useImageAttachmentPicker(): UseImageAttachmentPickerResult {
     }
   }, [ensurePermission, t]);
 
-  return { pickImages };
+  const takePhoto = useCallback(async () => {
+    if (isPickingRef.current) return null;
+    isPickingRef.current = true;
+    try {
+      return await takePhotoOrOfferSettings({
+        capturePhoto,
+        confirmOpenSettings: () =>
+          confirmDialog({
+            title: t("imageAttachmentPicker.permissionTitle"),
+            message: t("imageAttachmentPicker.cameraPermissionMessage"),
+            confirmLabel: t("imageAttachmentPicker.openSettings"),
+            cancelLabel: t("common.actions.cancel"),
+          }),
+        openSettings: () => Linking.openSettings(),
+      });
+    } finally {
+      isPickingRef.current = false;
+    }
+  }, [t]);
+  return { pickImages, takePhoto };
 }

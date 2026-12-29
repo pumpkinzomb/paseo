@@ -999,6 +999,13 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     type: z.literal("user_message"),
     voiceCallId: z.string().optional(),
     source: z.string().optional(),
+    author: z
+      .object({
+        accountId: z.string(),
+        label: z.string(),
+        avatarRevision: z.string().nullable().optional(),
+      })
+      .optional(),
     avatarGesture: AvatarGestureAuditSchema.optional(),
     avatarAction: AvatarActionAuditSchema.optional(),
     confirmedPlainUserText: z.literal(true).optional(),

@@ -307,6 +307,7 @@ export const es: TranslationResources = {
     },
     attachments: {
       addImage: "Agregar imagen",
+      takePhoto: "Tomar foto",
       pasteImage: "Pegar imagen",
       addFile: "Upload file",
       addIssueOrPr: "Agregar problema oPR",
@@ -344,6 +345,8 @@ export const es: TranslationResources = {
       noClipboardImage:
         "No hay ninguna imagen en el portapapeles actual. Prueba a pegar desde el teclado.",
       pasteImageFailed: "No se pudo pegar la imagen",
+      relayFileTooLarge:
+        "{{fileName}} supera el límite de subida de {{size}} del relay. Usa una conexión directa o Tailscale para subir archivos más grandes.",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
     },
     providerSwitch: {
@@ -2221,6 +2224,9 @@ export const es: TranslationResources = {
     permissionTitle: "Permiso requerido",
     permissionMessage: "Permita el acceso a su biblioteca de fotos para adjuntar imágenes.",
     errorTitle: "Error",
+    cameraPermissionMessage: "Permita el acceso a la cámara para tomar una foto.",
+    openSettings: "Abrir Ajustes",
+    failedToCapture: "No se pudo tomar la foto",
     failedToSelect: "No se pudo seleccionar la imagen",
     dialogTitle: "Adjuntar imágenes",
     dialogFilterName: "Imágenes",

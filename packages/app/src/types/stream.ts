@@ -158,6 +158,7 @@ export function toDaemonUploadedImageAttachments(
 }
 
 export interface UserMessageItem {
+  author?: Extract<AgentTimelineItem, { type: "user_message" }>["author"];
   avatarGesture?: AvatarGestureAudit;
   avatarAction?: AvatarActionAudit;
   source?: string;
@@ -179,6 +180,7 @@ export interface UserMessageItem {
 }
 
 export interface UserMessageInput {
+  author?: Extract<AgentTimelineItem, { type: "user_message" }>["author"];
   avatarGesture?: AvatarGestureAudit;
   avatarAction?: AvatarActionAudit;
   source?: string;
@@ -205,6 +207,7 @@ export function createUserMessage(input: UserMessageInput): UserMessageItem {
     kind: "user_message",
     ...(input.leadReaction ? { leadReaction: input.leadReaction } : {}),
     ...(input.confirmedPlainUserText ? { confirmedPlainUserText: true } : {}),
+    ...(input.author ? { author: input.author } : {}),
     ...(input.avatarGesture ? { avatarGesture: input.avatarGesture } : {}),
     ...(input.avatarAction ? { avatarAction: input.avatarAction } : {}),
     ...(input.source ? { source: input.source } : {}),
@@ -363,6 +366,7 @@ function mergeUserPresentation(
     source: incoming.source ?? existing.source,
     leadReaction: incoming.leadReaction ?? existing.leadReaction,
     confirmedPlainUserText: incoming.confirmedPlainUserText ?? existing.confirmedPlainUserText,
+    author: incoming.author ?? existing.author,
     avatarGesture: incoming.avatarGesture ?? existing.avatarGesture,
     avatarAction: incoming.avatarAction ?? existing.avatarAction,
     voiceCallId: incoming.voiceCallId ?? existing.voiceCallId,
@@ -2323,6 +2327,7 @@ function buildCanonicalUserMessage(params: {
     source: item.source,
     confirmedPlainUserText: item.confirmedPlainUserText,
     leadReaction: item.leadReaction,
+    author: item.author,
     avatarGesture: item.avatarGesture,
     avatarAction: item.avatarAction,
     voiceCallId: item.voiceCallId,

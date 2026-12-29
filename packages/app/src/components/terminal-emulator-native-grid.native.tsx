@@ -11,7 +11,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import type { ITheme } from "@xterm/xterm";
+
 import {
   TerminalInputModeTracker,
   terminalInputModeStatesEqual,
@@ -75,11 +75,7 @@ import {
 
 const MIN_NATIVE_TERMINAL_ROWS = 1;
 const MIN_NATIVE_TERMINAL_COLS = 1;
-const DEFAULT_XTERM_THEME: ITheme = {
-  background: "#0b0b0b",
-  foreground: "#e6e6e6",
-  cursor: "#e6e6e6",
-};
+
 function initialNativeTerminalSize(): TerminalMeasuredSize {
   return { rows: MIN_NATIVE_TERMINAL_ROWS, cols: MIN_NATIVE_TERMINAL_COLS };
 }
@@ -88,7 +84,7 @@ function NativeTerminalEmulator({
   ref,
   streamKey,
   testId = "terminal-surface",
-  xtermTheme = DEFAULT_XTERM_THEME,
+  terminalTheme: xtermTheme,
   scrollbackLines,
   characterWidths,
   fontFamily,

@@ -366,6 +366,7 @@ export const en = {
     },
     attachments: {
       addImage: "Add image",
+      takePhoto: "Take photo",
       pasteImage: "Paste image",
       addFile: "Upload file",
       addIssueOrPr: "Add issue or PR",
@@ -402,6 +403,8 @@ export const en = {
       uploadFailed: "Failed to upload file",
       noClipboardImage: "No image in the current clipboard. Try pasting from your keyboard.",
       pasteImageFailed: "Failed to paste image",
+      relayFileTooLarge:
+        "{{fileName}} is over the {{size}} relay upload limit. Use a direct or Tailscale connection for larger uploads.",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
     },
     providerSwitch: {
@@ -2351,6 +2354,9 @@ export const en = {
     permissionTitle: "Permission required",
     permissionMessage: "Please allow access to your photo library to attach images.",
     errorTitle: "Error",
+    cameraPermissionMessage: "Please allow camera access to take a photo.",
+    openSettings: "Open Settings",
+    failedToCapture: "Failed to take photo",
     failedToSelect: "Failed to select image",
     dialogTitle: "Attach images",
     dialogFilterName: "Images",

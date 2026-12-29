@@ -309,6 +309,7 @@ export const ru: TranslationResources = {
     },
     attachments: {
       addImage: "Добавить изображение",
+      takePhoto: "Сделать фото",
       pasteImage: "Вставить изображение",
       addFile: "Загрузить файл",
       addIssueOrPr: "Добавить проблему или PR",
@@ -348,6 +349,8 @@ export const ru: TranslationResources = {
       noClipboardImage:
         "В текущем буфере обмена нет изображения. Попробуйте вставить его с клавиатуры.",
       pasteImageFailed: "Не удалось вставить изображение",
+      relayFileTooLarge:
+        "Файл {{fileName}} превышает лимит загрузки через relay ({{size}}). Для загрузки файлов большего размера используйте прямое подключение или Tailscale.",
       fileTooLarge: "Файл {{fileName}} слишком большой (максимальный размер: {{size}})",
     },
     providerSwitch: {
@@ -2234,6 +2237,9 @@ export const ru: TranslationResources = {
     permissionTitle: "Требуется разрешение",
     permissionMessage: "Разрешите доступ к медиатеке, чтобы прикреплять изображения.",
     errorTitle: "Ошибка",
+    cameraPermissionMessage: "Разрешите доступ к камере, чтобы сделать фото.",
+    openSettings: "Открыть настройки",
+    failedToCapture: "Не удалось сделать фото",
     failedToSelect: "Не удалось выбрать изображение",
     dialogTitle: "Прикрепить изображения",
     dialogFilterName: "Изображения",
