@@ -7,7 +7,8 @@ import { gotoWorkspace } from "./launcher";
 import { fillComposerDraft } from "./composer";
 import { createAgentTabFromMenu } from "./workspace-tabs";
 import {
-  openNewWorkspaceComposer,
+  openGlobalNewWorkspaceComposer,
+  selectNewWorkspaceProject,
   selectWorkspaceIsolation,
   loadSessionMessageReaders,
 } from "./new-workspace";
@@ -156,7 +157,8 @@ export async function createCreationScenario(page: Page) {
         await approveClientPluginsInUi(page, options.approvePlugins);
       }
       await waitForSidebarHydration(page);
-      await openNewWorkspaceComposer(page, project);
+      await openGlobalNewWorkspaceComposer(page);
+      await selectNewWorkspaceProject(page, project);
       await selectWorkspaceIsolation(page, isolation);
     },
     async openAgentDraft() {

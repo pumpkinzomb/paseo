@@ -228,12 +228,28 @@ async function waitForNextApprovalTarget(
 export async function approveClientPluginsInUi(
   page: Page,
   pluginIds: readonly string[],
+  options?: { declineExternalConnections?: boolean },
 ): Promise<void> {
   const remaining = [...pluginIds];
   let previousKey: string | null = null;
-  while (remaining.length > 0) {
+  let externalPending = options?.declineExternalConnections === true;
+  while (remaining.length > 0 || externalPending) {
     await expect(pluginApprovalSheet(page)).toBeVisible({ timeout: 30_000 });
     const target = await waitForNextApprovalTarget(page, previousKey);
+    if (externalPending && target.pluginText === "external-connections") {
+      previousKey = target.key;
+      await page
+        .getByRole("dialog")
+        .filter({
+          has: page
+            .getByTestId("plugin-execution-approval-plugin")
+            .filter({ hasText: /^external-connections$/ }),
+        })
+        .getByTestId("plugin-execution-approval-decline")
+        .click();
+      externalPending = false;
+      continue;
+    }
     const matchedIndex = remaining.findIndex((id) => target.pluginText.includes(id));
     if (matchedIndex === -1) {
       throw new Error(

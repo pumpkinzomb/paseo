@@ -7575,7 +7575,6 @@ describe("update_workspace MCP tool", () => {
       kind: "local_checkout",
       title: null,
       background: false,
-      parentWorkspaceId: null,
       metadata: {
         existing: "keep",
         issues: [

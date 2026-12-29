@@ -48,11 +48,15 @@ const mapCoverTheme = (theme: Theme) => ({
 });
 
 /** Native holds a lift request until the destination's `SwitchMountMarker` mounts. */
-const NATIVE_SWITCH_COVER: SwitchCoverSurface = {
+export const NATIVE_SWITCH_COVER: SwitchCoverSurface = {
   show: (id) => nativeSwitchCover.cover(id),
   requestLift: (id) => nativeSwitchCover.requestUncover(id, false),
   forceLift: (id) => nativeSwitchCover.requestUncover(id, true),
 };
+
+export function NativeSwitchDeck({ children }: { children: ReactNode }) {
+  return <SwitchCoverDeckView cover={NATIVE_SWITCH_COVER}>{children}</SwitchCoverDeckView>;
+}
 
 export function useSwitchCoverSurface(): SwitchCoverSurface {
   return NATIVE_SWITCH_COVER;

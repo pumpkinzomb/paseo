@@ -912,6 +912,39 @@ it("cancels an active gesture via snap on resign-active or animated cancel on fi
 });
 
 describe("mobile workspace switch", () => {
+  it("only lifts the current native cover on layout and releases cancelled or failed attempts", () => {
+    const calls: string[] = [];
+    const controller = createWorkspaceSwitch({
+      cover: {
+        show: (id) => calls.push("show" + id),
+        requestLift: (id) => calls.push("lift" + id),
+        forceLift: (id) => calls.push("cancel" + id),
+      },
+      present: () => {},
+      prepare: () => () => {},
+      exists: () => true,
+      navigate: () => {},
+    });
+    const workspace = { serverId: "local", workspaceId: "a" };
+    const open = (revision: number) => {
+      controller.begin(workspace, () => revision);
+      controller.settle({ target: "agent", revision });
+      return controller.getOpeningDestination("local", "a");
+    };
+    const old = open(1);
+    const next = open(2);
+    old?.laidOut();
+    next?.laidOut();
+    next?.laidOut();
+    controller.cancel();
+    open(3);
+    controller.cancel();
+    const failClose = (): number => {
+      throw new Error("failed");
+    };
+    expect(() => controller.begin(workspace, failClose)).toThrow("failed");
+    expect(calls).toEqual(["show1", "show2", "lift2", "show3", "cancel3", "show4", "cancel4"]);
+  });
   function scenario() {
     const events: string[] = [];
     const presentations: SwitchPresentation[] = [];

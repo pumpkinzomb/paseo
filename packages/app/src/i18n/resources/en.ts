@@ -4016,6 +4016,7 @@ export const en = {
         moveTabRight: "Move tab right",
         moveTabUp: "Move tab up",
         moveTabDown: "Move tab down",
+        toggleMaximizePane: "Toggle maximize pane",
         closePane: "Close pane",
         newTerminal: "New terminal",
         searchFiles: "Search files",

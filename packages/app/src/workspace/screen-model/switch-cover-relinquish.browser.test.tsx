@@ -12,7 +12,7 @@ import React, {
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { Pressable, Text, View } from "react-native";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { CoreActionsProvider } from "@/core-actions";
 import { ToastProvider } from "@/contexts/toast-context";
@@ -415,3 +415,6 @@ describe("WorkspaceScreenModel switch-cover relinquish", () => {
     await expect.poll(() => getComputedStyle(indicatorHost()).opacity).toBe("0");
   });
 });
+
+// Metro resolves the portrait asset via require(), which Vitest browser mode does not supply.
+vi.mock("@/avatar/assets.web", () => ({ sunnyAssets: { portrait: "portrait.png" } }));

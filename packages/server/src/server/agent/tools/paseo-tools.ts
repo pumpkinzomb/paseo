@@ -1373,12 +1373,25 @@ function createToolCatalog(
           .optional()
           .describe("Destination server ID from list_hosts; omit for this host."),
       };
+      const outputServerId = { serverId: z.string().optional() };
+      const originalOutput = config.outputSchema;
+      let outputSchema = originalOutput;
+      if (originalOutput instanceof z.ZodObject) {
+        outputSchema = originalOutput.extend(outputServerId);
+      } else if (originalOutput instanceof z.ZodType) {
+        throw new Error(
+          `Host tool "${name}" outputSchema must be a ZodRawShape or ZodObject to inject serverId`,
+        );
+      } else if (originalOutput !== undefined) {
+        outputSchema = { ...originalOutput, ...outputServerId };
+      }
       config = {
         ...config,
         inputSchema:
           original instanceof z.ZodObject
             ? original.extend(selector)
             : { ...(original as z.ZodRawShape), ...selector },
+        outputSchema,
       };
       // eslint-disable-next-line complexity -- Existing local/remote dispatch shares one response and cleanup path.
       handler = async ({ serverId, ...input }, context) => {
@@ -1670,6 +1683,7 @@ function createToolCatalog(
       permission: metadata.permission,
       inputSchema: config.inputSchema,
       outputSchema: config.outputSchema,
+      inlineImageOutput: config.inlineImageOutput,
       handler: async (input, context) => {
         await sessionAuthority.check(name, input);
         return handler(input, context);
@@ -2862,6 +2876,12 @@ function createToolCatalog(
       const controller = background ? new AbortController() : undefined;
       const signal = controller?.signal ?? context.signal;
       const write = parsed.write;
+      function commandOutput(result: unknown) {
+        const value = ensureValidJson(result);
+        if (!value || typeof value !== "object" || Array.isArray(value))
+          throw new Error("Expected a structured command result");
+        return value;
+      }
       const execute = (run: () => Promise<{ content: never[]; structuredContent: object }>) => {
         if (!controller) return withCommandProgress(context.notifyProgress, run);
         context.signal?.throwIfAborted();
@@ -2962,7 +2982,7 @@ function createToolCatalog(
               canManageSessions,
               signal,
             );
-            return { content: [], structuredContent: ensureValidJson(result) };
+            return { content: [], structuredContent: commandOutput(result) };
           }
           const { projectRegistry, workspaceRegistry } = options;
           if (!projectRegistry || !workspaceRegistry)
@@ -2992,7 +3012,7 @@ function createToolCatalog(
             canManageSessions,
             signal,
           );
-          return { content: [], structuredContent: ensureValidJson(result) };
+          return { content: [], structuredContent: commandOutput(result) };
         };
         return execute(runTarget);
       }
@@ -3047,7 +3067,7 @@ function createToolCatalog(
             );
           },
         });
-        return { content: [], structuredContent: ensureValidJson(result) };
+        return { content: [], structuredContent: commandOutput(result) };
       };
       return execute(runLocal);
     },
@@ -4746,7 +4766,16 @@ function createToolCatalog(
         },
       );
       if (result.status === "blocked")
-        return { content: [], structuredContent: ensureValidJson(result) };
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: result.warnings.map((w) => w.message).join("\n") || "Workspace archive blocked",
+            },
+          ],
+          structuredContent: ensureValidJson({ ...result, workspaceId, blocked: true }),
+        };
       return {
         content: [],
         structuredContent: ensureValidJson({

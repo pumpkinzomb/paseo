@@ -1,6 +1,7 @@
 import { createTempDir, removeTempDir } from "../test-utils/temp-dir.js";
 import path from "node:path";
-import { expect, test } from "vitest";
+import { registryRevision } from "./registry-revision.js";
+import { expect, test, vi } from "vitest";
 import { createTestLogger } from "../test-utils/test-logger.js";
 import { AgentStorage, parseStoredAgentRecord } from "./agent/agent-storage.js";
 import {
@@ -40,6 +41,11 @@ test("file-only rollback, upgrade, provider handover and an unavailable index pr
       "a",
     ]);
     expect(registryIndex.bySession("codex", "one", false)).toEqual(["a"]);
+    const agentRead = vi.spyOn(registryIndex, "readAgentRevision");
+    const warm = new AgentStorage(root, logger, { registryIndex });
+    expect((await warm.listByProviderSession("codex", "one")).map((r) => r.id)).toEqual(["a"]);
+    expect(agentRead.mock.results.some((result) => result.value?.id === "a")).toBe(true);
+    agentRead.mockRestore();
     const second = {
       ...first,
       provider: "claude",
@@ -72,6 +78,18 @@ test("file-only rollback, upgrade, provider handover and an unavailable index pr
         sql.get<{ workspace_id: string }>("SELECT workspace_id FROM neko_idx_workspaces"),
       )?.workspace_id,
     ).toBe("w");
+    const loadedWorkspace = new FileBackedWorkspaceRegistry(file, logger, { registryIndex });
+    await loadedWorkspace.initialize();
+    const revision = await registryRevision(file);
+    expect(revision).toBeTruthy();
+    expect(registryIndex.readWorkspaceRevision(revision!)).toMatchObject([
+      { workspaceId: "w", displayName: "Neko" },
+    ]);
+    const workspaceRead = vi.spyOn(registryIndex, "readWorkspaceRevision");
+    const warmWorkspace = new FileBackedWorkspaceRegistry(file, logger, { registryIndex });
+    expect((await warmWorkspace.listAll()).map((r) => r.workspaceId)).toEqual(["w"]);
+    expect(workspaceRead.mock.results[0]?.value).toHaveLength(1);
+    workspaceRead.mockRestore();
     db.close();
     const rollback = new AgentStorage(root, logger);
     expect((await rollback.listByProviderSession("claude", "two"))[0]?.id).toBe("a");

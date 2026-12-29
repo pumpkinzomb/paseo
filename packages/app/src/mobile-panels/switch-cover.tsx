@@ -16,6 +16,7 @@ import Animated, {
   useSharedValue,
   type SharedValue,
 } from "react-native-reanimated";
+import { NativeSwitchDeck, NATIVE_SWITCH_COVER } from "./switch-cover-surface";
 import { runOnUISync } from "react-native-worklets";
 import { useNavigationContainerRef } from "expo-router";
 import { StyleSheet } from "react-native-unistyles";
@@ -118,8 +119,14 @@ function createRuntime(
   },
 ): SwitchControllerRuntime {
   const controller = createWorkspaceSwitch({
+    cover: NATIVE_SWITCH_COVER,
     present(next) {
-      writeSwitchPresentation(maskVisible, indicatorVisible, next);
+      // Native owns the mask and delayed spinner. Keep the existing content wait state after layout.
+      writeSwitchPresentation(
+        maskVisible,
+        indicatorVisible,
+        NATIVE_SWITCH_COVER && next.mask ? { mask: false, indicator: false } : next,
+      );
     },
     prepare: overrides?.prepare ?? prepareHistory,
     exists:
@@ -378,7 +385,11 @@ export function WorkspaceSwitchDeck({ children }: { children: ReactNode }) {
   if (!runtime) {
     return <View style={rnStyles.deck}>{children}</View>;
   }
-  return <SwitchDeck runtime={runtime}>{children}</SwitchDeck>;
+  return (
+    <NativeSwitchDeck>
+      <SwitchDeck runtime={runtime}>{children}</SwitchDeck>
+    </NativeSwitchDeck>
+  );
 }
 
 function SwitchDeck({

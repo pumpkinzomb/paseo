@@ -154,6 +154,7 @@ import {
   type FirstContent,
   type SwitchDestination,
 } from "@/mobile-panels/switch-cover";
+import { SwitchMountMarker } from "@/mobile-panels/switch-cover-surface";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { useWorkspaceExplorerControls } from "@/screens/workspace/workspace-explorer-toggle";
 import {
@@ -3324,6 +3325,13 @@ function WorkspaceScreenContent({
         toast={toast}
       >
         {renderedWorkspaceScreen}
+        {workspaceSwitchDestination ? (
+          <SwitchMountMarker
+            key={workspaceSwitchDestination.id}
+            switchId={workspaceSwitchDestination.id}
+            liftOnMount={false}
+          />
+        ) : null}
       </WorkspaceMarkdownLinks>
     </PostUnarchiveOverlayShell>
   );

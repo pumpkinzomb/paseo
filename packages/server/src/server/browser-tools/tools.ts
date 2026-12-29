@@ -3,11 +3,41 @@ import { randomUUID } from "node:crypto";
 import { readPublicPage } from "./public-page.js";
 import { z } from "zod";
 import {
-  BrowserAutomationBrowserIdSchema,
   isAgentBrowserId,
+  BrowserAutomationBackResultSchema,
+  BrowserAutomationBrowserIdSchema,
+  BrowserAutomationClickResultSchema,
+  BrowserAutomationCloseTabResultSchema,
+  BrowserAutomationDialogEventSchema,
+  BrowserAutomationDragResultSchema,
+  BrowserAutomationEvaluateResultSchema,
+  BrowserAutomationFillResultSchema,
+  BrowserAutomationForwardResultSchema,
+  BrowserAutomationHoverResultSchema,
+  BrowserAutomationKeypressResultSchema,
+  BrowserAutomationLogsResultSchema,
+  BrowserAutomationNavigateResultSchema,
+  BrowserAutomationReloadResultSchema,
+  BrowserAutomationResizeResultSchema,
+  BrowserAutomationScreenshotResultSchema,
+  BrowserAutomationScrollResultSchema,
+  BrowserAutomationSelectResultSchema,
+  BrowserAutomationSnapshotResultSchema,
+  BrowserAutomationTypeResultSchema,
+  BrowserAutomationUploadResultSchema,
+  BrowserAutomationWaitResultSchema,
+  type BrowserAutomationCommandName,
 } from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import type { BrowserToolsBroker, BrowserToolsExecuteInput } from "./broker.js";
-import type { BrowserHostTarget, BrowserToolsResponsePayload } from "./errors.js";
+import {
+  BrowserHostTargetSchema,
+  BrowserToolsErrorSchema,
+  BrowserToolsListTabsResultSchema,
+  BrowserToolsNewTabResultSchema,
+  type BrowserHostTarget,
+  type BrowserToolsResponsePayload,
+  type BrowserToolsResult,
+} from "./errors.js";
 import type { BuiltInToolName } from "../agent/tools/tool-metadata.js";
 import type {
   PaseoToolConfig,
@@ -42,6 +72,128 @@ const WORKSPACE_CONTEXT_MESSAGE =
   "This browser tool needs a workspace. Start the agent from a Paseo workspace before calling browser_new_tab or browser_list_tabs.";
 const URL_WHITESPACE_PATTERN = /\s/;
 const NON_HTTP_EXPLICIT_SCHEME_PATTERN = /^(?!https?:\/\/)[a-z][a-z0-9+.-]*:\/\//i;
+
+// browserToolStructuredResult strips base64 pixels from structuredContent and emits them as an image content block.
+const BrowserToolsScreenshotResultSchema = BrowserAutomationScreenshotResultSchema.omit({
+  dataBase64: true,
+}).strict();
+
+type BrowserToolStructuredResult<C extends BrowserAutomationCommandName> = C extends "screenshot"
+  ? Omit<Extract<BrowserToolsResult, { command: "screenshot" }>, "dataBase64">
+  : Extract<BrowserToolsResult, { command: C }>;
+
+const BROWSER_TOOL_RESULT_SCHEMAS = {
+  list_tabs: BrowserToolsListTabsResultSchema,
+  new_tab: BrowserToolsNewTabResultSchema,
+  snapshot: BrowserAutomationSnapshotResultSchema,
+  click: BrowserAutomationClickResultSchema,
+  fill: BrowserAutomationFillResultSchema,
+  wait: BrowserAutomationWaitResultSchema,
+  type: BrowserAutomationTypeResultSchema,
+  keypress: BrowserAutomationKeypressResultSchema,
+  navigate: BrowserAutomationNavigateResultSchema,
+  back: BrowserAutomationBackResultSchema,
+  forward: BrowserAutomationForwardResultSchema,
+  reload: BrowserAutomationReloadResultSchema,
+  screenshot: BrowserToolsScreenshotResultSchema,
+  upload: BrowserAutomationUploadResultSchema,
+  select: BrowserAutomationSelectResultSchema,
+  hover: BrowserAutomationHoverResultSchema,
+  drag: BrowserAutomationDragResultSchema,
+  logs: BrowserAutomationLogsResultSchema,
+  evaluate: BrowserAutomationEvaluateResultSchema,
+  scroll: BrowserAutomationScrollResultSchema,
+  resize: BrowserAutomationResizeResultSchema,
+  close_tab: BrowserAutomationCloseTabResultSchema,
+} satisfies {
+  [C in BrowserAutomationCommandName]: z.ZodType<BrowserToolStructuredResult<C>>;
+};
+
+const BrowserToolContextSchema = z.object({
+  agentId: z.string().optional(),
+  cwd: z.string().optional(),
+  workspaceId: z.string().optional(),
+  browserId: z.string().optional(),
+});
+
+const BrowserToolFailureOutputSchema = z.object({
+  ok: z.literal(false),
+  error: BrowserToolsErrorSchema,
+  dialogs: z.array(BrowserAutomationDialogEventSchema).optional(),
+  context: BrowserToolContextSchema,
+});
+
+const BrowserScreenshotImageBlockSchema = z.object({
+  type: z.literal("image"),
+  data: z.string().min(1),
+  mimeType: z.literal("image/png"),
+});
+
+function createBrowserToolOutputSchema<C extends BrowserAutomationCommandName>(
+  command: C,
+  extraOkFields?: z.ZodRawShape,
+) {
+  return z.discriminatedUnion("ok", [
+    z.object({
+      ok: z.literal(true),
+      result: BROWSER_TOOL_RESULT_SCHEMAS[command],
+      dialogs: z.array(BrowserAutomationDialogEventSchema).optional(),
+      context: BrowserToolContextSchema,
+      ...extraOkFields,
+    }),
+    BrowserToolFailureOutputSchema,
+  ]);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function findInlineImageBlock(
+  content: ReadonlyArray<PaseoToolResult["content"][number]>,
+): z.output<typeof BrowserScreenshotImageBlockSchema> | null {
+  for (const block of content) {
+    const parsed = BrowserScreenshotImageBlockSchema.safeParse(block);
+    if (parsed.success) {
+      return parsed.data;
+    }
+  }
+  return null;
+}
+
+function projectBrowserScreenshotStructuredContent(input: {
+  readonly content: ReadonlyArray<PaseoToolResult["content"][number]>;
+  readonly structuredContent: unknown;
+}): unknown {
+  if (!isRecord(input.structuredContent) || input.structuredContent.ok !== true) {
+    return input.structuredContent;
+  }
+  const image = findInlineImageBlock(input.content);
+  if (!image) {
+    return input.structuredContent;
+  }
+  return {
+    ...input.structuredContent,
+    image,
+  };
+}
+
+const PublicPageSchema = z.object({
+  readId: z.string(),
+  engine: z.enum(["obscura", "chromium"]),
+  text: z.string(),
+  truncated: z.boolean(),
+});
+const ReadPageSchema = z.union([
+  BrowserToolFailureOutputSchema,
+  PublicPageSchema,
+  z.object({ readId: z.string(), shownBeside: z.boolean() }),
+]);
+const NewTabSchema = z.union([
+  createBrowserToolOutputSchema("new_tab"),
+  PublicPageSchema,
+  z.object({ ok: z.literal(false) }).strict(),
+]);
 
 function browserHttpUrlInput({ allowPreview = false } = {}) {
   return z
@@ -152,6 +304,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_list_hosts",
     {
+      outputSchema: { browserHosts: z.array(BrowserHostTargetSchema) },
       title: "List browser hosts",
       description:
         "List connected Paseo browser hosts, including hosts with no tabs. Use a browserHostId from this list to choose where browser_new_tab opens.",
@@ -170,6 +323,9 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_list_tabs",
     {
+      outputSchema: createBrowserToolOutputSchema("list_tabs", {
+        unavailableProfile: z.enum(["shared", "agent"]).optional(),
+      }),
       title: "List browser tabs",
       description:
         "List this agent's tabs and shared workspace tabs together by default. Use shownBeside=true to identify the selected right-panel tab. Profile and active do not indicate position. Reuse the matching browserId after a refresh before opening a duplicate. Browser IDs route subsequent commands automatically. To read page content or status on the selected tab, use browser_snapshot first.",
@@ -284,6 +440,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_read_page",
     {
+      outputSchema: ReadPageSchema,
       title: "Read public page",
       description:
         "Preferred for one-off public HTTP(S) research. Returns untrusted page text without a visible window. No credentials, local sites, login or shared tabs. To show an existing extract only when requested, omit url and pass readId plus showBeside=true. For interactions or screenshots pass this readId to browser_new_tab with purpose interactive. This loads the original URL afresh in hidden Chromium.",
@@ -328,6 +485,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_new_tab",
     {
+      outputSchema: NewTabSchema,
       title: "Create browser tab",
       description:
         "Open an isolated background tab by default for agent checks, tests and screenshots. For remote localhost, open the URL directly from the service workspace (SOCKS routes to that host). A SOCKS failure is a routing error, not proof of isolation. For an authenticated view reuse the matching authorized shared browserId via browser_list_tabs and browser_screenshot without reloading; never copy credentials. When asked to show ongoing work, reveal the exact existing browserId with browser_snapshot showBeside=true. For NEW user-requested browsing beside chat use purpose together. It opens the Chrome picker at the original site root for public HTTPS. Use profile shared only for an explicit embedded preview. For one-off public text use purpose research (no live tab). For an explicit external browser or Chrome request (외부 브라우저, 크롬), reuse the matching connected Chrome browserId or use profile chrome with the original HTTPS site. This launches the Chrome tab picker, not a logged-in tab. Let the user handle login, passkeys or repeated verification in Chrome and select the site with the extension. Never silently switch browsers. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
@@ -425,6 +583,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_snapshot",
     {
+      outputSchema: createBrowserToolOutputSchema("snapshot"),
       title: "Snapshot browser page",
       description:
         "Read page content or status first with this structured snapshot (visible text, headings, and controls). For the page beside this conversation, pass browserId='beside' directly without listing tabs. This read-only shortcut returns the actual browserId for subsequent tools. Otherwise use the selected browserId from browser_new_tab or browser_list_tabs. If the page is blank or expected content is missing, use browser_logs or browser_wait on that same tab, then take a fresh snapshot. Refs expire when the page changes; a text-only page may have no refs.",
@@ -455,6 +614,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_click",
     {
+      outputSchema: createBrowserToolOutputSchema("click"),
       title: "Click browser element",
       description:
         "Click an element in a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs; refs come from the latest browser_snapshot of the same tab and expire when the page changes.",
@@ -485,6 +645,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_fill",
     {
+      outputSchema: createBrowserToolOutputSchema("fill"),
       title: "Fill browser element",
       description:
         "Fill an input-like element in a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs; refs come from the latest browser_snapshot of the same tab and expire when the page changes.",
@@ -511,6 +672,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_wait",
     {
+      outputSchema: createBrowserToolOutputSchema("wait"),
       title: "Wait for browser condition",
       description:
         "Wait on the same browserId for one expected visible text or URL fragment (5s by default). To confirm rendered status, prefer the expected heading or text; after the wait, take a fresh browser_snapshot. A matching URL is not proof that content rendered.",
@@ -535,6 +697,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_type",
     {
+      outputSchema: createBrowserToolOutputSchema("type"),
       title: "Type into browser",
       description:
         "Type text into an element, or into the focused element when ref is omitted. Use browserId from browser_new_tab or browser_list_tabs; refs come from the latest browser_snapshot of the same tab and expire when the page changes.",
@@ -561,6 +724,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_keypress",
     {
+      outputSchema: createBrowserToolOutputSchema("keypress"),
       title: "Press browser key",
       description:
         "Dispatch a keypress to an element, or to the focused element when ref is omitted. Use browserId from browser_new_tab or browser_list_tabs; refs come from the latest browser_snapshot of the same tab and expire when the page changes.",
@@ -587,6 +751,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_navigate",
     {
+      outputSchema: createBrowserToolOutputSchema("navigate"),
       title: "Navigate browser",
       description:
         "Navigate a Paseo browser tab to an http(s) URL. The tab keeps its existing host and network profile. For localhost on a remote workspace, use browser_new_tab with the localhost URL from that workspace instead of navigating an existing public tab.",
@@ -632,6 +797,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       toolConfig.name,
       {
         title: toolConfig.title,
+        outputSchema: createBrowserToolOutputSchema(toolConfig.command),
         description: toolConfig.description,
         inputSchema: { browserId: BrowserAutomationBrowserIdSchema },
       },
@@ -651,6 +817,13 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_screenshot",
     {
+      outputSchema: createBrowserToolOutputSchema("screenshot"),
+      inlineImageOutput: {
+        outputSchema: createBrowserToolOutputSchema("screenshot", {
+          image: BrowserScreenshotImageBlockSchema,
+        }),
+        projectStructuredContent: projectBrowserScreenshotStructuredContent,
+      },
       title: "Capture browser screenshot",
       description:
         "Capture a PNG when the task requires visual evidence, such as charts, canvas, or layout, or explicitly requests a screenshot. For page text or status, use browser_snapshot first. If a status page is blank, check the same tab with browser_logs or a bounded browser_wait rather than repeating screenshots. Set fullPage to capture the full tab.",
@@ -675,6 +848,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_upload",
     {
+      outputSchema: createBrowserToolOutputSchema("upload"),
       title: "Upload files in browser",
       description:
         "Set workspace files on a file input in a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs; refs come from the latest browser_snapshot of the same tab and expire when the page changes.",
@@ -711,6 +885,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       toolConfig.name,
       {
         title: toolConfig.title,
+        outputSchema: createBrowserToolOutputSchema(toolConfig.command),
         description: toolConfig.description,
         inputSchema: { ref: BrowserRefInputSchema, browserId: BrowserAutomationBrowserIdSchema },
       },
@@ -731,6 +906,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_select",
     {
+      outputSchema: createBrowserToolOutputSchema("select"),
       title: "Select browser option",
       description:
         "Set a select element in a Paseo browser tab to a value. Use browserId from browser_new_tab or browser_list_tabs; refs come from the latest browser_snapshot of the same tab and expire when the page changes.",
@@ -757,6 +933,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_drag",
     {
+      outputSchema: createBrowserToolOutputSchema("drag"),
       title: "Drag browser element",
       description:
         "Drag one element onto another in a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs; refs come from the latest browser_snapshot of the same tab and expire when the page changes.",
@@ -783,6 +960,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_logs",
     {
+      outputSchema: createBrowserToolOutputSchema("logs"),
       title: "Read browser logs",
       description:
         "Diagnose blank or failed loads using recent console messages and network entries for the same browserId (50 entries by default). A successful HTTP response does not verify visible page content; after recovery, take a fresh browser_snapshot.",
@@ -807,6 +985,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_evaluate",
     {
+      outputSchema: createBrowserToolOutputSchema("evaluate"),
       title: "Evaluate browser JavaScript",
       description:
         "Evaluate a JavaScript function in a Paseo browser tab. Use browserId from browser_new_tab or browser_list_tabs; when ref is provided, refs come from the latest browser_snapshot and the resolved element is passed as the first argument.",
@@ -833,6 +1012,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_scroll",
     {
+      outputSchema: createBrowserToolOutputSchema("scroll"),
       title: "Scroll browser",
       description:
         "Scroll a Paseo browser tab by deltaX/deltaY CSS pixels. Use browserId from browser_new_tab or browser_list_tabs; optional ref comes from the latest browser_snapshot and centers the wheel input over that element.",
@@ -861,6 +1041,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_resize",
     {
+      outputSchema: createBrowserToolOutputSchema("resize"),
       title: "Resize browser viewport",
       description:
         "Resize a Paseo browser tab's resident webview viewport. Use browserId from browser_new_tab or browser_list_tabs.",
@@ -887,6 +1068,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
   options.registerTool(
     "browser_close_tab",
     {
+      outputSchema: createBrowserToolOutputSchema("close_tab"),
       title: "Close browser tab",
       description:
         "Close a Paseo browser tab, remove its resident webview, and unregister it from the browser automation host. Use browserId from browser_new_tab or browser_list_tabs.",

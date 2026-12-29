@@ -1,3 +1,4 @@
+import { registryRevision } from "./registry-revision.js";
 import type { RegistryIndex } from "./registry-index.js";
 import {
   WorkspaceLeadAssociationSchema,
@@ -740,11 +741,13 @@ export class FileBackedWorkspaceRegistry
   implements WorkspaceRegistry
 {
   private readonly registryIndex?: RegistryIndex;
+  private initialRevision?: string;
   private readonly archivedChildren = new Map<string, PersistedWorkspaceRecord[]>();
 
   protected override onIndexRebuilt(records: Iterable<PersistedWorkspaceRecord>): void {
     if (this.registryIndex) {
-      this.registryIndex.syncWorkspaces(records);
+      this.registryIndex.syncWorkspaces(records, this.initialRevision);
+      this.initialRevision = undefined;
       return;
     }
     this.archivedChildren.clear();
@@ -816,7 +819,15 @@ export class FileBackedWorkspaceRegistry
     });
   }
 
-  protected override readStoredRecords(): Promise<PersistedWorkspaceRecord[]> {
+  protected override async readStoredRecords(): Promise<PersistedWorkspaceRecord[]> {
+    this.initialRevision = this.registryIndex ? await registryRevision(this.filePath) : undefined;
+    if (this.initialRevision) {
+      const rows = this.registryIndex?.readWorkspaceRevision(this.initialRevision);
+      if (rows) {
+        const result = PersistedWorkspaceRecordSchema.array().safeParse(rows);
+        if (result.success) return result.data;
+      }
+    }
     return loadWorkspaceRecords({
       filePath: this.filePath,
       legacyFilePath: this.legacyFilePath,

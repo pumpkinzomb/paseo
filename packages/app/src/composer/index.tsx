@@ -592,6 +592,12 @@ function resolveMessageInputPassthroughAction(
   }
 }
 
+/** A message for the composer's error slot, with the way to clear it from whoever holds it. */
+export interface ComposerError {
+  message: string;
+  dismiss: () => void;
+}
+
 interface ComposerProps {
   agentId: string;
   serverId: string;
@@ -669,7 +675,7 @@ interface ComposerProps {
    */
   editingSession?: ComposerEditingSession;
   /** Caller-owned submission error rendered in the composer's shared error slot. */
-  error?: string | null;
+  error?: ComposerError | null;
 }
 
 const StableMessageInput = memo(MessageInput);
@@ -1055,12 +1061,10 @@ function ComposerContentImpl({
   }, [agentId, serverId]);
 
   const handleRetryFailedStartupSettings = useCallback(() => {
-    setSendError(null);
     void getHostRuntimeStore().recoverFailedStartupSettings(serverId, agentId, "retry");
   }, [agentId, serverId]);
 
   const handleDismissFailedStartupSettings = useCallback(() => {
-    setSendError(null);
     void getHostRuntimeStore().recoverFailedStartupSettings(serverId, agentId, "discard");
   }, [agentId, serverId]);
 
@@ -1192,6 +1196,8 @@ function ComposerContentImpl({
     return () => editingSession.setAttachmentTrayOccupied(false);
   }, [editingSession, trayOccupied]);
   const [sendError, setSendError] = useState<string | null>(null);
+  const dismissSendError = useCallback(() => setSendError(null), [setSendError]);
+
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
   const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
@@ -1546,16 +1552,14 @@ function ComposerContentImpl({
               );
             }
             if (stagedProviderSwitch) {
-              const settled = await settleCommittedProviderSwitch({
+              // A failure is kept as failed startup settings, which the error slot renders.
+              await settleCommittedProviderSwitch({
                 serverId,
                 agentId: targetAgentId,
                 sentDraft: stagedProviderSwitch,
                 committedProvider: agent?.provider ?? null,
                 client,
               });
-              if (!settled.applied) {
-                setSendError(settled.errorMessage);
-              }
             }
           },
           onProviderSwitchQueued: () => {
@@ -2490,12 +2494,24 @@ function ComposerContentImpl({
   // Focusing the composer on a touch screen raises the on-screen keyboard over the conversation.
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint && hasFinePointer;
   const submitLoadingPressHandler = isAgentRunning ? handleCancelAgent : undefined;
-  const displayError = externalError || sendError || failedStartupSettings?.errorMessage;
+  // The message and its buttons come from one source. A command error is shown first; dismissing
+  // it reveals any failed startup settings with their Retry and Dismiss.
+  const commandError = useMemo<ComposerError | null>(
+    () => externalError ?? (sendError ? { message: sendError, dismiss: dismissSendError } : null),
+    [dismissSendError, externalError, sendError],
+  );
+  const displayError = commandError?.message ?? failedStartupSettings?.errorMessage;
   const sendErrorNode = useMemo(
     () =>
       displayError ? (
-        <Alert variant="error" size="sm" description={displayError} testID="composer-error">
-          {failedStartupSettings ? (
+        <Alert
+          variant="error"
+          size="sm"
+          description={displayError}
+          onDismiss={commandError?.dismiss}
+          testID="composer-error"
+        >
+          {!commandError && failedStartupSettings ? (
             <>
               <Button
                 variant="secondary"
@@ -2518,6 +2534,7 @@ function ComposerContentImpl({
         </Alert>
       ) : null,
     [
+      commandError,
       displayError,
       failedStartupSettings,
       handleDismissFailedStartupSettings,

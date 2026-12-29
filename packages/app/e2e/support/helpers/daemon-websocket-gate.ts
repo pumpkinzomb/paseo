@@ -13,8 +13,12 @@ export interface DirectoryRequestStartCounts {
   total: DirectoryBootstrapCounts;
 }
 
-interface ClientRequest {
+export interface ClientRequest {
   type?: unknown;
+  requestId?: unknown;
+  query?: unknown;
+  workspaceId?: unknown;
+  filter?: { archivedOnly?: unknown };
   direction?: unknown;
   subscribe?: unknown;
   page?: { cursor?: unknown };
@@ -25,6 +29,15 @@ interface ClientRequest {
   messageId?: unknown;
   text?: unknown;
   activeTurnBehavior?: unknown;
+}
+
+export type ClientRequestRouteDecision = "answer" | "refuse" | "hold";
+
+interface ClientRequestRouteRule {
+  decide: (request: ClientRequest) => ClientRequestRouteDecision | null;
+  error: string;
+  held: Array<{ requestId: string | null; send: () => void }>;
+  heldWaiters: Set<() => void>;
 }
 
 interface ServerMessage {
@@ -308,6 +321,52 @@ export async function installDaemonWebSocketGate(page: Page, options: { port?: n
   let holdingTimelineAgentId: string | null = null;
   const heldTimelineResponses: Array<() => void> = [];
   const heldTimelineResponseWaiters = new Set<() => void>();
+  function rememberRequest(request: ClientRequest | null) {
+    if (typeof request?.type === "string") {
+      const requests = clientRequests.get(request.type) ?? [];
+      requests.push(request);
+      clientRequests.set(request.type, requests);
+    }
+  }
+  function routeRequest(
+    request: ClientRequest | null,
+    ws: WebSocketRoute,
+    server: WebSocketRoute,
+    frames: Array<string | Buffer>,
+  ) {
+    if (request) {
+      for (const rule of routes) {
+        const decision = rule.decide(request);
+        if (!decision || decision === "answer") continue;
+        if (decision === "hold") {
+          rule.held.push({
+            requestId: typeof request.requestId === "string" ? request.requestId : null,
+            send: () => sendWsFrames(server, frames),
+          });
+          for (const resolve of rule.heldWaiters) resolve();
+          rule.heldWaiters.clear();
+        } else {
+          sendWsFrames(ws, [
+            JSON.stringify({
+              type: "session",
+              message: {
+                type: "rpc_error",
+                payload: {
+                  requestId: request.requestId,
+                  requestType: request.type,
+                  error: rule.error,
+                  code: "transport",
+                },
+              },
+            }),
+          ]);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+  const routes: ClientRequestRouteRule[] = [];
   let heldClientRequestType: string | null = null;
   let heldClientRequest: { server: WebSocketRoute; frames: Array<string | Buffer> } | null = null;
   let resolveHeldClientRequest: (() => void) | null = null;
@@ -516,11 +575,8 @@ export async function installDaemonWebSocketGate(page: Page, options: { port?: n
       }
       const request = readClientRequest(text);
       recordClientRequest(request, clientRequestCounts, timelineRequestCounts, directoryStarts);
-      if (typeof request?.type === "string") {
-        const requests = clientRequests.get(request.type) ?? [];
-        requests.push(request);
-        clientRequests.set(request.type, requests);
-      }
+      rememberRequest(request);
+      if (routeRequest(request, ws, server, assembled.frames)) return;
       if (request?.type === heldClientRequestType) {
         heldClientRequest = { server, frames: assembled.frames };
         resolveHeldClientRequest?.();
@@ -600,6 +656,24 @@ export async function installDaemonWebSocketGate(page: Page, options: { port?: n
   };
 
   return {
+    routeClientRequests(decide: ClientRequestRouteRule["decide"], error: string) {
+      const rule: ClientRequestRouteRule = { decide, error, held: [], heldWaiters: new Set() };
+      routes.push(rule);
+      return {
+        remove() {
+          const index = routes.indexOf(rule);
+          if (index >= 0) routes.splice(index, 1);
+        },
+        release() {
+          for (const item of rule.held.splice(0)) item.send();
+        },
+        waitForHeldRequest() {
+          return rule.held.length
+            ? Promise.resolve()
+            : new Promise<void>((resolve) => rule.heldWaiters.add(resolve));
+        },
+      };
+    },
     waitForFileSubscription(path: string): Promise<void> {
       if (subscribedFilePaths.has(path)) return Promise.resolve();
       return new Promise((resolve) => fileSubscriptionWaiters.set(path, resolve));

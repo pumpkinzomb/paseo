@@ -1,3 +1,4 @@
+import { registryRevision } from "../registry-revision.js";
 import type { RegistryIndex } from "../registry-index.js";
 import { AccountPoolBindingSchema } from "./account-profile-router.js";
 import { LeadContextCheckpointSchema, type LeadContextCheckpoint } from "./lead-context.js";
@@ -1048,8 +1049,8 @@ export class AgentStorage {
     this.daemonExecutionKeysByAgentId.clear();
 
     try {
-      await this.scanDisk();
-      this.registryIndex?.reconcileAgents(this.cache);
+      const revisions = await this.scanDisk();
+      this.registryIndex?.reconcileAgents(this.cache, revisions);
       this.loaded = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
@@ -1061,7 +1062,7 @@ export class AgentStorage {
     }
   }
 
-  private async scanDisk(): Promise<void> {
+  private async scanDisk(): Promise<Map<string, string> | undefined> {
     let entries: Dirent[] = [];
     try {
       entries = await fs.readdir(this.baseDir, { withFileTypes: true });
@@ -1094,21 +1095,40 @@ export class AgentStorage {
     );
 
     const allFilePaths = [...rootRecordPaths, ...projectFileLists.flat()];
-    const loaded = await Promise.all(
-      allFilePaths.map(async (filePath) => {
-        const record = await this.readRecordFile(filePath);
-        return record ? { record, filePath } : null;
-      }),
-    );
-
-    for (const item of loaded) {
-      if (!item) continue;
-      const { record, filePath } = item;
-      this.cache.set(record.id, record);
-      this.indexOwner(record);
-      this.pathById.set(record.id, filePath);
-      this.addIndexedPath(record.id, filePath);
+    const revisions = new Map<string, string>();
+    // Keep reads bounded and commit in listing order, including legacy duplicate paths.
+    const batchSize = 64;
+    for (let start = 0; start < allFilePaths.length; start += batchSize) {
+      const batch = await Promise.all(
+        allFilePaths.slice(start, start + batchSize).map(async (filePath) => {
+          const revision = this.registryIndex ? await registryRevision(filePath) : undefined;
+          const cached = revision ? this.registryIndex?.readAgentRevision(revision) : undefined;
+          if (cached) {
+            try {
+              const record = parseStoredAgentRecord(JSON.parse(cached.record_json));
+              if (record.id === cached.id) return { record, filePath, revision };
+            } catch {
+              /* Old or malformed projections must not hide a valid file. */
+            }
+          }
+          const record = await this.readRecordFile(filePath);
+          return record ? { record, filePath, revision } : null;
+        }),
+      );
+      for (const item of batch) {
+        if (!item) continue;
+        const { record, filePath, revision } = item;
+        const previous = this.cache.get(record.id);
+        this.addIndexedPath(record.id, filePath);
+        if (previous && Date.parse(previous.updatedAt) > Date.parse(record.updatedAt)) continue;
+        this.cache.set(record.id, record);
+        this.indexOwner(record);
+        this.pathById.set(record.id, filePath);
+        if (revision) revisions.set(record.id, revision);
+        else revisions.delete(record.id);
+      }
     }
+    return revisions;
   }
 
   private async readRecordFile(filePath: string): Promise<StoredAgentRecord | null> {

@@ -120,7 +120,16 @@ CREATE INDEX IF NOT EXISTS neko_lookup_agents_history
 
 export const agentStorageSchema: SchemaModule = {
   name: "neko_idx_agents",
-  migrations: [{ up: (sql) => sql.exec(SCHEMA_V1) }, { up: (sql) => sql.exec(SCHEMA_V2) }],
+  migrations: [
+    { up: (sql) => sql.exec(SCHEMA_V1) },
+    { up: (sql) => sql.exec(SCHEMA_V2) },
+    {
+      up: (sql) =>
+        sql.exec(
+          "CREATE INDEX IF NOT EXISTS neko_agent_revision_id ON neko_idx_agent_storage_meta(value)",
+        ),
+    },
+  ],
 };
 
 const WORKSPACE_V1 = `
@@ -278,12 +287,55 @@ export class RegistryIndex {
       return;
     }
   }
-  reconcileAgents(records: ReadonlyMap<string, StoredAgentRecord>) {
+  readAgentRevision(revision: string) {
+    return this.attempt(() =>
+      this.db.read((sql) =>
+        sql.get<{ id: string; record_json: string }>(
+          "SELECT a.id,a.record_json FROM neko_idx_agent_storage_meta AS m JOIN neko_idx_agents AS a ON a.id=m.value WHERE m.key=?",
+          revision,
+        ),
+      ),
+    );
+  }
+
+  readWorkspaceRevision(revision: string) {
+    return this.attempt(() =>
+      this.db.read((sql) => {
+        const meta = sql.get<{ value: string }>(
+          "SELECT value FROM neko_idx_workspace_registry_meta WHERE key=?",
+          revision,
+        );
+        if (!meta) return undefined;
+        const rows = sql.all<{ record_json: string }>(
+          "SELECT w.record_json FROM neko_idx_workspaces w JOIN json_each(?) j ON w.workspace_id=j.value ORDER BY j.key",
+          meta.value,
+        );
+        if (rows.length !== JSON.parse(meta.value).length) return undefined;
+        return rows.map((row) => JSON.parse(row.record_json) as unknown);
+      }),
+    );
+  }
+
+  reconcileAgents(
+    records: ReadonlyMap<string, StoredAgentRecord>,
+    revisions?: ReadonlyMap<string, string>,
+  ) {
     this.attempt(() =>
       this.db.write((sql) => {
         for (const row of sql.all<{ id: string }>("SELECT id FROM neko_idx_agents"))
           if (!records.has(row.id)) sql.run("DELETE FROM neko_idx_agents WHERE id=?", row.id);
         for (const record of records.values()) this.writeAgent(sql, record);
+        const live = new Set(revisions?.values());
+        for (const row of sql.all<{ key: string }>("SELECT key FROM neko_idx_agent_storage_meta")) {
+          if (!live.has(row.key))
+            sql.run("DELETE FROM neko_idx_agent_storage_meta WHERE key=?", row.key);
+        }
+        for (const [id, key] of revisions ?? [])
+          sql.run(
+            "INSERT INTO neko_idx_agent_storage_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",
+            key,
+            id,
+          );
       }),
     );
     this.ready = this.healthy;
@@ -301,11 +353,17 @@ export class RegistryIndex {
     replaceProviderSessions(sql, record);
   }
   saveAgent(record: StoredAgentRecord) {
-    this.attempt(() => this.db.write((sql) => this.writeAgent(sql, record)));
+    this.attempt(() =>
+      this.db.write((sql) => {
+        sql.run("DELETE FROM neko_idx_agent_storage_meta WHERE value=?", record.id);
+        this.writeAgent(sql, record);
+      }),
+    );
   }
   removeAgent(id: string) {
     this.attempt(() =>
       this.db.write((sql) => {
+        sql.run("DELETE FROM neko_idx_agent_storage_meta WHERE value=?", id);
         sql.run("DELETE FROM neko_idx_agents WHERE id=?", id);
       }),
     );
@@ -338,7 +396,7 @@ export class RegistryIndex {
       ),
     );
   }
-  syncWorkspaces(rows: Iterable<PersistedWorkspaceRecord>) {
+  syncWorkspaces(rows: Iterable<PersistedWorkspaceRecord>, revision?: string) {
     this.attempt(() => {
       const next = new Map(Array.from(rows, (r) => [r.workspaceId, r] as const));
       this.db.write((sql) => {
@@ -353,6 +411,13 @@ export class RegistryIndex {
           (row) => this.prior?.get(row.workspaceId) !== row,
         );
         upsertRows(sql, changed);
+        sql.run("DELETE FROM neko_idx_workspace_registry_meta");
+        if (revision)
+          sql.run(
+            "INSERT INTO neko_idx_workspace_registry_meta(key,value) VALUES(?,?)",
+            revision,
+            JSON.stringify([...next.keys()]),
+          );
       });
       this.prior = next;
     });

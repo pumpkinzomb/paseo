@@ -71,6 +71,11 @@ const COVER_PRESENTATION: SwitchPresentation = { mask: true, indicator: true };
 const WAIT_PRESENTATION: SwitchPresentation = { mask: false, indicator: true };
 
 export function createWorkspaceSwitch(deps: {
+  cover?: {
+    show(id: number): void;
+    requestLift(id: number, laidOut: Promise<void>): void;
+    forceLift(id: number): void;
+  };
   present(state: SwitchPresentation): void;
   prepare(destination: ActiveWorkspaceSelection): () => void;
   exists(destination: ActiveWorkspaceSelection): boolean;
@@ -113,6 +118,7 @@ export function createWorkspaceSwitch(deps: {
     active = null;
     releaseLease(previous);
     if (options?.syncPresentation !== false) {
+      if (!previous.laidOut) deps.cover?.forceLift(previous.id);
       applyPresentation(IDLE_PRESENTATION);
     }
     // Only notify destination subscribers when an opening attempt ends. Beginning or cancelling
@@ -135,6 +141,7 @@ export function createWorkspaceSwitch(deps: {
         if (active !== attempt || attempt.stage !== "opening") return;
         if (attempt.laidOut) return;
         attempt.laidOut = true;
+        deps.cover?.requestLift(attempt.id, Promise.resolve());
         releaseLease(attempt);
         if (attempt.content.kind === "usable") {
           clearActive();
@@ -210,6 +217,7 @@ export function createWorkspaceSwitch(deps: {
       const id = ++nextId;
       applyPresentation(COVER_PRESENTATION);
       try {
+        deps.cover?.show(id);
         const revision = close();
         const release = deps.prepare(next);
         active = {
@@ -224,6 +232,7 @@ export function createWorkspaceSwitch(deps: {
         };
       } catch (error) {
         active = null;
+        deps.cover?.forceLift(id);
         applyPresentation(IDLE_PRESENTATION);
         throw error;
       }

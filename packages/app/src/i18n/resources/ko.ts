@@ -1770,7 +1770,7 @@ export const ko: TranslationResources = {
     },
     sections: {
       search: "검색",
-      schedules: "일정",
+      schedules: "예약",
       projects: "프로젝트",
       workspaces: "워크스페이스",
     },
@@ -3935,6 +3935,7 @@ export const ko: TranslationResources = {
         moveTabRight: "탭을 오른쪽으로 이동",
         moveTabUp: "탭을 위로 이동",
         moveTabDown: "탭을 아래로 이동",
+        toggleMaximizePane: "창 최대화 토글",
         closePane: "창 닫기",
         newTerminal: "새 터미널",
         searchFiles: "파일 검색",

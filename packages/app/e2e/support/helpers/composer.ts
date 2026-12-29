@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { createTempGitRepo } from "./workspace";
 import { connectSeedClient, type SeedDaemonClient } from "./seed-client";
@@ -23,7 +23,25 @@ function composerInput(page: Page) {
   return page.getByRole("textbox", { name: "Message agent..." }).first();
 }
 
-export function composerLocator(page: Page) {
+/** The agent composer's text box, found by its role and accessible name. */
+/** The error banner above the composer in the visible pane; retained panes keep theirs hidden. */
+export function composerError(page: Page): Locator {
+  return page.getByTestId("composer-error").filter({ visible: true });
+}
+
+/** The banner's close button, as opposed to a text "Dismiss" among its actions. */
+export function composerErrorDismissButton(page: Page): Locator {
+  return composerError(page)
+    .getByRole("button", { name: "Dismiss", exact: true })
+    .and(page.getByTestId("composer-error-dismiss"));
+}
+
+export async function dismissComposerError(page: Page): Promise<void> {
+  await composerErrorDismissButton(page).click();
+  await expect(composerError(page)).toHaveCount(0);
+}
+
+export function composerLocator(page: Page): Locator {
   return composerInput(page);
 }
 

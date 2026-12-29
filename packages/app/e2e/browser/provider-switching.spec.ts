@@ -13,12 +13,15 @@ import {
 } from "../support/helpers/agent-profiles";
 import { expectWorkspaceAgentConfiguration } from "../support/helpers/command-center-agent-controls";
 import {
+  composerError,
+  composerErrorDismissButton,
   expectComposerVisible,
   expectQueuedMessageButton,
   submitMessage,
   submitMessageWithButton,
 } from "../support/helpers/composer";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { copyPluginExample } from "../support/helpers/plugin-fixture";
@@ -281,7 +284,9 @@ test.describe.serial("Provider switching in chat", () => {
 
     try {
       await openAgentRoute(page, workspace);
-      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
+      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId], {
+        declineExternalConnections: true,
+      });
       await expectComposerVisible(page);
       await expectComposerMode(page, "Load test");
 
@@ -477,7 +482,9 @@ test.describe.serial("Provider switching in chat", () => {
 
     try {
       await openAgentRoute(page, workspace);
-      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
+      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId], {
+        declineExternalConnections: true,
+      });
       await expectComposerVisible(page);
 
       await submitMessage(page, runningPrompt);
@@ -531,7 +538,9 @@ test.describe.serial("Provider switching in chat", () => {
     try {
       await rememberDirectProviderOptions(page);
       await openAgentRoute(page, workspace);
-      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
+      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId], {
+        declineExternalConnections: true,
+      });
       await expectComposerVisible(page);
       await submitMessage(page, "Run a one-minute mock turn first.");
       await expectAgentReadyToInterrupt(page);
@@ -580,6 +589,70 @@ test.describe.serial("Provider switching in chat", () => {
     }
   });
 
+  test("a send error over failed startup settings dismisses back to their actions", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const gate = await installDaemonWebSocketGate(page);
+    const workspace = await seedMockAgentWorkspace({
+      repoPrefix: "provider-switch-failed-settings-",
+      title: "Provider switch failed settings",
+    });
+    const retry = page.getByTestId("retry-failed-startup-settings");
+
+    try {
+      await rememberDirectProviderOptions(page);
+      await openAgentRoute(page, workspace);
+      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId], {
+        declineExternalConnections: true,
+      });
+      await expectComposerVisible(page);
+      await stageDirectProviderDesktop(page);
+
+      // Edit a setting while the switching send is in flight, then refuse to apply the edit.
+      const refusedSettings = gate.routeClientRequests(
+        (request) => (request.type === "agent.config.apply.request" ? "refuse" : null),
+        "Settings refused for test",
+      );
+      const heldSend = gate.routeClientRequests(
+        (request) => (request.type === "agent.provider.switch.request" ? "hold" : null),
+        "",
+      );
+      await submitMessage(page, "Switch with edited settings.");
+      await heldSend.waitForHeldRequest();
+      await page
+        .getByRole("button", { name: /Concise responses/i })
+        .first()
+        .click();
+      heldSend.remove();
+      heldSend.release();
+
+      await expect(composerError(page)).toContainText("Settings refused for test");
+      await expect(retry).toBeVisible();
+      await expect(composerErrorDismissButton(page)).toHaveCount(0);
+
+      const refusedSend = gate.routeClientRequests(
+        (request) => (request.type === "send_agent_message_request" ? "refuse" : null),
+        "Send refused for test",
+      );
+      await submitMessage(page, "A follow-up the host refuses.");
+      await expect(composerError(page)).toContainText("Send refused for test");
+      await expect(retry).toHaveCount(0);
+      refusedSend.remove();
+
+      await composerErrorDismissButton(page).click();
+      await expect(composerError(page)).toContainText("Settings refused for test");
+
+      refusedSettings.remove();
+      await retry.click();
+      await expect(composerError(page)).toHaveCount(0);
+    } finally {
+      gate.restore();
+      await workspace.cleanup();
+    }
+  });
+
   test("switches providers cleanly on a compact viewport with zero horizontal overflow", async ({
     page,
   }) => {
@@ -598,7 +671,9 @@ test.describe.serial("Provider switching in chat", () => {
 
     try {
       await openAgentRoute(page, workspace);
-      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
+      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId], {
+        declineExternalConnections: true,
+      });
       await expectComposerVisible(page);
 
       await submitMessageWithButton(page, preSwitchPrompt);

@@ -1,3 +1,4 @@
+import { useActionHandler } from "@/actions";
 import {
   AdaptiveWorkspaceChrome,
   type WorkspaceCompactHeaderTabs,
@@ -207,6 +208,27 @@ export function SplitContainer({
       );
     },
     [workspaceKey],
+  );
+  const keyboardTogglePaneId = maximizedPaneId ?? layout.focusedPaneId;
+  useActionHandler(
+    "paseo/workspace.pane.maximize.toggle",
+    () => {
+      if (
+        !keyboardTogglePaneId ||
+        !mainRoot ||
+        !splitNodeContainsPane(mainRoot, keyboardTogglePaneId)
+      )
+        return { handled: false };
+      handleTogglePaneMaximized(keyboardTogglePaneId);
+    },
+    {
+      enabled: canTogglePane(
+        isWorkspaceFocused,
+        workspaceHasMultiplePanes,
+        Boolean(focusModeEnabled),
+        Boolean(compact),
+      ),
+    },
   );
   const splitRoot = useMemo(
     () =>
@@ -910,3 +932,7 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: 0,
   },
 }));
+
+function canTogglePane(focused: boolean, multiple: boolean, focusMode: boolean, compact: boolean) {
+  return focused && multiple && !focusMode && !compact;
+}

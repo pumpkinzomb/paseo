@@ -11,6 +11,10 @@ import Animated, {
 } from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 import { LoadingState } from "@/components/ui/loading-state";
+export const NATIVE_SWITCH_COVER: SwitchCover | undefined = undefined;
+export function NativeSwitchDeck({ children }: { children: ReactNode }) {
+  return children;
+}
 export interface SwitchCover {
   /** Cover for switch `id`. A cover that is already up stays up and keeps its spinner delay. */
   show(id: number): void;
