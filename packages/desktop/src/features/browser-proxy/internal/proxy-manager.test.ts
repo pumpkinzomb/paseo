@@ -173,6 +173,63 @@ describe("BrowserProxyManager", () => {
     }
   });
 
+  test.runIf(process.platform === "darwin")(
+    "same-user concurrent localhost connections pass the real macOS socket check",
+    async () => {
+      const wire = createEchoTunnelWire();
+      const manager = createBrowserProxyManager({
+        requestTicket: async () => "ticket",
+        openTunnelWire: async () => wire.wire,
+        getSessionForPartition: () => createFakeSession(),
+      });
+      managers.push(manager);
+      const ready = await manager.ensureHostProxy({
+        serverId: "mini",
+        target: "tcp://10.0.0.9:6767",
+      });
+      await manager.configureAgentProfile("mini", "paseo-agent-browser-" + "c".repeat(64));
+      const replies = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          socks5ConnectAndExchange(ready.socksPort!, "localhost", 8787, String(i)),
+        ),
+      );
+      expect(replies).toEqual(Array.from({ length: 8 }, (_, i) => "ECHO:" + i));
+    },
+    12000,
+  );
+
+  test("reconnects a dropped tunnel before reusing a hidden profile without needing a shared tab to load first", async () => {
+    const wires: Array<ReturnType<typeof createEchoTunnelWire>> = [];
+    const manager = createBrowserProxyManager({
+      verifySocketOwner: async () => true,
+      requestTicket: async () => "ticket",
+      openTunnelWire: async () => {
+        const next = createEchoTunnelWire();
+        wires.push(next);
+        return next.wire;
+      },
+      getSessionForPartition: () => createFakeSession(),
+    });
+    managers.push(manager);
+    const ready = await manager.ensureHostProxy({
+      serverId: "mini",
+      target: "tcp://10.0.0.9:6767",
+    });
+    const partition = "paseo-agent-browser-" + "c".repeat(64);
+    await manager.configureAgentProfile("mini", partition);
+    wires[0]!.drop();
+    expect(manager.getHostProxyStatus("mini")?.status).toBe("reconnecting");
+    await Promise.all([
+      manager.configureAgentProfile("mini", partition),
+      manager.configureAgentProfile("mini", partition),
+    ]);
+    expect(wires).toHaveLength(2);
+    expect(manager.getHostProxyStatus("mini")?.status).toBe("ready");
+    expect(await socks5ConnectAndExchange(ready.socksPort!, "localhost", 8787, "ok")).toBe(
+      "ECHO:ok",
+    );
+  });
+
   test("configures fixed-port SOCKS5 + session proxy, verifies resolveProxy, and keeps the same port across tunnel reconnect", async () => {
     const sessionsByPartition = new Map<string, ReturnType<typeof createFakeSession>>();
     const wires: Array<ReturnType<typeof createEchoTunnelWire>> = [];
@@ -424,7 +481,9 @@ describe("BrowserProxyManager", () => {
     }
     expect(manager.listKnownPartitions().sort()).toEqual([defaultPartition, workPartition].sort());
     const privatePartition = "paseo-agent-browser-" + "b".repeat(64);
-    await expect(manager.configureAgentProfile("unknown-host", privatePartition)).rejects.toThrow("not ready");
+    await expect(manager.configureAgentProfile("unknown-host", privatePartition)).rejects.toThrow(
+      "not ready",
+    );
     await Promise.all([
       manager.configureAgentProfile("remote-profiles", privatePartition),
       manager.configureAgentProfile("remote-profiles", privatePartition),

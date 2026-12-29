@@ -82,6 +82,37 @@ const BrowserProfileInput = z
     "agent is this agent's separate browser for independent work. shared is the existing workspace browser with its existing tabs and login. Agent tabs open in the background by default. Select shared only for a requested visible page or shared login.",
   );
 
+async function openExternalChrome(
+  options: RegisterBrowserToolsOptions,
+  url?: string,
+  browserHostId?: string,
+  previewAddress?: string,
+): Promise<PaseoToolResult> {
+  const site = url && URL.canParse(url) ? new URL(url) : null;
+  if (
+    previewAddress ||
+    !site ||
+    site.protocol !== "https:" ||
+    site.username ||
+    site.password ||
+    site.port
+  ) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: "Use the original public HTTPS site for Chrome, without credentials, authentication redirects, preview addresses or custom ports.",
+        },
+      ],
+      structuredContent: { ok: false },
+    };
+  }
+  return executeWorkspaceBrowserTool(options, {
+    ...(browserHostId ? { browserHostId } : {}),
+    profile: "shared",
+    command: { command: "new_tab", args: { chromeSite: site.origin + "/" } },
+  });
+}
 export function registerBrowserTools(options: RegisterBrowserToolsOptions): void {
   options.registerTool(
     "browser_list_hosts",
@@ -169,9 +200,14 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Create browser tab",
       description:
-        "Open an isolated background tab by default for agent checks, tests and screenshots. Pass profile: shared when the user wants to see the page beside the conversation or interact with a login. To show an existing tab on the right without reloading it, use browser_snapshot with showBeside: true and its browserId. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
+        "Open an isolated background tab by default for agent checks, tests and screenshots. For remote localhost, open the URL directly from the service workspace (SOCKS routes to that host). A SOCKS failure is a routing error, not proof of isolation. For an authenticated view reuse the matching authorized shared browserId via browser_list_tabs and browser_screenshot without reloading; never copy credentials. Use shared for requested right-panel previews. For an explicit external browser or Chrome request (외부 브라우저, 크롬), reuse the matching connected Chrome browserId or use profile chrome with the original HTTPS site. This launches the Chrome tab picker, not a logged-in tab. Let the user handle login, passkeys or repeated verification in Chrome and select the site with the extension. Never silently switch browsers. To show an existing tab on the right without reloading it, use browser_snapshot with showBeside: true and its browserId. Choose a browserHostId when multiple browser hosts can open tabs. When the user asks to see another connected host’s page beside this conversation, supply previewAddress instead of url. This opens a tab in the current conversation’s workspace; it does not move or share another Lead’s tab. Use the returned browserId for tab commands.",
       inputSchema: {
-        profile: BrowserProfileInput,
+        profile: z
+          .enum(["agent", "shared", "chrome"])
+          .optional()
+          .describe(
+            "agent: hidden checks (default), shared: right panel, chrome: explicitly requested external Google Chrome connection on the selected desktop.",
+          ),
         url: BrowserNewTabUrlInputSchema.optional().describe(
           "An HTTP(S) URL, or @host:port to show a linked host beside this conversation. Prefer previewAddress when available.",
         ),
@@ -193,6 +229,9 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
       },
     },
     async ({ url, browserHostId, profile, previewAddress }) => {
+      if (profile === "chrome") {
+        return openExternalChrome(options, url, browserHostId, previewAddress);
+      }
       const legacyPreview = url?.startsWith("@") ? url : undefined;
       const preview = previewAddress ?? legacyPreview;
       if ((previewAddress && url) || (preview && profile === "agent")) {
@@ -1052,6 +1091,10 @@ function summarizeBrowserSuccess(
       : " Right panel not selected.";
   }
   if (payload.result.command === "new_tab") {
+    if (payload.result.chromeStatus === "awaiting_tab")
+      return withDialogs(
+        `Chrome picker opened on ${payload.result.browserHost.label}. Awaiting user tab selection for browserId=${payload.result.browserId}. Have the user finish sign-in or verification and select the site via the Neko extension. Check browser_list_tabs (shared) for Chrome · Connected and snapshot this same ID before acting. Do not open another picker or repeat submissions.`,
+      );
     return withDialogs(
       `Created browser tab browserId=${payload.result.browserId} url=${payload.result.url} on ${payload.result.browserHost.label}. Use this browserId for tab-scoped browser tools.${placement}`,
     );

@@ -1029,9 +1029,21 @@ export function BrowserPane({
   } | null>(null);
   useEffect(() => {
     if (!chromeTab) return;
-    return getDesktopHost()?.browser?.onChromeStarted?.((id) => {
+    let current = true;
+    const unsubscribe = getDesktopHost()?.browser?.onChromeStarted?.((id) => {
       if (id === browserId) setMirror({ id, image: null });
     });
+    // The picker can open before the right pane mounts.
+    void chromeTab(browserId, "read")
+      .then((result) => {
+        if (current && result) setMirror({ id: browserId, ...result });
+        return undefined;
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+      unsubscribe?.();
+    };
   }, [browserId, chromeTab]);
   const chromeStatus = mirror?.controlled
     ? "workspace.browser.controls.chromeConnected"

@@ -389,8 +389,12 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
       ownerAllowed = false;
     }
 
-    if (!ownerAllowed || socket.destroyed || entry.disposed) {
-      deps.log?.warn("[browser-proxy] rejected unauthorized local SOCKS5 connection", {
+    if (entry.disposed || socket.destroyed) {
+      socket.destroy();
+      return;
+    }
+    if (!ownerAllowed) {
+      deps.log?.warn("[browser-proxy] could not verify local SOCKS5 socket owner", {
         serverId: entry.serverId,
         remoteAddress: socket.remoteAddress,
         clientPort,
@@ -417,6 +421,7 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
     try {
       mux = await ensureTunnelConnected(entry);
     } catch {
+      deps.log?.warn("[browser-proxy] tunnel connection failed", { serverId: entry.serverId });
       writeSocks5Reply(socket, Socks5ReplyCode.NetworkUnreachable);
       socket.end();
       return;
@@ -433,6 +438,11 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
     });
 
     if (!result.ok) {
+      deps.log?.warn("[browser-proxy] tunnel stream failed", {
+        serverId: entry.serverId,
+        reason: result.reason,
+        port: request.port,
+      });
       writeSocks5Reply(socket, socks5ReplyForTunnelCloseReason(result.reason));
       socket.end();
     }
@@ -506,21 +516,36 @@ export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): Browse
     return snapshotOf(entry);
   }
 
+  // A host can disconnect between renderer preparation and profile binding.
+  // Reconnect the existing authenticated route once, sharing concurrent attempts.
+  async function ensureAgentRoute(entry: HostProxyEntry, port: number): Promise<void> {
+    if (!entry.mux || entry.mux.isClosed()) await ensureTunnelConnected(entry);
+    if (
+      entry.disposed ||
+      entry.status !== "ready" ||
+      entry.socksPort !== port ||
+      !entry.mux ||
+      entry.mux.isClosed() ||
+      !hasBoundSession(entry)
+    )
+      throw new Error("Remote browser route disconnected");
+  }
+
   async function configureAgentProfile(serverId: string, partition: string): Promise<void> {
     if (!/^paseo-agent-browser-[a-f0-9]{64}$/.test(partition))
       throw new Error("Invalid isolated browser partition");
     const entry = entriesByServerId.get(serverId);
     const socksPort = entry?.socksPort;
-    if (!entry || entry.disposed || entry.status !== "ready" || !socksPort)
+    if (!entry || entry.disposed || !socksPort || !hasBoundSession(entry))
       throw new Error("Remote browser route is not ready");
+    await ensureAgentRoute(entry, socksPort);
     const previous = entry.agentProfileBinds.get(partition);
     if (previous) return previous;
     if (entry.agentProfileBinds.size >= 128)
       throw new Error("Host agent browser profile limit reached");
     const bind = (async () => {
       const profile = await configureSession(partition, socksPort, false);
-      if (entry.disposed || entry.status !== "ready" || entry.socksPort !== socksPort)
-        throw new Error("Remote browser route disconnected");
+      await ensureAgentRoute(entry, socksPort);
       proxiedSessions.add(profile);
     })();
     entry.agentProfileBinds.set(partition, bind);

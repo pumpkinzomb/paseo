@@ -316,7 +316,10 @@ async function handleBrowserAutomationRequest(params: {
 
   if (request.command.command === "new_tab") {
     try {
-      if (request.command.args.previewAddress && request.agentBrowserIsolation) {
+      if (
+        (request.command.args.previewAddress || request.command.args.chromeSite) &&
+        request.agentBrowserIsolation
+      ) {
         client.sendBrowserAutomationExecuteResponse({
           type: "browser.automation.execute.response",
           payload: browserAutomationFailure({
@@ -952,7 +955,21 @@ async function openSharedBrowserTabForRequest(params: {
     });
   }
   const routingServerId = preview?.serverId ?? serverId;
+  const chromeSite = command.args.chromeSite;
   const hostRouting = readHostBrowserRouting(routingServerId);
+  if (
+    chromeSite &&
+    (!browserHost?.chromeTab ||
+      !browserHost.executeAutomationCommand ||
+      hostRouting.kind !== "local")
+  ) {
+    return browserAutomationFailure({
+      requestId: request.requestId,
+      code: "browser_unsupported",
+      message:
+        "Choose a local Neko desktop with Chrome tab sharing. No fallback browser was opened.",
+    });
+  }
   let targetPartition: string | undefined;
   let routingMode: "host" | "local" | undefined;
   if (hostRouting.kind === "remote") {
@@ -977,7 +994,7 @@ async function openSharedBrowserTabForRequest(params: {
   });
   const layout = useWorkspaceLayoutStore.getState();
   const beside =
-    Boolean(preview || (request.agentId && command.args.url)) &&
+    Boolean(chromeSite || preview || (request.agentId && command.args.url)) &&
     layout.layoutMode === "split-panes";
   const explorerPaneId = beside ? layout.ensureExplorerSidebar(workspaceKey) : null;
   const target = { kind: "browser" as const, browserId };
@@ -1029,12 +1046,27 @@ async function openSharedBrowserTabForRequest(params: {
     }
   }
 
+  if (chromeSite) {
+    const started = await browserHost
+      ?.chromeTab?.(browserId, "start", "Chrome", chromeSite)
+      .catch(() => null);
+    if (!started) {
+      await discardBrowserTab(workspaceKey, tabId, browserId, browserHost);
+      return browserAutomationFailure({
+        requestId: request.requestId,
+        code: "browser_unsupported",
+        message:
+          "Chrome could not start. Check Google Chrome installation and use the original public HTTPS site, not a sign-in provider.",
+      });
+    }
+  }
   const shownBeside = beside && showBrowserBeside(workspaceKey, browserId);
   return {
     requestId: request.requestId,
     ok: true,
     result: {
       command: "new_tab",
+      ...(chromeSite ? { chromeStatus: "awaiting_tab" as const } : {}),
       shownBeside,
       browserId,
       workspaceId,

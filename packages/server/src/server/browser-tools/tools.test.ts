@@ -93,6 +93,26 @@ class BrowserToolHarness {
   }
 }
 
+test("external Chrome requests use a shared picker and send only the site origin", async () => {
+  const h = new BrowserToolHarness(undefined, "agent-1", true);
+  h.broker.setResponse(newTabPayload());
+  await h.execute("browser_new_tab", {
+    profile: "chrome",
+    url: "https://example.com/form?private=value#secret",
+  });
+  expect(h.broker.calls[0]?.command).toEqual({
+    command: "new_tab",
+    args: { chromeSite: "https://example.com/" },
+  });
+  expect(h.broker.calls[0]).not.toHaveProperty("agentBrowserIsolation");
+  for (const url of ["@mini:3000", "http://localhost", "https://user@example.org/"]) {
+    expect(
+      (await h.execute("browser_new_tab", { profile: "chrome", url })).structuredContent,
+    ).toMatchObject({ ok: false });
+  }
+  expect(h.broker.calls).toHaveLength(1);
+});
+
 test("explicit preview is dispatched from this Lead workspace without copying an isolated tab", async () => {
   const harness = new BrowserToolHarness(undefined, "agent-1", true);
   harness.broker.setResponse(newTabPayload());

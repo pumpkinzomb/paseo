@@ -813,6 +813,7 @@ ipcMain.handle(
       const root = connectionRoot(guest, savedSite);
       if (root === null) return null;
       await connectChromeTab(guest, root, target);
+      if (!event.sender.isDestroyed()) event.sender.send("neko:chrome-started", browserId);
     }
     const sharedTab = chromeShare(guest);
     if (!sharedTab) return null;

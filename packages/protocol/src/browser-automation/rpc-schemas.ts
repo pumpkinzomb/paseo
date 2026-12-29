@@ -83,9 +83,24 @@ export const BrowserAutomationNewTabCommandSchema = z.object({
   args: z
     .object({
       url: BrowserAutomationHttpUrlSchema.optional(),
+      chromeSite: z
+        .string()
+        .max(2048)
+        .refine((site) => {
+          try {
+            const url = new URL(site);
+            return url.protocol === "https:" && site === url.origin + "/";
+          } catch {
+            return false;
+          }
+        })
+        .optional(),
       previewAddress: z.string().trim().startsWith("@").max(2048).optional(),
     })
     .strict()
+    .refine(({ url, previewAddress, chromeSite }) => !chromeSite || (!url && !previewAddress), {
+      message: "Chrome requires a separate connection.",
+    })
     .refine(({ url, previewAddress }) => !(url && previewAddress), {
       message: "Use url or previewAddress, not both.",
     })
@@ -285,6 +300,7 @@ export const BrowserAutomationListTabsResultSchema = z.object({
 });
 
 export const BrowserAutomationNewTabResultSchema = z.object({
+  chromeStatus: z.literal("awaiting_tab").optional(),
   shownBeside: z.boolean().optional(),
   command: z.literal("new_tab"),
   browserId: BrowserAutomationBrowserIdSchema,

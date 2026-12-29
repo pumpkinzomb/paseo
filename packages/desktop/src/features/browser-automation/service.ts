@@ -347,6 +347,7 @@ function tabInfoFromContents(
 function tabTitle(contents: TabContents) {
   if (contents.chromeTab?.control)
     return "Chrome · Connected (snapshot, click, fill, type, screenshot)";
+  if (contents.chromeTab && !contents.chromeTab.frame()) return "Chrome · Waiting for tab";
   if (contents.chromeTab) return "Chrome · Shared tab (viewport screenshots only)";
   if (contents.loginActive?.()) return "Sign-in · Waiting for user";
   return contents.getTitle();

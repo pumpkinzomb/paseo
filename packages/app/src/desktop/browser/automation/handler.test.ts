@@ -524,6 +524,49 @@ describe("mountBrowserAutomationHandler", () => {
       expect(layout.getTabDestination(workspaceKey, tab.tabId)).toMatchObject({ host: "explorer" });
   });
 
+  test.each([true, false])(
+    "Chrome opens only the picker and rolls back failed starts (%s)",
+    async (available) => {
+      const h = new BrowserAutomationHandlerHarness();
+      const chromeTab = vi.fn(async () => (available ? { image: null } : null));
+      Object.assign(h.browser, { chromeTab });
+      h.mount({ serverId: "server-1" });
+      h.receive({
+        ...browserNewTabRequest(),
+        command: { command: "new_tab", args: { chromeSite: "https://example.org/" } },
+      });
+      await vi.waitFor(() => expect(h.client.sentResponses).toHaveLength(1));
+      expect(h.resident.ensuredWebviews[0]?.url).toBe("about:blank");
+      expect(chromeTab).toHaveBeenCalledWith(
+        expect.any(String),
+        "start",
+        "Chrome",
+        "https://example.org/",
+      );
+      expect(h.client.payloadAt(0)).toMatchObject(
+        available ? { ok: true, result: { chromeStatus: "awaiting_tab" } } : { ok: false },
+      );
+      expect(h.browser.unregisteredWorkspaceBrowsers).toHaveLength(available ? 0 : 1);
+      h.unmount();
+    },
+  );
+
+  test("Chrome never opens from an isolated request", async () => {
+    const h = new BrowserAutomationHandlerHarness();
+    const chromeTab = vi.fn();
+    Object.assign(h.browser, { chromeTab });
+    h.mount({ serverId: "server-1" });
+    h.receive({
+      ...browserNewTabRequest(),
+      agentBrowserIsolation: true,
+      command: { command: "new_tab", args: { chromeSite: "https://example.org/" } },
+    });
+    await vi.waitFor(() => expect(h.client.sentResponses).toHaveLength(1));
+    expect(h.client.payloadAt(0)).toMatchObject({ ok: false });
+    expect(chromeTab).not.toHaveBeenCalled();
+    expect(h.resident.ensuredWebviews).toHaveLength(0);
+    h.unmount();
+  });
   test("browser_new_tab creates a workspace browser tab without stealing focus", async () => {
     const browser = new BrowserAutomationHandlerHarness();
     const workspaceKey = buildWorkspaceTabPersistenceKey({
