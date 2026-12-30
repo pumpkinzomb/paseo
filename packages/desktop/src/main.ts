@@ -441,7 +441,7 @@ function installBrowserWindowOpenHandler(input: {
                 !getPaseoBrowserWebviewRegistry().canAutomate(mainWindow.webContents.id, id)
               )
                 return;
-              await connectChromeTab(sourceContents, root, target);
+              await connectChromeTab(mainWindow.webContents, sourceContents, root, target);
               if (!mainWindow.isDestroyed()) mainWindow.webContents.send("neko:chrome-started", id);
             },
           }
@@ -788,7 +788,10 @@ ipcMain.handle("neko:tab-browsers", (event) =>
 function validChromeLaunch(target: unknown, site: unknown) {
   return target === "Chrome" && typeof site === "string";
 }
+// Capture the initiating window, never the focused or most recently updated window.
+const pickerThemes = new WeakMap<Electron.WebContents, unknown>();
 async function connectChromeTab(
+  host: Electron.WebContents,
   guest: Electron.WebContents,
   site: string,
   target: unknown = "Chrome",
@@ -809,6 +812,7 @@ async function connectChromeTab(
       );
     },
     launchSite,
+    pickerThemes.get(host),
   );
   const tab = chromeShare(guest);
   if (tab && !tab.browserName && typeof target === "string") tab.browserName = target;
@@ -895,7 +899,7 @@ ipcMain.handle(
       if (action === "launch" && !validChromeLaunch(target, savedSite)) return null;
       const root = connectionRoot(guest, savedSite);
       if (root === null) return null;
-      await connectChromeTab(guest, root, target, action === "launch");
+      await connectChromeTab(event.sender, guest, root, target, action === "launch");
       if (!event.sender.isDestroyed()) event.sender.send("neko:chrome-started", browserId);
     }
     const sharedTab = chromeShare(guest);
@@ -1718,7 +1722,12 @@ async function bootstrap(): Promise<void> {
   });
   app.once("will-quit", disposeLocalUpdate);
   void bindLocalRendererUpdateSocket(rendererUpdate, fullUpdateDriver);
-  registerWindowManager({ mode: DESKTOP_WINDOW_CHROME_MODE });
+  registerWindowManager({
+    mode: DESKTOP_WINDOW_CHROME_MODE,
+    onPickerTheme(event, theme) {
+      if (isTrustedAppFrame(event)) pickerThemes.set(event.sender, theme);
+    },
+  });
   registerDialogHandlers();
   registerNotificationHandlers();
   registerMicrophonePermissionHandlers();

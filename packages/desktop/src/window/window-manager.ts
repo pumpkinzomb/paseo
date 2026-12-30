@@ -146,7 +146,10 @@ export function applyMacWindowControlsUpdate(input: {
   });
 }
 
-export function registerWindowManager(input: { mode: DesktopWindowChromeMode }): void {
+export function registerWindowManager(input: {
+  mode: DesktopWindowChromeMode;
+  onPickerTheme: (event: Electron.IpcMainInvokeEvent, theme: unknown) => void;
+}): void {
   ipcMain.handle("paseo:window:minimize", (event) => {
     BrowserWindow.fromWebContents(event.sender)?.minimize();
   });
@@ -200,6 +203,9 @@ export function registerWindowManager(input: { mode: DesktopWindowChromeMode }):
       return;
     }
 
+    if (update && typeof update === "object" && "pickerTheme" in update) {
+      input.onPickerTheme(event, update.pickerTheme);
+    }
     const nextUpdate = readWindowChromeUpdate(update);
     if (!nextUpdate) {
       return;

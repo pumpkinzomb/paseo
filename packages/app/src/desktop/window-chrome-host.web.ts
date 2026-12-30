@@ -232,6 +232,7 @@ export function createElectronWindowChromeHost(
         return;
       }
       const electronUpdate = {
+        ...(update.pickerTheme ? { pickerTheme: update.pickerTheme } : {}),
         ...(update.backgroundColor !== undefined
           ? { backgroundColor: update.backgroundColor }
           : {}),
@@ -240,6 +241,7 @@ export function createElectronWindowChromeHost(
           : {}),
       };
       if (
+        electronUpdate.pickerTheme === undefined &&
         electronUpdate.backgroundColor === undefined &&
         electronUpdate.trafficLightOffsetY === undefined
       ) {

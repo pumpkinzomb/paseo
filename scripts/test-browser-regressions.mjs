@@ -46,7 +46,7 @@ suite(
 check("Chrome panel", root, ["scripts/test-chrome-panel.mjs"]);
 suite(
   "app",
-  ["src/desktop/browser/"],
+  ["src/desktop/browser/", "src/desktop/window-chrome-host.test.ts"],
   [
     "automation/handler.test.ts",
     "pane/external-site.test.ts",
@@ -55,7 +55,9 @@ suite(
     "resident-webviews.browser.test.ts",
     "panel.browser.test.tsx",
     "proxy/internal/use-host-browser-proxy.test.ts",
-  ].map((file) => "src/desktop/browser/" + file),
+  ]
+    .map((file) => "src/desktop/browser/" + file)
+    .concat("src/desktop/window-chrome-host.test.ts"),
 );
 suite(
   "server",

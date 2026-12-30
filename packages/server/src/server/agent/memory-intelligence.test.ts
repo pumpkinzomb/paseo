@@ -373,6 +373,7 @@ test("evidence strength changes with corroboration and age; related notes preced
   const result = String(
     withOwnerMemory("검수", snapshot, "검수", undefined, undefined, undefined, insights),
   );
+  expect(result).toContain('"relatedTo":"타임라인 검수"');
   expect(result.indexOf("타임라인 영상")).toBeGreaterThan(0);
   expect(result.indexOf("타임라인 영상")).toBeLessThan(result.indexOf("외부 회의"));
   expect(result).not.toContain("오래된 기록");
@@ -1234,4 +1235,50 @@ test("explicit notebook links resolve aliases and backlinks inside the same note
     ["촬영"],
     [],
   ]);
+});
+
+test("short followups retrieve a distant correction via the latest task, not a new subject", async () => {
+  const { db, memory, accept, restart } = await fixture();
+  const old = "렌더 해상도 때문에 자막 위치는 아래로 옮기기로 결정했어";
+  const recent = "렌더 해상도 때문에 자막 위치는 위로 옮기기로 결정했어";
+  seedHistory(db, "a", 1, [old, recent, ...Array(18).fill("네"), "렌더 해상도 자막 검수 진행해줘"]);
+  await memory.recoverHistory(["a"], accept);
+  const store = restart();
+  const turn = await store.recallTurn({
+    agentId: "a",
+    ids: ["a"],
+    query: "응 계속해줘",
+    pressure: false,
+  });
+  expect(turn?.query).toContain("렌더 해상도");
+  const recall = await store.recallExperience(turn!.query, ["a"], turn!.snapshot);
+  expect(recall).toMatchObject({ text: recent, relatedHistory: [{ text: old }] });
+  const next = await store.recallTurn({
+    agentId: "a",
+    ids: ["a"],
+    query: "응 제주 여행 계획도 짜줘",
+    pressure: false,
+  });
+  expect(next?.query).toBe("응 제주 여행 계획도 짜줘");
+  expect(await store.recallExperience(next!.query, ["a"], next!.snapshot)).toBeUndefined();
+});
+
+test("a short correction stays in the shortlist even when long earlier decisions dominate lexical results", async () => {
+  const { experience, relatedEpisodes } = await import("./memory-recovery.js");
+  const source = Array.from(
+    { length: 8 },
+    (_, i) =>
+      experience({
+        agentId: "a",
+        messageId: String(i),
+        at: i + 1,
+        text:
+          i === 7
+            ? "렌더 해상도 기준은 최신 화면에 맞추기로 결정했어"
+            : "렌더 해상도 자막 위치 화면 기준은 아래로 결정했어",
+      })!,
+  );
+  expect(
+    relatedEpisodes("렌더 해상도 자막 위치 화면", [...source, ...source]).map((x) => x.messageId),
+  ).toEqual(["7", "6", "5", "4", "3", "2"]);
 });

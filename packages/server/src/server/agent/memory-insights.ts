@@ -55,7 +55,7 @@ export function notebookInsights(
     const links = new Set(
       Array.from(
         note.text.matchAll(/\[\[([^[\]#|\n]+)(?:#[^[\]|\n]*)?(?:\|[^[\]\n]*)?\]\]/gu),
-        (m) => m[1]!.trim().normalize("NFC"),
+        (m) => m[1]!.trim().normalize("NFKC").toLowerCase(),
       ),
     );
     return { note, refs, last, independent, heading, anchors, links };
@@ -70,8 +70,8 @@ export function notebookInsights(
         return {
           key: other.note.key,
           weight:
-            (links.has(other.note.key.normalize("NFC")) ||
-            other.links.has(note.key.normalize("NFC"))
+            (links.has(other.note.key.normalize("NFKC").toLowerCase()) ||
+            other.links.has(note.key.normalize("NFKC").toLowerCase())
               ? 10000
               : 0) +
             (sameSource ? 5 : 0) +

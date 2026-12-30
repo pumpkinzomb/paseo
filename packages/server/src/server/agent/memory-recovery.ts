@@ -161,10 +161,19 @@ export function experience(item: { text: string; agentId: string; messageId: str
 }
 export function relatedEpisodes(query: string, episodes: Episode[]) {
   const keys = new Set(anchors(query));
-  return episodes
+  // Keep an independent recency candidate. A corrective follow-up can be
+  // shorter than the original decision, even when both match the subject.
+  const candidates = episodes
     .map((item) => ({ item, score: item.terms.filter((t) => keys.has(t)).length }))
-    .filter((x) => x.score >= 2)
-    .sort((a, b) => b.score - a.score || b.item.at - a.item.at)
-    .slice(0, 4)
-    .map((x) => x.item);
+    .filter((x) => x.score >= 2);
+  const latest = candidates.toSorted((a, b) => b.item.at - a.item.at)[0];
+  if (!latest) return [];
+  const ranked = candidates.sort((a, b) => b.score - a.score || b.item.at - a.item.at);
+  const unique = new Map<string, Episode>();
+  for (const { item } of [latest, ...ranked]) {
+    const key = JSON.stringify([item.agentId, item.messageId]);
+    if (!unique.has(key)) unique.set(key, item);
+    if (unique.size === 6) break;
+  }
+  return [...unique.values()];
 }

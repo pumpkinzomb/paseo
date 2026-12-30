@@ -97,3 +97,29 @@ function savedWork({ checkpoint, sessionId }: WorkRecall, rows: Rows, after: num
       }
     : undefined;
 }
+
+// Expand only referential prompts. A new subject after compaction must still
+// search for itself. The derived query is local and never replaces user input.
+export function continuationQuery(query: string, work?: ReturnType<typeof workRecall>) {
+  if (!work || query.length > 80) return query;
+  const stripped = query
+    .trim()
+    .replace(/[.!?,。！？\s]+/gu, " ")
+    .trim();
+  if (
+    !/^(?:(?:응|네|그래|좋아|오케이|그럼|이제|일단|아까|그거|그것|그걸|이거|이어서|이전|계속|마저|다음|단계|진행|해줘|해봐|하자|해|해줄래|부탁해|좀|부터|도|을|를|[1-9]번)\s*)+$|^(?:(?:yes|ok|please|continue|resume|go ahead|carry on|next|step|with that|it|do it)\s*)+$/iu.test(
+      stripped,
+    )
+  )
+    return query;
+  const anchor = work.requests.find(
+    (text) =>
+      text !== query &&
+      text.length >= 6 &&
+      !/^(?:응 |그럼 |일단 )?(?:계속|마저|진행|이어서)(?: 진행)?(?:해줘|하자| 해줘)?[.! ]*$/u.test(
+        text,
+      ),
+  );
+  const topic = anchor ?? work.saved?.nextStep;
+  return topic ? query + "\n" + topic : query;
+}

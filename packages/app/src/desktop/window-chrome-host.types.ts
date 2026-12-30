@@ -1,4 +1,7 @@
-import type { DesktopWindowChromeMode } from "@/desktop/host";
+import type {
+  DesktopWindowChromeMode,
+  DesktopWindowChromeUpdate as BridgeUpdate,
+} from "@/desktop/host";
 
 export interface DesktopWindowChromeSnapshot {
   mode: DesktopWindowChromeMode | null;
@@ -6,10 +9,8 @@ export interface DesktopWindowChromeSnapshot {
   isMaximized: boolean;
 }
 
-export interface DesktopWindowChromeUpdate {
-  backgroundColor?: string;
+export interface DesktopWindowChromeUpdate extends BridgeUpdate {
   appearance?: "light" | "dark" | "system";
-  trafficLightOffsetY?: number;
 }
 
 export interface DesktopWindowChromeHost {

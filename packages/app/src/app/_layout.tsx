@@ -697,7 +697,17 @@ function DesktopWindowControlsSync() {
   const { settings, isLoading } = useAppSettings();
   const { selected: selectedPluginTheme } = useContributedThemes();
   const { theme } = useUnistyles();
-  const surface0 = theme.colors.surface0;
+  const {
+    surface0,
+    surface1,
+    border,
+    foreground,
+    foregroundMuted,
+    accent,
+    accentBright,
+    accentForeground,
+  } = theme.colors;
+  const scheme = theme.colorScheme;
   const appearance = resolveWindowChromeAppearance({
     theme: settings.theme,
     hasContributedTheme: selectedPluginTheme !== null,
@@ -709,13 +719,37 @@ function DesktopWindowControlsSync() {
     void desktopWindowChromeHost
       .updateChrome({
         backgroundColor: surface0,
+        // Use the resolved palette, not the native window's "system" preference.
+        pickerTheme: {
+          scheme,
+          surface0,
+          surface1,
+          border,
+          foreground,
+          foregroundMuted,
+          accent,
+          accentBright,
+          accentForeground,
+        },
         appearance,
         trafficLightOffsetY: -4,
       })
       .catch((error) => {
         console.warn("[DesktopWindow] Failed to update window controls overlay", error);
       });
-  }, [appearance, isLoading, surface0]);
+  }, [
+    appearance,
+    isLoading,
+    scheme,
+    surface0,
+    surface1,
+    border,
+    foreground,
+    foregroundMuted,
+    accent,
+    accentBright,
+    accentForeground,
+  ]);
 
   return null;
 }

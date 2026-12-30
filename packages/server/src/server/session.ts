@@ -16648,15 +16648,26 @@ export class Session {
             );
             if (!scoped) return prepared;
             const plain = !msg.images?.length && !msg.attachments?.length && !msg.sessionMode;
+            const memory = await scoped.store
+              .recallTurn({
+                query: msg.text,
+                ids: scoped.ids,
+                agentId: destinationAgentId,
+                pressure: scoped.pressure,
+                checkpoint: scoped.checkpoint,
+                sessionId: scoped.sessionId,
+              })
+              .catch(() => {
+                this.sessionLogger.warn("Could not read personal memory; continuing without it");
+                return null;
+              });
+            if (!memory) return prepared;
             const references =
               scoped.shared && plain
-                ? this.recallLeadReferences(scoped.store, msg.text, source).catch(() => undefined)
+                ? this.recallLeadReferences(scoped.store, memory.query, source).catch(
+                    () => undefined,
+                  )
                 : undefined;
-            const memory = await scoped.store.recall(msg.text).catch(() => {
-              this.sessionLogger.warn("Could not read personal memory; continuing without it");
-              return null;
-            });
-            if (!memory) return prepared;
             const name = scoped.shared
               ? await this.personalCoordinatorName(destinationAgentId).catch(() => undefined)
               : undefined;
@@ -16673,22 +16684,9 @@ export class Session {
             const linked = await references;
             const episode = plain
               ? await scoped.store
-                  .recallExperience(msg.text, scoped.ids, memory.snapshot)
+                  .recallExperience(memory.query, scoped.ids, memory.snapshot)
                   .catch(() => undefined)
               : undefined;
-            const work = await scoped.store
-              .recallWork(
-                {
-                  query: msg.text,
-                  ids: scoped.ids,
-                  agentId: destinationAgentId,
-                  pressure: scoped.pressure,
-                  checkpoint: scoped.checkpoint,
-                  sessionId: scoped.sessionId,
-                },
-                memory.snapshot,
-              )
-              .catch(() => undefined);
             const coaching = await this.coordinatorHabits(scoped, memory.snapshot);
             const latest = await scoped.store.read().catch(() => null);
             if (latest?.revision !== memory.snapshot.revision) return prepared;
@@ -16696,7 +16694,7 @@ export class Session {
               ? withOwnerMemory(
                   prepared,
                   memory.snapshot,
-                  msg.text,
+                  memory.query,
                   name,
                   memory.similarities,
                   synthesis,
@@ -16704,7 +16702,7 @@ export class Session {
                   linked?.hits,
                   episode,
                   coaching,
-                  work,
+                  memory.work,
                 )
               : prepared;
           },

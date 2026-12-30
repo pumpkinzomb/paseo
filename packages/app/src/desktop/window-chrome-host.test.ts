@@ -145,7 +145,19 @@ describe("window-chrome-host", () => {
     await host.toggleMaximize();
     await host.close();
     await host.setFullscreen(false);
+    const pickerTheme = {
+      scheme: "dark" as const,
+      surface0: "#161820",
+      surface1: "#1c1e27",
+      border: "#373941",
+      foreground: "#fafafa",
+      foregroundMuted: "#9a9db0",
+      accent: "#3b6fcf",
+      accentBright: "#7eaaeb",
+      accentForeground: "#ffffff",
+    };
     await host.updateChrome({
+      pickerTheme,
       backgroundColor: "#181B1A",
       appearance: "dark",
       trafficLightOffsetY: -4,
@@ -157,7 +169,7 @@ describe("window-chrome-host", () => {
       { method: "setFullscreen", arg: false },
       {
         method: "updateChrome",
-        arg: { backgroundColor: "#181B1A", trafficLightOffsetY: -4 },
+        arg: { backgroundColor: "#181B1A", trafficLightOffsetY: -4, pickerTheme },
       },
     ]);
 

@@ -107,6 +107,17 @@ export interface DesktopMenuBridge {
 }
 
 export interface DesktopWindowChromeUpdate {
+  pickerTheme?: {
+    scheme: "light" | "dark";
+    surface0: string;
+    surface1: string;
+    border: string;
+    foreground: string;
+    foregroundMuted: string;
+    accent: string;
+    accentBright: string;
+    accentForeground: string;
+  };
   backgroundColor?: string;
   trafficLightOffsetY?: number;
 }

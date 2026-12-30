@@ -2,6 +2,44 @@ import { expect, it, vi } from "vitest";
 import { Script } from "node:vm";
 import { automationChromeShare, chromeShare, startChromeShare } from "./chrome-share.js";
 
+it("uses the requesting palette without exposing CSS, navigation data or the pairing key", async () => {
+  const guest = {};
+  let address = "";
+  await startChromeShare(
+    guest,
+    "https://example.org/private?secret=token",
+    false,
+    async (url) => {
+      address = url;
+    },
+    false,
+    {
+      scheme: "dark",
+      surface0: "#161820",
+      surface1: "#1c1e27",
+      accent: "#3b6fcf",
+      accentBright: "#7eaaeb",
+      accentForeground: "#3b6fcf",
+      border: "#fff;</style><script>injected()</script>",
+    },
+  );
+  try {
+    const url = new URL(address);
+    expect(url.search).toBe("");
+    expect(url.pathname).toBe("/");
+    const response = await fetch(url.origin);
+    expect(response.headers.get("content-security-policy")).toContain("style-src 'nonce-");
+    const html = await response.text();
+    expect(html).toContain("color-scheme:dark;--bg:#161820;--surface:#1c1e27");
+    expect(html).toContain("--accent:#3b6fcf;--ink:#ffffff");
+    expect(html).toContain("--focus:#7eaaeb");
+    expect(html).not.toMatch(/prefers-color-scheme|injected|secret|#20744a/i);
+    expect(html).not.toContain(url.hash.slice(1));
+  } finally {
+    chromeShare(guest)?.stop();
+  }
+});
+
 it("binds one Chrome picker to one guest, strips login parameters and forgets the frame on stop", async () => {
   const guest = {};
   let address = "";
@@ -23,6 +61,10 @@ it("binds one Chrome picker to one guest, strips login parameters and forgets th
       html.split("<script nonce=")[1]!.split('">')[1]!.split("</script>")[0]!,
     );
     expect(script).toBeDefined();
+    expect(html).toContain('<html lang="ko">');
+    expect(html).toContain("<details><summary>Chrome 확장 프로그램 설치 안내");
+    expect(html).toContain('id="view" aria-describedby="viewInfo status" disabled');
+    expect(html).toContain('id="control" aria-describedby="controlInfo status" hidden');
     expect(html).toContain("chromeMediaSourceId:data.stream,maxFrameRate:5");
     expect(html).toContain("frameRate:{max:2}");
     expect(html).toContain("if(canvas.width!==width)");
@@ -476,7 +518,9 @@ it("sends only changed pixels and recovers a dropped transfer with a fresh frame
       control: {},
       msg: {},
       stop: vi.fn(),
-      labels: [],
+      copy: { stop: "Stop sharing" },
+      showSession: vi.fn(),
+      status: vi.fn(),
       ended: false,
       setTimeout: (cb: () => void) => {
         track.muted = false;
