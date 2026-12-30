@@ -10,7 +10,11 @@ import {
 } from "d3-force";
 
 type Note = OwnerMemorySnapshot["entries"][number];
-type Node = SimulationNodeDatum & { note: Note; missing: string[]; degree: number };
+type Node = Omit<SimulationNodeDatum, "fx" | "fy"> & {
+  note: Note;
+  missing: string[];
+  degree: number;
+};
 interface Edge {
   source: Node;
   target: Node;
@@ -20,6 +24,7 @@ const normalize = (key: string) => key.trim().normalize("NFKC").toLowerCase();
 export function buildMemoryMap(
   entries: Note[],
   insights: Array<{ key: string; related: string[] }> = [],
+  settle = true,
 ) {
   const nodes: Node[] = entries.map((note) => ({ note, degree: 0, missing: [] }));
   const lookup = new Map(nodes.map((n) => [normalize(n.note.key), n]));
@@ -49,14 +54,15 @@ export function buildMemoryMap(
   }
   const links = Array.from(edges.values());
   // Bounded notebook (64). Settle once, without keeping an animation timer alive.
-  forceSimulation(nodes)
-    .stop()
-    .force("x", forceX(0).strength(0.07))
-    .force("y", forceY(0).strength(0.1))
-    .force("charge", forceManyBody().strength(-280))
-    .force("link", forceLink<Node, Edge>(links).distance(68).strength(0.6))
-    .force("spacing", forceCollide(28))
-    .tick(110);
+  if (settle)
+    forceSimulation(nodes)
+      .stop()
+      .force("x", forceX(0).strength(0.07))
+      .force("y", forceY(0).strength(0.1))
+      .force("charge", forceManyBody().strength(-280))
+      .force("link", forceLink<Node, Edge>(links).distance(68).strength(0.6))
+      .force("spacing", forceCollide(28))
+      .tick(110);
   return { nodes, links };
 }
 

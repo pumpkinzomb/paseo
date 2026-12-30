@@ -45,6 +45,7 @@ suite(
 );
 check("Chrome panel", root, ["scripts/test-chrome-panel.mjs"]);
 const memoryViews = [
+  "src/components/sidebar/memory-network.browser.test.ts",
   "src/components/sidebar/memory-map.test.ts",
   "src/components/sidebar/sidebar-lead-identity.browser.test.tsx",
 ];

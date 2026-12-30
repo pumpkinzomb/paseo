@@ -306,6 +306,7 @@ export default defineConfig({
       "react/compiler-runtime",
       "react",
       "d3-force",
+      "force-graph",
       "expo-router/react-navigation",
       "@testing-library/react",
       "zustand/traditional",

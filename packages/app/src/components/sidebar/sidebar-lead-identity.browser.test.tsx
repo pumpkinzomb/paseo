@@ -476,9 +476,12 @@ it("opens the notebook map, follows a link and edits the selected memory without
   render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
   fireEvent.click(screen.getByText("leadIdentity.memory.title"));
   fireEvent.click(await screen.findByTestId("memory-map-toggle"));
+  await waitFor(() =>
+    expect(screen.getByTestId("memory-canvas").querySelector("canvas")).toBeTruthy(),
+  );
   fireEvent.click(await screen.findByTestId("memory-point-0"));
   fireEvent.click(screen.getByText(/━\s+two/));
-  expect(screen.getByText(/leadIdentity.history.missing/)).toBeTruthy();
+  expect(screen.getByText(/leadIdentity.history.missing.*gone/)).toBeTruthy();
   fireEvent.click(screen.getByTestId("memory-map-edit"));
   expect(screen.getByDisplayValue("[[gone]]")).toBeTruthy();
   expect(state.memory.mock.calls.every(([op]) => op.kind === "read")).toBe(true);
