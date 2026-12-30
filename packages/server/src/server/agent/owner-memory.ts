@@ -2,6 +2,9 @@ import { continuationQuery, workRecall, type WorkRecall } from "./work-memory.js
 import { PatternIndex, candidates as patternCandidates, readEpisodes } from "./memory-patterns.js";
 import {
   episodeSchema,
+  receiptSchema,
+  RECOVERY_VERSION,
+  type Receipt,
   experience,
   relatedEpisodes,
   recoverySchema,
@@ -233,6 +236,7 @@ const CandidateStateSchema = z
     topics: topicWindow.optional(),
     recentEpisodes: z.array(episodeSchema).max(128).optional(),
     recovery: recoverySchema.optional(),
+    legacyReceipts: z.array(receiptSchema).max(472).optional(),
     reviewedSources: z.array(z.string()).max(96).optional(),
     outstanding: z.array(synthesisWork).max(12).optional(),
     offeredThrough: z.number().optional(),
@@ -256,6 +260,22 @@ const CandidateStateSchema = z
   .strict();
 type CandidateState = z.infer<typeof CandidateStateSchema>;
 
+// Before v3, context decoration could drop the confirmation flag even
+// though native owner capture had already recorded the exact message digest.
+function legacyReceipts(state: CandidateState, after: number) {
+  const refs = new Map<string, Receipt>();
+  for (const ref of [
+    ...(state.recovery?.episodes ?? []),
+    ...(state.recentEpisodes ?? []),
+    ...(state.references ?? []),
+    ...(state.outstanding ?? []).flatMap((item) => item.refs),
+  ]) {
+    const parsed = receiptSchema.safeParse(ref);
+    if (parsed.success && parsed.data.at > after)
+      refs.set(JSON.stringify([ref.agentId, ref.messageId]), parsed.data);
+  }
+  return [...refs.values()];
+}
 export function isPersonalMemoryLead(
   home: string,
   agent: { cwd: string; labels: Record<string, string>; owner?: unknown } | null | undefined,
@@ -588,10 +608,16 @@ export class OwnerMemory {
         const snapshot = await this.read();
         if (!snapshot.enabled || !active()) return false;
         const after = await this.recoveryBoundary(snapshot);
+        catalog.setReceipts(state.legacyReceipts ?? [], after);
         const progress =
-          state.recovery?.after === after && state.recovery.extractionVersion === 2
+          state.recovery?.after === after && state.recovery.extractionVersion === RECOVERY_VERSION
             ? state.recovery
-            : initialRecovery(after);
+            : {
+                ...initialRecovery(after),
+                ...(state.recovery?.after === after && state.recovery.patterns
+                  ? { patterns: state.recovery.patterns }
+                  : {}),
+              };
         const current = () => active() && snapshot.enabled;
         const status = this.scanHistory(progress, ids, catalog);
         if (status === "idle" && state.recovery === progress) return false;
@@ -742,6 +768,7 @@ export class OwnerMemory {
   ) {
     const snapshot = await this.read();
     const after = await this.recoveryBoundary(snapshot);
+    if (snapshot.enabled && !this.candidateState) await this.withCandidates(async () => undefined);
     const review =
       reviewHistory && snapshot.enabled && this.catalog
         ? historyReview(
@@ -807,6 +834,13 @@ export class OwnerMemory {
             raw === null
               ? { evidence: [], lastReviewAt: 0 }
               : CandidateStateSchema.parse(JSON.parse(raw));
+          const snapshot = await this.read();
+          const after = await this.recoveryBoundary(snapshot);
+          this.candidateState.legacyReceipts ??= legacyReceipts(this.candidateState, after);
+          this.catalog?.setReceipts(
+            snapshot.enabled ? this.candidateState.legacyReceipts : [],
+            after,
+          );
           this.engine.resumeAfter(this.candidateState.offeredThrough ?? 0);
           if (this.candidateState.references?.length) {
             for (const item of this.catalog?.admittedExcerpts(this.candidateState.references) ?? [])
@@ -839,6 +873,7 @@ export class OwnerMemory {
 
   async recallWork(input: WorkRecall, snapshot: OwnerMemorySnapshot) {
     if (!snapshot.enabled || !this.catalog) return;
+    if (!this.candidateState) await this.withCandidates(async () => undefined);
     return workRecall(this.catalog, input, await this.recoveryBoundary(snapshot));
   }
   async recallExperience(query: string, ids: string[], snapshot: OwnerMemorySnapshot) {
@@ -1014,6 +1049,8 @@ export class OwnerMemory {
       state.lastOffer = undefined;
       state.offeredThrough = undefined;
       state.recovery = undefined;
+      state.legacyReceipts = [];
+      this.catalog?.setReceipts([], 0);
       state.recentEpisodes = undefined;
       const retained =
         key === undefined

@@ -13,6 +13,11 @@ export const episodeSchema = reference.extend({
   terms: z.array(z.string()).max(12),
 });
 export type Episode = z.infer<typeof episodeSchema>;
+export const RECOVERY_VERSION = 3;
+export const receiptSchema = reference.extend({
+  originalDigest: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type Receipt = z.infer<typeof receiptSchema>;
 export const recoverySchema = z.object({
   extractionVersion: z.number().optional(),
   topicRows: topicWindow.optional(),
@@ -45,7 +50,7 @@ export type Recovery = z.infer<typeof recoverySchema>;
 export type Extract = (text: string) => (Pick<Signal, "text" | "variant"> & { key: string })[];
 export function initialRecovery(after: number): Recovery {
   return {
-    extractionVersion: 2,
+    extractionVersion: RECOVERY_VERSION,
     after,
     examined: 0,
     eligible: 0,

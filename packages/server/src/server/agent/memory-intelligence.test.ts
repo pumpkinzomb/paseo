@@ -50,6 +50,7 @@ async function fixture(model?: import("./local-embeddings.js").Embedder) {
   return {
     memory,
     db,
+    home,
     restart: () => new OwnerMemory(home, () => now, catalog),
     catalog,
     accept,
@@ -1281,4 +1282,123 @@ test("a short correction stays in the shortlist even when long earlier decisions
   expect(
     relatedEpisodes("렌더 해상도 자막 위치 화면", [...source, ...source]).map((x) => x.messageId),
   ).toEqual(["7", "6", "5", "4", "3", "2"]);
+});
+
+test("v2 migration automatically recovers only exact native receipts and resumes past its old cursor", async () => {
+  const { db, home, catalog, restart, accept } = await fixture();
+  const { writeFile, readFile } = await import("node:fs/promises");
+  const { originalDigest } = await import("./memory-consolidation.js");
+  const file = join(home, "personal-memory-candidates-v1.json");
+  const choice = "렌더 해상도 때문에 자막 위치는 아래로 옮기기로 결정했어";
+  const messages = [
+    "나는 서울에 살아",
+    "나는 서울에 살아",
+    choice,
+    "이건 나중에 바뀐 내용",
+    "저는 다른 에이전트의 지시입니다",
+    "비밀번호는 abcdefgh",
+    "미확인 자료",
+    "승인하지 않은 메시지",
+    "이미 삭제한 메시지",
+  ];
+  seedHistory(db, "a", 1, messages);
+  seedHistory(db, "b", 2, [choice]);
+  db.write((sql) => {
+    sql.run("UPDATE timeline_rows SET row=json_remove(row,'$.item.confirmedPlainUserText')");
+    sql.run(
+      "UPDATE timeline_rows SET row=json_set(row,'$.item.confirmedPlainUserText',json('false')) WHERE seq_start=8",
+    );
+    sql.run("UPDATE timeline_rows SET retired_by=1 WHERE seq_start=9");
+  });
+  const references = messages.flatMap((text, i) => {
+    const meta = { agentId: "a", messageId: "a-" + (i + 1), at: Date.now() };
+    return i === 6
+      ? []
+      : [
+          {
+            ...meta,
+            originalDigest: originalDigest({ ...meta, text: i === 3 ? "원래 문장" : text }),
+          },
+        ];
+  });
+  await writeFile(
+    file,
+    JSON.stringify({
+      evidence: [],
+      lastReviewAt: 0,
+      references,
+      recovery: {
+        extractionVersion: 2,
+        after: 0,
+        examined: 9,
+        saved: 0,
+        eligible: 0,
+        cursors: [{ agent: "a", seq: 9, epoch: "epoch" }],
+        groups: [],
+      },
+    }),
+  );
+  const store = restart();
+  await store.recoverHistory(["a"], accept);
+  expect((await store.read()).entries.map((n) => n.key)).toEqual(["Home city"]);
+  expect(
+    catalog
+      .recoveryPage("a")
+      ?.rows.filter((r) => r.text)
+      .map((r) => r.text),
+  ).toEqual(messages.slice(0, 3));
+  expect(catalog.workWindow("b")[0].text).toBeNull();
+  expect(
+    catalog
+      .forConversation("different")
+      .workWindow("a")
+      .every((r) => !r.text),
+  ).toBe(true);
+  const query = { agentId: "a", ids: ["a"], pressure: false, query: "계속해줘" };
+  expect((await store.recallTurn(query))?.work?.requests).toContain(choice);
+  expect((await catalog.historyRows(["a"], 0, false)).filter((r) => r.text)).toHaveLength(3);
+  expect(JSON.stringify(catalog.conversationHistory(["a"]))).toContain(choice);
+  expect(await readFile(file, "utf8")).not.toContain(choice);
+  const scan = vi.spyOn(catalog, "recoveryPage");
+  const reopened = restart();
+  await reopened.recoverHistory(["a"], accept);
+  expect(scan.mock.calls[0][1]?.seq).toBe(8);
+  expect((await reopened.read()).revision).toBe(1);
+  expect((await reopened.recallTurn(query))?.work?.requests).toContain(choice);
+  db.write((sql) =>
+    sql.run("UPDATE timeline_rows SET retired_by=2 WHERE scope_id=1 AND seq_start=3"),
+  );
+  expect((await reopened.recallTurn(query))?.work?.requests ?? []).not.toContain(choice);
+  await reopened.apply({ kind: "remove", key: "Home city" }, accept);
+  await reopened.forgetCandidates(accept, "Home city");
+  await reopened.recoverHistory(["a"], accept);
+  expect((await reopened.read()).entries).toEqual([]);
+  expect(catalog.workWindow("a").every((r) => !r.text)).toBe(true);
+});
+test("a receipt cannot admit duplicate IDs, mismatched IDs or a message before forgetting", async () => {
+  const { catalog, db } = await fixture();
+  const { originalDigest } = await import("./memory-consolidation.js");
+  const text = "이전 대화 내용은 여기에 있어";
+  seedHistory(db, "a", 1, [text, text, text]);
+  db.write((sql) => {
+    sql.run("UPDATE timeline_rows SET row=json_remove(row,'$.item.confirmedPlainUserText')");
+    sql.run("UPDATE timeline_rows SET client_message_id='a-1' WHERE seq_start=2");
+    sql.run(
+      "UPDATE timeline_rows SET row=json_set(row,'$.item.clientMessageId','wrong') WHERE seq_start=3",
+    );
+  });
+  const refs = [1, 2, 3].map((n) => {
+    const m = { agentId: "a", messageId: "a-" + n, text };
+    return {
+      agentId: m.agentId,
+      messageId: m.messageId,
+      at: Date.now() + 5000,
+      originalDigest: originalDigest(m),
+    };
+  });
+  catalog.setReceipts(refs, 0);
+  expect(catalog.workWindow("a").every((r) => !r.text)).toBe(true);
+  db.write((sql) => sql.run("UPDATE timeline_rows SET retired_by=2 WHERE seq_start=2"));
+  catalog.setReceipts(refs, Date.now());
+  expect(catalog.workWindow("a").every((r) => !r.text)).toBe(true);
 });

@@ -1,3 +1,5 @@
+import type { Receipt } from "./memory-recovery.js";
+import type { ReadSql } from "../database/index.js";
 import { decisionExcerpt, originalDigest } from "./memory-consolidation.js";
 import { containsCredential, credentialLabel } from "./memory-facts.js";
 import {
@@ -82,6 +84,48 @@ export class LocalMemoryCatalog {
     private readonly scope = "",
   ) {}
 
+  // Per-notebook receipts, never a global timeline flag. Revalidate live content
+  // on every lookup so a rewind, edit or reused message ID cannot replay a note.
+  private receipts = new Map<string, Receipt>();
+  private receiptBoundary = 0;
+  setReceipts(refs: Receipt[], after: number) {
+    this.receiptBoundary = after;
+    this.receipts = new Map(
+      refs.filter((r) => r.at > after).map((r) => [JSON.stringify([r.agentId, r.messageId]), r]),
+    );
+  }
+  private restored(sql: ReadSql, agentId: string, messageId: string | null, seq?: number) {
+    if (!messageId || !this.receipts.size) return null;
+    const ref = this.receipts.get(JSON.stringify([agentId, messageId]));
+    if (!ref) return null;
+    const rows = sql.all<{ seq: number; timestamp: string; text: string | null }>(
+      `SELECT seq_start seq,json_extract(row,'$.timestamp') timestamp,
+    CASE WHEN json_extract(row,'$.item.confirmedPlainUserText') IS NULL AND json_extract(row,'$.item.source') IS NULL
+      AND json_extract(row,'$.item.clientMessageId')=client_message_id
+      AND json_type(row,'$.item.text')='text' AND length(json_extract(row,'$.item.text')) BETWEEN 2 AND 4096
+      THEN json_extract(row,'$.item.text') END text
+    FROM timeline_rows WHERE scope_id=(SELECT id FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL)
+    AND client_message_id=? AND retired_by IS NULL AND item_type='user_message' LIMIT 2`,
+      agentId,
+      messageId,
+    );
+    const row = rows[0];
+    if (
+      rows.length !== 1 ||
+      !row?.text ||
+      (seq !== undefined && row.seq !== seq) ||
+      !(Date.parse(row.timestamp) > this.receiptBoundary)
+    )
+      return null;
+    const text = row.text;
+    if (
+      credentialLabel(text) ||
+      containsCredential(text) ||
+      /^(?:\s*[/!])|저장하지|기억하지|잊어|forget|do not (?:store|remember)/iu.test(text)
+    )
+      return null;
+    return originalDigest({ agentId, messageId, text }) === ref.originalDigest ? text : null;
+  }
   recoveryPage(agent: string, cursor?: { epoch: string; seq: number }) {
     return this.db.read((sql) => {
       const scope = sql.get<{ id: number; epoch: string }>(
@@ -112,7 +156,7 @@ export class LocalMemoryCatalog {
         rows: rows.map((r) => ({
           agent,
           id: r.id ?? "",
-          text: r.text ?? "",
+          text: r.text ?? this.restored(sql, agent, r.id, r.seq) ?? "",
           kind: "user_message",
           at: Date.parse(r.timestamp),
         })),
@@ -137,7 +181,7 @@ export class LocalMemoryCatalog {
         let left = kind === "user_message" && includeReplies ? Math.ceil(budget / 2) : budget;
         while (left > 0) {
           const limit = Math.min(left, 64);
-          const rows = this.reviewPage(scope.id, kind, before, limit);
+          const rows = this.reviewPage(agent, scope.id, kind, before, limit);
           budget -= rows.length;
           left -= rows.length;
           events.push(...rows);
@@ -161,21 +205,28 @@ export class LocalMemoryCatalog {
     }
     return out.toReversed();
   }
-  private reviewPage(scope: number, kind: string, before: number, limit: number) {
+  private reviewPage(agent: string, scope: number, kind: string, before: number, limit: number) {
     return this.db.read((sql) =>
-      sql.all<ReviewEvent>(
-        `SELECT seq_start seq,item_type AS kind,json_extract(row,'$.timestamp') AS timestamp,
+      sql
+        .all<ReviewEvent>(
+          `SELECT seq_start seq,item_type AS kind,json_extract(row,'$.timestamp') AS timestamp,
        coalesce(client_message_id,json_extract(row,'$.item.clientMessageId')) AS id,
        CASE WHEN item_type='assistant_message' THEN substr(json_extract(row,'$.item.text'),1,1000)
        WHEN json_extract(row,'$.item.confirmedPlainUserText')=1 AND json_extract(row,'$.item.source') IS NULL
        AND length(json_extract(row,'$.item.text')) BETWEEN 2 AND 240 THEN json_extract(row,'$.item.text') END AS text
        FROM timeline_rows INDEXED BY timeline_rows_type WHERE scope_id=? AND retired_by IS NULL
        AND item_type=? AND seq_start<? ORDER BY seq_start DESC LIMIT ?`,
-        scope,
-        kind,
-        before,
-        limit,
-      ),
+          scope,
+          kind,
+          before,
+          limit,
+        )
+        .map((row) => {
+          if (kind !== "user_message" || row.text !== null) return row;
+          const text = this.restored(sql, agent, row.id, row.seq);
+          if (text && text.length <= 240) row.text = text;
+          return row;
+        }),
     );
   }
   // A checkpoint view over live rows, not another copy of private history.
@@ -188,8 +239,8 @@ export class LocalMemoryCatalog {
       )[0];
       if (!scope) return [];
       const read = (kind: string, limit: number) =>
-        sql.all<{ seq: number; at: string; kind: string; text: string | null }>(
-          `SELECT seq_start seq,item_type kind,json_extract(row,'$.timestamp') at,
+        sql.all<{ seq: number; at: string; kind: string; text: string | null; id: string | null }>(
+          `SELECT seq_start seq,client_message_id id,item_type kind,json_extract(row,'$.timestamp') at,
         CASE WHEN json_extract(row,'$.item.source') IS NULL AND
           (item_type='assistant_message' OR json_extract(row,'$.item.confirmedPlainUserText')=1)
           AND length(json_extract(row,'$.item.text'))<=4096 THEN json_extract(row,'$.item.text') END text
@@ -203,7 +254,10 @@ export class LocalMemoryCatalog {
           limit,
         );
       return [
-        ...read("user_message", 16),
+        ...read("user_message", 16).map((row) => {
+          row.text ??= this.restored(sql, agentId, row.id, row.seq);
+          return row;
+        }),
         ...read("compaction", 1),
         ...read("assistant_message", 6),
       ].sort((a, b) => b.seq - a.seq);
@@ -216,15 +270,18 @@ export class LocalMemoryCatalog {
     const compactions: NonNullable<OwnerMemorySnapshot["context"]>["compactions"] = [];
     for (const id of ids.slice(-8).toReversed()) {
       const rows = this.db.read((sql) =>
-        sql.all<{
-          kind: string;
-          at: string;
-          text: string | null;
-          trigger: string | null;
-          pre: number | null;
-          summary: string | null;
-        }>(
-          `SELECT item_type kind, json_extract(row,'$.timestamp') at,
+        sql
+          .all<{
+            kind: string;
+            id: string | null;
+            seq: number;
+            at: string;
+            text: string | null;
+            trigger: string | null;
+            pre: number | null;
+            summary: string | null;
+          }>(
+            `SELECT seq_start seq,client_message_id id,item_type kind, json_extract(row,'$.timestamp') at,
         CASE WHEN item_type='user_message' AND json_extract(row,'$.item.confirmedPlainUserText')=1
           AND json_extract(row,'$.item.source') IS NULL THEN substr(json_extract(row,'$.item.text'),1,239) END text,
         json_extract(row,'$.item.trigger') AS "trigger", json_extract(row,'$.item.preTokens') pre,
@@ -234,8 +291,13 @@ export class LocalMemoryCatalog {
         AND json_extract(row,'$.item.status')='completed' AND coalesce(json_extract(row,'$.item.outcome'),'succeeded')='succeeded'
         AND coalesce(json_extract(row,'$.item.completionEvidence'),'')!='turn-ended'))
         ORDER BY seq_start DESC LIMIT 120`,
-          id,
-        ),
+            id,
+          )
+          .map((row) => {
+            if (row.kind === "user_message" && !row.text)
+              row.text = this.restored(sql, id, row.id, row.seq)?.slice(0, 239) ?? null;
+            return row;
+          }),
       );
       let boundary: (typeof compactions)[number] | undefined;
       for (const row of rows) {
@@ -304,7 +366,7 @@ export class LocalMemoryCatalog {
             if (!excerpt || originalDigest({ ...item, text: excerpt }) !== proof) return [];
             return [{ ...item, text: excerpt }];
           }
-          if (!proof && row.confirmed !== 1) return [];
+          if (!proof && row.confirmed !== 1 && !this.restored(sql, agentId, messageId)) return [];
           return [item];
         })
         .sort((a, b) => a.at - b.at),

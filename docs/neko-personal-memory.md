@@ -101,3 +101,7 @@ On an admitted owner message, recover working context from the live timeline whe
 Use [[Note key]] or [[Note key#Heading|Label]] to connect existing notes. Links and backlinks resolve at recall within the notebook. They rank ahead of inferred edges. No vault, network sync or recursive graph walk is required.
 
 For a short continuation, use the latest substantive owner request as a local search cue. Do not send that query in place of the user's message. For historical decisions, include the newest matching evidence alongside highly ranked references. Deduplicate message identities before fetching excerpts and validate each against the active timeline. Present up to three distinct results newest first, without treating any past action as current authorization. A linked note can name its source via relatedTo only when that source fits in the same prompt.
+
+### Legacy admission repair
+
+On the first authorized recovery after upgrading to extractor v3, rebuild the notebook index from the live timeline in pages of 64. Retain bounded message identifiers, timestamps and digests from the notebook's prior native capture records. Check the unique live message and exact original digest on each use. A missing confirmation flag is eligible for repair, an explicit rejection is not. Do not edit the chat timeline, copy transcripts, cross notebooks or reintroduce evidence from before the recovery boundary. Persist the scan cursor for subsequent incremental updates.
