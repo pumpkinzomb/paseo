@@ -71,6 +71,17 @@ test("personal memory follows provider changes but never reaches project or uncr
     expect(prompts.at(-1)).toContain(note);
     expect(prompts.at(-1)).toContain('"coordinatorName":"Nova"');
     await owner.waitForFinish(firstId);
+    await send(firstId, "Keep the poster in its original aspect ratio");
+    await owner.waitForFinish(firstId);
+    await server.daemon.agentManager.appendTimelineItem(firstId, {
+      type: "compaction",
+      status: "completed",
+      trigger: "manual",
+    });
+    await send(firstId, "What remains?");
+    expect(prompts.at(-1)).toContain('"reason":"compaction"');
+    expect(prompts.at(-1)).toContain("Keep the poster in its original aspect ratio");
+    await owner.waitForFinish(firstId);
     const source = (await owner.fetchAgent(firstId))?.agent;
     if (!source) throw new Error("Missing coordinator");
     const switched = await owner.ensureDefaultAssistant({

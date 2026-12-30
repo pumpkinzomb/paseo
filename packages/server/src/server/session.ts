@@ -1,3 +1,4 @@
+import { paseoCheckpointCeiling, COMPACTION_KEY } from "./agent/context-compaction-policy.js";
 import { managementRecord } from "./agent/session-role.js";
 import { recallTerms, searchLocal } from "./agent/linked-memory.js";
 import { linkedSearch } from "./connected-hosts/memory-search.js";
@@ -15972,6 +15973,17 @@ export class Session {
       ids,
       shared,
       checkpoint: agent.leadContextCheckpoint,
+      sessionId: agent.persistence?.sessionId,
+      pressure: (() => {
+        const live = this.agentManager.getAgent(agentId);
+        const usage = live?.lastUsage ?? agent.lastSessionContext;
+        const threshold = paseoCheckpointCeiling(
+          usage?.contextWindowMaxTokens,
+          agent.metadata?.[COMPACTION_KEY],
+          agent.provider,
+        );
+        return threshold !== undefined && (usage?.contextWindowUsedTokens ?? 0) >= threshold;
+      })(),
     };
   }
 
@@ -16659,12 +16671,24 @@ export class Session {
                   .catch(() => undefined)
               : undefined;
             const linked = await references;
-            const episode =
-              plain && !synthesis
-                ? await scoped.store
-                    .recallExperience(msg.text, scoped.ids, memory.snapshot)
-                    .catch(() => undefined)
-                : undefined;
+            const episode = plain
+              ? await scoped.store
+                  .recallExperience(msg.text, scoped.ids, memory.snapshot)
+                  .catch(() => undefined)
+              : undefined;
+            const work = await scoped.store
+              .recallWork(
+                {
+                  query: msg.text,
+                  ids: scoped.ids,
+                  agentId: destinationAgentId,
+                  pressure: scoped.pressure,
+                  checkpoint: scoped.checkpoint,
+                  sessionId: scoped.sessionId,
+                },
+                memory.snapshot,
+              )
+              .catch(() => undefined);
             const coaching = await this.coordinatorHabits(scoped, memory.snapshot);
             const latest = await scoped.store.read().catch(() => null);
             if (latest?.revision !== memory.snapshot.revision) return prepared;
@@ -16680,6 +16704,7 @@ export class Session {
                   linked?.hits,
                   episode,
                   coaching,
+                  work,
                 )
               : prepared;
           },

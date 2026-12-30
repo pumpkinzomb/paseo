@@ -1,6 +1,8 @@
 import { paseoCompactionCeiling } from "@getpaseo/protocol/context-compaction";
 export {
   COMPACTION_KEY,
+  CUSTOM_COMPACTION_KEY,
+  paseoCheckpointCeiling,
   PASEO_COMPACTION_CEILING,
   compactionSetting,
   paseoCompactionCeiling,

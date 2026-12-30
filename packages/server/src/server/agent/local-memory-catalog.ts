@@ -178,6 +178,37 @@ export class LocalMemoryCatalog {
       ),
     );
   }
+  // A checkpoint view over live rows, not another copy of private history.
+  // Separate indexed seeks keep tool-heavy conversations cheap.
+  workWindow(agentId: string) {
+    return this.db.read((sql) => {
+      const scope = sql.all<{ id: number }>(
+        "SELECT id FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL",
+        agentId,
+      )[0];
+      if (!scope) return [];
+      const read = (kind: string, limit: number) =>
+        sql.all<{ seq: number; at: string; kind: string; text: string | null }>(
+          `SELECT seq_start seq,item_type kind,json_extract(row,'$.timestamp') at,
+        CASE WHEN json_extract(row,'$.item.source') IS NULL AND
+          (item_type='assistant_message' OR json_extract(row,'$.item.confirmedPlainUserText')=1)
+          AND length(json_extract(row,'$.item.text'))<=4096 THEN json_extract(row,'$.item.text') END text
+        FROM timeline_rows INDEXED BY timeline_rows_type WHERE scope_id=? AND retired_by IS NULL AND item_type=?
+        AND (item_type!='compaction' OR (json_extract(row,'$.item.status')='completed'
+        AND coalesce(json_extract(row,'$.item.outcome'),'succeeded')='succeeded'
+        AND coalesce(json_extract(row,'$.item.completionEvidence'),'')!='turn-ended'))
+        ORDER BY seq_start DESC LIMIT ?`,
+          scope.id,
+          kind,
+          limit,
+        );
+      return [
+        ...read("user_message", 16),
+        ...read("compaction", 1),
+        ...read("assistant_message", 6),
+      ].sort((a, b) => b.seq - a.seq);
+    });
+  }
   // Owner-only, on demand. Read a bounded projection from the live timeline.
   // No history copy, network call or model turn. Never infer a provider summary.
   conversationHistory(ids: string[]) {

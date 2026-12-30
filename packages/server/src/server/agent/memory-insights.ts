@@ -51,9 +51,16 @@ export function notebookInsights(
       last - Math.min(...sources.map((e) => e.at)) >= day;
     const heading = terms(note.key);
     const anchors = new Set([...heading, ...terms(note.text)]);
-    return { note, refs, last, independent, heading, anchors };
+    // Resolve wiki links against this notebook only. Never follow paths or create notes.
+    const links = new Set(
+      Array.from(
+        note.text.matchAll(/\[\[([^[\]#|\n]+)(?:#[^[\]|\n]*)?(?:\|[^[\]\n]*)?\]\]/gu),
+        (m) => m[1]!.trim().normalize("NFC"),
+      ),
+    );
+    return { note, refs, last, independent, heading, anchors, links };
   });
-  return data.map(({ note, refs, last, independent, anchors, heading }) => {
+  return data.map(({ note, refs, last, independent, anchors, heading, links }) => {
     const related = data
       .filter((other) => other.note !== note)
       .map((other) => {
@@ -62,7 +69,14 @@ export function notebookInsights(
         const sameSource = [...refs].some((id) => other.refs.has(id));
         return {
           key: other.note.key,
-          weight: (sameSource ? 5 : 0) + (linked ? 2 : 0) + shared.length,
+          weight:
+            (links.has(other.note.key.normalize("NFC")) ||
+            other.links.has(note.key.normalize("NFC"))
+              ? 10000
+              : 0) +
+            (sameSource ? 5 : 0) +
+            (linked ? 2 : 0) +
+            shared.length,
         };
       })
       .filter((x) => x.weight >= 2)

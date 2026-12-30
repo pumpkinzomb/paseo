@@ -1,3 +1,4 @@
+import { COMPACTION_KEY, CUSTOM_COMPACTION_KEY } from "./context-compaction-policy.js";
 import { registryRevision } from "../registry-revision.js";
 import type { RegistryIndex } from "../registry-index.js";
 import { AccountPoolBindingSchema } from "./account-profile-router.js";
@@ -200,7 +201,16 @@ function foldLegacyRecordFields(record: RawStoredAgentRecord): StoredAgentRecord
 const STORED_AGENT_SCHEMA = RAW_STORED_AGENT_SCHEMA.transform(foldLegacyRecordFields);
 
 export function parseStoredAgentRecord(value: unknown): StoredAgentRecord {
-  return STORED_AGENT_SCHEMA.parse(value);
+  const record = STORED_AGENT_SCHEMA.parse(value);
+  // Legacy leads pinned the former defaults. Later explicit selections survive reloads.
+  if (
+    record.labels["paseo.role"] === "assistant" &&
+    !record.metadata[CUSTOM_COMPACTION_KEY] &&
+    (record.metadata[COMPACTION_KEY] === 55 || record.metadata[COMPACTION_KEY] === 60)
+  ) {
+    delete record.metadata[COMPACTION_KEY];
+  }
+  return record;
 }
 
 type StoredPersistenceHandle = z.infer<typeof PERSISTENCE_HANDLE_OBJECT_SCHEMA>;

@@ -70,6 +70,8 @@ import {
 import type { LeadMessageReaction } from "@getpaseo/protocol/message-reaction";
 import {
   COMPACTION_KEY,
+  CUSTOM_COMPACTION_KEY,
+  paseoCheckpointCeiling,
   compactionSetting,
   reachedPaseoCompactionCeiling,
   canRetryAutomaticCompaction,
@@ -351,6 +353,14 @@ function submittedPlainText(prompt: AgentPromptInput): string | null {
   return block?.type === "text" && !("mimeType" in block) ? block.text : null;
 }
 
+// Compare the same display projection on both sides. Neko may have attached
+// private context before dispatch, and avatar/objective context after it.
+function projectedPlainText(text: string | null): string | null {
+  if (text === null) return null;
+  const items = projectAgentMessages({ type: "user_message", text });
+  const item = items[0];
+  return items.length === 1 && item?.type === "user_message" && !item.source ? item.text : null;
+}
 function isExactPlainSubmittedItem(
   item: AgentTimelineItem,
   confirmedPlain: boolean,
@@ -3163,18 +3173,8 @@ export class AgentManager {
             : agent.config.internal === true);
         if (compactionTargetChanged()) return;
         let automaticSample: CompactionSample | undefined;
-        const used = summarizeLeadContext(agent.lastUsage).usedPct;
         if (requested) {
-          if (
-            used !== null &&
-            used < 70 &&
-            !reachedPaseoCompactionCeiling(
-              agent.lastUsage,
-              agent.metadata?.[COMPACTION_KEY],
-              agent.provider,
-            )
-          )
-            return;
+          if (beforeCheckpoint(agent)) return;
         } else {
           if (
             !reachedPaseoCompactionCeiling(
@@ -6561,6 +6561,8 @@ export class AgentManager {
       compactionSetting(patch[COMPACTION_KEY]) === undefined
     )
       throw Error("Invalid session compaction threshold");
+    if (Object.hasOwn(patch, COMPACTION_KEY))
+      patch = { ...patch, [CUSTOM_COMPACTION_KEY]: patch[COMPACTION_KEY] == null ? null : true };
     if (Object.hasOwn(patch, "paseo.coordination-role"))
       throw new Error("Use owner controls to change a session's coordination role.");
     if (Object.hasOwn(patch, LEAD_OBJECTIVE_KEY))
@@ -13510,13 +13512,13 @@ export class AgentManager {
       ...(images.length > 0 && !perMessageImages ? { images } : {}),
     });
     const providerPromptText = options?.providerPromptText ?? renderProviderPromptText(prompt);
-    const plainPrompt = submittedPlainText(prompt);
+    const plainPrompt = projectedPlainText(submittedPlainText(prompt));
     const confirmedPlain =
       outcome === "accepted" &&
       !images.length &&
       !perMessageImages?.size &&
       plainPrompt !== null &&
-      providerPromptText === plainPrompt;
+      projectedPlainText(providerPromptText) === plainPrompt;
     const writes: Promise<void>[] = [];
     for (const item of items) {
       // Human attempts stay in history on rejection; delivery notifications require acceptance.
@@ -14989,4 +14991,14 @@ function withTurnMetrics(params: {
     : (agent.runtimeInfo?.model ?? agent.config.model);
   const metrics = withModelMetric(sanitizeAgentMetrics(reported), model);
   return metrics.length === 0 ? event : { ...event, metrics };
+}
+
+function beforeCheckpoint(agent: ActiveManagedAgent) {
+  const used = agent.lastUsage?.contextWindowUsedTokens;
+  const checkpoint = paseoCheckpointCeiling(
+    agent.lastUsage?.contextWindowMaxTokens,
+    agent.metadata?.[COMPACTION_KEY],
+    agent.provider,
+  );
+  return used != null && checkpoint !== undefined && used < checkpoint;
 }

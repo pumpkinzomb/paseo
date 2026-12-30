@@ -91,3 +91,11 @@ Only the two selected references, a scan fingerprint and bounded deduplication h
 ### Unanswered synthesis requests
 
 Issuing an offer checkpoints only the evidence identifiers and digests, related keys, revision and attempt metadata. Up to twelve outstanding offers can survive a restart. A successful response, including an explicit skip or a validated no-op, closes the offer. An unanswered or failed request may be retried on an eligible owner turn after five minutes and once more after another thirty minutes. There is no timer or independent agent invocation. A retry uses a fresh ticket and rechecks the active conversation segments, timeline rows, text digests, notebook revision and the live evidence expiry. Removal or pause clears pending work. Once attempts are exhausted, eligible experiences remain searchable without being promoted to permanent facts.
+
+## Working context and notebook links
+
+Neko uses one effective budget. The default checkpoint warning is at 75% and automatic compaction at 80%. A custom limit scales the warning proportionally. Older leads marked assistant with an unmarked 55 or 60 percent setting return to the default when loaded. New choices carry an explicit marker.
+
+On an admitted owner message, recover working context from the live timeline when under pressure, during the first two turns after a successful compaction or provider handoff, or for a short continuation. Read up to 16 user rows, six assistant rows and one successful boundary per segment. Only the handoff path also reads the previous segment. Include up to three short confirmed requests, one possible response and a matching progress checkpoint, subject to memory controls and filtering. This temporary context does not create preference entries. The warning requests a verified checkpoint from the lead. A separate model call is not required for recovery.
+
+Use [[Note key]] or [[Note key#Heading|Label]] to connect existing notes. Links and backlinks resolve at recall within the notebook. They rank ahead of inferred edges. No vault, network sync or recursive graph walk is required.

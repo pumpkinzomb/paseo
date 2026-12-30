@@ -1133,3 +1133,105 @@ test("token budgets survive synthesis while credential values remain excluded", 
     }),
   ).rejects.toThrow("storage unavailable");
 });
+
+test("work recall restores a confirmed decision after compaction, surviving restart but not retirement", async () => {
+  const { db, memory, restart } = await fixture();
+  seedHistory(db, "a", 1, [
+    "이번 초안은 원본 비율을 유지하자",
+    "저는 다른 에이전트의 요청",
+    "난 미확인 사용자",
+    "password: abcdefg",
+    "boundary",
+  ]);
+  seedHistory(db, "b", 2, ["관련 없는 프로젝트 내용"]);
+  const input = { agentId: "a", ids: ["a"], query: "다음 결과가 뭐지", pressure: false };
+  const snapshot = await memory.read();
+  expect(await memory.recallWork({ ...input, query: "전혀 다른 질문" }, snapshot)).toBeUndefined();
+  expect((await memory.recallWork({ ...input, pressure: true }, snapshot))?.reason).toBe(
+    "checkpoint",
+  );
+  const mark = (outcome: string) =>
+    db.write((sql) =>
+      sql.run(
+        "UPDATE timeline_rows SET item_type='compaction',row=json_set(row,'$.item',json(?)) WHERE scope_id=1 AND seq_start=5",
+        JSON.stringify({ status: "completed", outcome }),
+      ),
+    );
+  mark("failed");
+  const fresh = { ...input, query: "정리해줘" };
+  expect(await memory.recallWork(fresh, snapshot)).toBeUndefined();
+  mark("succeeded");
+  const work = await restart().recallWork(fresh, snapshot);
+  expect(work).toMatchObject({
+    reason: "compaction",
+    requests: ["이번 초안은 원본 비율을 유지하자"],
+  });
+  const { withOwnerMemory, stripOwnerMemory } = await import("./owner-memory.js");
+  const checkpoint = {
+    progress: "초안 검토 완료",
+    nextStep: "색상 대비 확인",
+    sessionId: "native",
+    savedAt: new Date().toISOString(),
+  };
+  const attached = await memory.recallWork({ ...fresh, sessionId: "native", checkpoint }, snapshot);
+  expect(
+    (await memory.recallWork({ ...fresh, sessionId: "other", checkpoint }, snapshot))?.saved,
+  ).toBeUndefined();
+  expect(
+    (
+      await memory.recallWork(
+        {
+          ...fresh,
+          sessionId: "native",
+          checkpoint: { ...checkpoint, progress: "password: abcdefgh" },
+        },
+        snapshot,
+      )
+    )?.saved,
+  ).toBeUndefined();
+  const prompt = withOwnerMemory(
+    "계속",
+    snapshot,
+    "계속",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    [],
+    undefined,
+    undefined,
+    attached,
+  );
+  expect(prompt).toContain("원본 비율");
+  expect(prompt).toContain("색상 대비 확인");
+  expect(stripOwnerMemory(String(prompt))).toBe("계속");
+  expect(await memory.recallWork(input, { ...snapshot, enabled: false })).toBeUndefined();
+  expect(
+    await memory.recallWork(input, { ...snapshot, recoveryAfter: Date.now() }),
+  ).toBeUndefined();
+  expect(
+    (await memory.recallWork({ ...fresh, agentId: "c", ids: ["a", "c"] }, snapshot))?.requests,
+  ).toEqual(work?.requests);
+  expect(await memory.recallWork({ ...fresh, agentId: "b" }, snapshot)).toBeUndefined();
+  seedHistory(db, "a", 1, ["네", "네"], 6);
+  expect(await memory.recallWork(fresh, snapshot)).toBeUndefined();
+  expect((await memory.recallWork({ ...fresh, query: "계속해줘" }, snapshot))?.requests).toEqual(
+    work?.requests,
+  );
+  db.write((sql) => sql.run("UPDATE timeline_rows SET retired_by=2 WHERE scope_id=1"));
+  expect(await memory.recallWork(input, snapshot)).toBeUndefined();
+});
+test("explicit notebook links resolve aliases and backlinks inside the same notebook only", async () => {
+  const { notebookInsights } = await import("./memory-insights.js");
+  const entries = ["촬영", "일정", "색상"].map((key, i) => ({
+    key,
+    text: ["[[일정#날짜|참고]] [[없는 노트]]", "주말", "보라"][i]!,
+    updatedAt: new Date().toISOString(),
+    source: { kind: "conversation" as const, agentId: "a" },
+  }));
+  expect(notebookInsights(entries, () => undefined, Date.now()).map((n) => n.related)).toEqual([
+    ["일정"],
+    ["촬영"],
+    [],
+  ]);
+});

@@ -22548,12 +22548,12 @@ test.each(["codex", "opencode"] as const)(
       const agent = await manager.createAgent({ provider, cwd }, undefined, {});
       let n = 0;
       for (const [used, count] of [
-        [600000, 1],
-        [603000, 1],
-        [612000, 1],
-        [650000, 2],
+        [800000, 1],
+        [803000, 1],
+        [812000, 1],
+        [850000, 2],
         [105000, 2],
-        [601000, 3],
+        [801000, 3],
       ] as const) {
         const turnId = "active-turn-" + ++n;
         const run = drainAsyncGenerator(manager.streamAgent(agent.id, "Continue"));
@@ -22583,13 +22583,13 @@ test.each(["codex", "opencode"] as const)(
   },
 );
 const automaticCompactionCases = [
-  [1_000_000, 569_999, true, "turn_completed", 0],
-  [1_000_000, 570_000, true, "turn_completed", 1],
-  [475_000, 270_749, true, "turn_completed", 0],
-  [300_000, 170_999, true, "turn_completed", 0],
-  [256_000, 145_919, true, "turn_completed", 0],
-  [1_000_000, 580_000, false, "turn_completed", 0],
-  [1_000_000, 580_000, true, "turn_canceled", 0],
+  [1_000_000, 759_999, true, "turn_completed", 0],
+  [1_000_000, 760_000, true, "turn_completed", 1],
+  [475_000, 360_999, true, "turn_completed", 0],
+  [300_000, 227_999, true, "turn_completed", 0],
+  [256_000, 194_559, true, "turn_completed", 0],
+  [1_000_000, 780_000, false, "turn_completed", 0],
+  [1_000_000, 780_000, true, "turn_canceled", 0],
 ] as const;
 
 test.each(
