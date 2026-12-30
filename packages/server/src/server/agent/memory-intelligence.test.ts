@@ -1402,3 +1402,54 @@ test("a receipt cannot admit duplicate IDs, mismatched IDs or a message before f
   catalog.setReceipts(refs, Date.now());
   expect(catalog.workWindow("a").every((r) => !r.text)).toBe(true);
 });
+
+test("resume and review reconstruct only the live reply from the same turn", async () => {
+  const { db, catalog, memory } = await fixture();
+  seedHistory(db, "a", 1, ["포스터 원본 비율을 유지해줘"]);
+  db.write((sql) => {
+    sql.run("UPDATE timeline_rows SET turn_id='t' WHERE scope_id=1");
+    sql.run(
+      "INSERT INTO timeline_rows(scope_id,seq_start,seq_end,span_start,identity_live,turn_trigger,item_type,turn_id,row) VALUES(1,2,3,1,0,0,'assistant_message','t',?)",
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        item: { type: "assistant_message", text: "" },
+      }),
+    );
+    for (const [seq, part] of [
+      [3, "완료"],
+      [2, "포스터 검수 "],
+    ] as const)
+      sql.run(
+        "INSERT INTO timeline_text(scope_id,seq_start,seq,text_json) VALUES(1,2,?,?)",
+        seq,
+        JSON.stringify(part),
+      );
+  });
+  const resume = async () =>
+    (await memory.recallTurn({ agentId: "a", ids: ["a"], pressure: false, query: "계속해줘" }))
+      ?.work?.result;
+  expect(await resume()).toBe("포스터 검수 완료");
+  expect(
+    (await catalog.historyRows(["a"], 0, true)).find((r) => r.kind === "assistant_message")?.text,
+  ).toBe("포스터 검수 완료");
+  expect(catalog.conversationHistory(["a"], Date.now() + 100000).episodes).toEqual([]);
+  db.write((sql) => {
+    sql.run("UPDATE timeline_rows SET turn_id='other' WHERE seq_start=2");
+  });
+  expect(await resume()).toBeUndefined();
+  db.write((sql) => {
+    sql.run("UPDATE timeline_rows SET turn_id='t' WHERE seq_start=2");
+    sql.run("UPDATE timeline_text SET text_json=? WHERE seq=3", JSON.stringify("x".repeat(4096)));
+  });
+  expect(await resume()).toBeUndefined();
+  db.write((sql) => {
+    sql.run("UPDATE timeline_text SET text_json=? WHERE seq=2", JSON.stringify("비"));
+    sql.run("UPDATE timeline_text SET text_json=? WHERE seq=3", JSON.stringify("밀"));
+  });
+  expect(await resume()).toBeUndefined();
+  db.write((sql) => {
+    sql.run("UPDATE timeline_text SET text_json=? WHERE seq=3", JSON.stringify("율"));
+    sql.run("UPDATE timeline_rows SET retired_by=4 WHERE seq_start=2");
+  });
+  expect(await resume()).toBeUndefined();
+});

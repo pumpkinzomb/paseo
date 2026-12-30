@@ -195,6 +195,7 @@ export class LocalMemoryCatalog {
         if (at > after)
           out.push({
             kind: row.kind,
+            turnId: row.turnId,
             at,
             agent,
             id: row.id ?? "",
@@ -209,9 +210,10 @@ export class LocalMemoryCatalog {
     return this.db.read((sql) =>
       sql
         .all<ReviewEvent>(
-          `SELECT seq_start seq,item_type AS kind,json_extract(row,'$.timestamp') AS timestamp,
+          `SELECT seq_start seq,turn_id turnId,item_type AS kind,json_extract(row,'$.timestamp') AS timestamp,
        coalesce(client_message_id,json_extract(row,'$.item.clientMessageId')) AS id,
-       CASE WHEN item_type='assistant_message' THEN substr(json_extract(row,'$.item.text'),1,1000)
+       CASE WHEN item_type='assistant_message' AND json_extract(row,'$.item.source') IS NULL AND json_extract(row,'$.item.voiceCallId') IS NULL AND length(json_extract(row,'$.item.text'))<=4096 THEN json_extract(row,'$.item.text')
+       WHEN item_type='assistant_message' THEN NULL
        WHEN json_extract(row,'$.item.confirmedPlainUserText')=1 AND json_extract(row,'$.item.source') IS NULL
        AND length(json_extract(row,'$.item.text')) BETWEEN 2 AND 240 THEN json_extract(row,'$.item.text') END AS text
        FROM timeline_rows INDEXED BY timeline_rows_type WHERE scope_id=? AND retired_by IS NULL
@@ -222,6 +224,7 @@ export class LocalMemoryCatalog {
           limit,
         )
         .map((row) => {
+          if (kind === "assistant_message") row.text = replyText(sql, scope, row.seq, row.text);
           if (kind !== "user_message" || row.text !== null) return row;
           const text = this.restored(sql, agent, row.id, row.seq);
           if (text && text.length <= 240) row.text = text;
@@ -239,10 +242,17 @@ export class LocalMemoryCatalog {
       )[0];
       if (!scope) return [];
       const read = (kind: string, limit: number) =>
-        sql.all<{ seq: number; at: string; kind: string; text: string | null; id: string | null }>(
-          `SELECT seq_start seq,client_message_id id,item_type kind,json_extract(row,'$.timestamp') at,
+        sql.all<{
+          seq: number;
+          turnId: string | null;
+          at: string;
+          kind: string;
+          text: string | null;
+          id: string | null;
+        }>(
+          `SELECT seq_start seq,turn_id turnId,client_message_id id,item_type kind,json_extract(row,'$.timestamp') at,
         CASE WHEN json_extract(row,'$.item.source') IS NULL AND
-          (item_type='assistant_message' OR json_extract(row,'$.item.confirmedPlainUserText')=1)
+          json_extract(row,'$.item.confirmedPlainUserText')=1
           AND length(json_extract(row,'$.item.text'))<=4096 THEN json_extract(row,'$.item.text') END text
         FROM timeline_rows INDEXED BY timeline_rows_type WHERE scope_id=? AND retired_by IS NULL AND item_type=?
         AND (item_type!='compaction' OR (json_extract(row,'$.item.status')='completed'
@@ -253,19 +263,41 @@ export class LocalMemoryCatalog {
           kind,
           limit,
         );
-      return [
-        ...read("user_message", 16).map((row) => {
+      const rows = [...read("user_message", 16), ...read("compaction", 1)].sort(
+        (a, b) => b.seq - a.seq,
+      );
+      let before = Number.MAX_SAFE_INTEGER;
+      return rows.map((row) => {
+        const end = before;
+        if (row.kind === "user_message") {
+          before = row.seq;
           row.text ??= this.restored(sql, agentId, row.id, row.seq);
-          return row;
-        }),
-        ...read("compaction", 1),
-        ...read("assistant_message", 6),
-      ].sort((a, b) => b.seq - a.seq);
+        }
+        // A lazy seek avoids reading any reply for unrelated turns.
+        const reply = () => {
+          if (!row.turnId || !row.text || row.kind !== "user_message") return null;
+          return this.db.read((reader) => {
+            const answer = reader.get<{ seq: number; text: string | null }>(
+              `SELECT seq_start seq,
+              CASE WHEN json_extract(row,'$.item.source') IS NULL AND json_extract(row,'$.item.voiceCallId') IS NULL
+              AND length(json_extract(row,'$.item.text'))<=4096 THEN json_extract(row,'$.item.text') END text
+              FROM timeline_rows INDEXED BY timeline_rows_turn WHERE scope_id=? AND retired_by IS NULL AND turn_id=?
+              AND seq_start>? AND seq_start<? AND item_type='assistant_message' ORDER BY seq_start DESC LIMIT 1`,
+              scope.id,
+              row.turnId,
+              row.seq,
+              end,
+            );
+            return answer ? replyText(reader, scope.id, answer.seq, answer.text) : null;
+          });
+        };
+        return Object.assign(row, { reply });
+      });
     });
   }
   // Owner-only, on demand. Read a bounded projection from the live timeline.
   // No history copy, network call or model turn. Never infer a provider summary.
-  conversationHistory(ids: string[]) {
+  conversationHistory(ids: string[], after = 0) {
     const episodes: NonNullable<OwnerMemorySnapshot["context"]>["episodes"] = [];
     const compactions: NonNullable<OwnerMemorySnapshot["context"]>["compactions"] = [];
     for (const id of ids.slice(-8).toReversed()) {
@@ -281,7 +313,7 @@ export class LocalMemoryCatalog {
             pre: number | null;
             summary: string | null;
           }>(
-            `SELECT seq_start seq,client_message_id id,item_type kind, json_extract(row,'$.timestamp') at,
+            `SELECT seq_start seq,turn_id turnId,client_message_id id,item_type kind, json_extract(row,'$.timestamp') at,
         CASE WHEN item_type='user_message' AND json_extract(row,'$.item.confirmedPlainUserText')=1
           AND json_extract(row,'$.item.source') IS NULL THEN substr(json_extract(row,'$.item.text'),1,239) END text,
         json_extract(row,'$.item.trigger') AS "trigger", json_extract(row,'$.item.preTokens') pre,
@@ -301,6 +333,7 @@ export class LocalMemoryCatalog {
       );
       let boundary: (typeof compactions)[number] | undefined;
       for (const row of rows) {
+        if (!(Date.parse(row.at) > after)) continue;
         if (row.kind === "compaction") {
           if (compactions.length >= 5) {
             boundary = undefined;
@@ -588,7 +621,30 @@ function appendEpisode(
   } else if (last.requests.length < 3 && !last.requests.includes(text)) last.requests.push(text);
 }
 
+// Streaming rows deliberately store an empty body. Admit only complete replies,
+// never a prefix that could split a credential or a truncation marker.
+function replyText(sql: ReadSql, scope: number, seq: number, inline: string | null) {
+  if (inline !== "") return inline;
+  let text = "";
+  try {
+    for (const part of sql.iterate<{ seq: number; body: string | null }>(
+      "SELECT seq, CASE WHEN length(text_json)<=24578 THEN text_json END body FROM timeline_text WHERE scope_id=? AND seq_start=? ORDER BY seq LIMIT 4097",
+      scope,
+      seq,
+    )) {
+      if (!part.body || part.seq === Number.MAX_SAFE_INTEGER) return null;
+      const value: unknown = JSON.parse(part.body);
+      if (typeof value !== "string" || !value || text.length + value.length > 4096) return null;
+      text += value;
+    }
+  } catch (err) {
+    if (err instanceof SyntaxError) return null;
+    throw err;
+  }
+  return text || null;
+}
 interface ReviewEvent {
+  turnId: string | null;
   seq: number;
   kind: string;
   timestamp: string;

@@ -44,9 +44,13 @@ suite(
   ],
 );
 check("Chrome panel", root, ["scripts/test-chrome-panel.mjs"]);
+const memoryViews = [
+  "src/components/sidebar/memory-map.test.ts",
+  "src/components/sidebar/sidebar-lead-identity.browser.test.tsx",
+];
 suite(
   "app",
-  ["src/desktop/browser/", "src/desktop/window-chrome-host.test.ts"],
+  [...memoryViews, "src/desktop/browser/", "src/desktop/window-chrome-host.test.ts"],
   [
     "automation/handler.test.ts",
     "pane/external-site.test.ts",
@@ -57,7 +61,7 @@ suite(
     "proxy/internal/use-host-browser-proxy.test.ts",
   ]
     .map((file) => "src/desktop/browser/" + file)
-    .concat("src/desktop/window-chrome-host.test.ts"),
+    .concat("src/desktop/window-chrome-host.test.ts", memoryViews),
 );
 suite(
   "server",

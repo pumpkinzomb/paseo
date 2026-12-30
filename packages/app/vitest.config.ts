@@ -304,6 +304,8 @@ export default defineConfig({
     include: [
       "react/jsx-runtime",
       "react/compiler-runtime",
+      "react",
+      "d3-force",
       "expo-router/react-navigation",
       "@testing-library/react",
       "zustand/traditional",
@@ -330,6 +332,8 @@ export default defineConfig({
       "katex",
     ],
     exclude: [
+      // Platform-only native entry, never loaded by the Chromium suite.
+      "@react-native-gpui/core/desktop",
       "react-native-enriched-markdown",
       "react-native-reanimated",
       "react-native-gesture-handler",

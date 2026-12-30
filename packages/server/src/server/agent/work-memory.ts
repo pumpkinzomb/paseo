@@ -61,19 +61,13 @@ type Rows = ReturnType<LocalMemoryCatalog["workWindow"]>;
 function recentWork(rows: Rows, query: string) {
   const requests: string[] = [];
   let result: string | undefined;
-  let candidate: string | undefined;
   for (const row of rows) {
-    if (row.kind === "assistant_message") {
-      candidate ??= clean(row.text);
-      continue;
-    }
     if (row.kind !== "user_message") continue;
     const text = clean(row.text);
     if (text && text !== query.trim() && text.length >= 6) {
       if (!requests.includes(text.slice(0, 200))) requests.push(text.slice(0, 200));
-      if (!result && candidate) result = candidate.slice(0, 260);
+      if (requests.length === 1 && !result) result = clean(row.reply())?.slice(0, 260);
     }
-    candidate = undefined;
     if (requests.length === 3) break;
   }
   return { requests, result };

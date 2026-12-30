@@ -8,6 +8,7 @@ type Context = NonNullable<OwnerMemorySnapshot["context"]>;
 type Review = NonNullable<Context["review"]>;
 type Note = OwnerMemorySnapshot["entries"][number];
 export interface HistoryRow {
+  turnId?: string | null;
   kind: string;
   at: number;
   text: string;
@@ -161,7 +162,8 @@ export function historyReview(
   for (const row of rows) {
     if (row.at <= after) continue;
     if (row.kind === "assistant_message") {
-      if (questions.has(row.agent)) replies.set(row.agent, row.text);
+      const q = questions.get(row.agent);
+      if (q && row.turnId !== null && q.turnId === row.turnId) replies.set(row.agent, row.text);
       continue;
     }
     finish(row.agent);

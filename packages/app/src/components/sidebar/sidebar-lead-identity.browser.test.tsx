@@ -461,3 +461,25 @@ it("looks up other notebooks on demand only, showing sources and offline hosts",
     "coordinator",
   );
 });
+
+it("opens the notebook map, follows a link and edits the selected memory without saving on view", async () => {
+  state.memory.mockResolvedValue({
+    revision: 7,
+    enabled: true,
+    entries: ["one", "two"].map((key) => ({
+      key,
+      text: key === "one" ? "[[two]]" : "[[gone]]",
+      updatedAt: "2026-12-04T00:00:00.000Z",
+      source: { kind: "settings" },
+    })),
+  });
+  render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
+  fireEvent.click(screen.getByText("leadIdentity.memory.title"));
+  fireEvent.click(await screen.findByTestId("memory-map-toggle"));
+  fireEvent.click(await screen.findByTestId("memory-point-0"));
+  fireEvent.click(screen.getByText(/━\s+two/));
+  expect(screen.getByText(/leadIdentity.history.missing/)).toBeTruthy();
+  fireEvent.click(screen.getByTestId("memory-map-edit"));
+  expect(screen.getByDisplayValue("[[gone]]")).toBeTruthy();
+  expect(state.memory.mock.calls.every(([op]) => op.kind === "read")).toBe(true);
+});

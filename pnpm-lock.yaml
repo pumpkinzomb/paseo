@@ -342,6 +342,9 @@ importers:
       buffer:
         specifier: 6.0.3
         version: 6.0.3
+      d3-force:
+        specifier: 3.0.0
+        version: 3.0.0
       diff:
         specifier: 8.0.3
         version: 8.0.3
@@ -553,6 +556,9 @@ importers:
       '@testing-library/react':
         specifier: 16.3.2
         version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(patch_hash=349f43e7fa15b000b809a74b382076df6cd1da7762181c9c2de7ebe2440c6fab)(react@19.2.3))(react@19.2.3)
+      '@types/d3-force':
+        specifier: 3.0.10
+        version: 3.0.10
       '@types/markdown-it':
         specifier: 14.1.2
         version: 14.1.2

@@ -1,3 +1,4 @@
+import { MemoryMap } from "./memory-map-view";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Linking, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -243,6 +244,7 @@ export function PersonalMemorySheet({
             {t("leadIdentity.memory.new")}
           </Button>
         </View>
+        {<MemoryMap snapshot={snapshot} edit={select} busy={busy} editing={!!editor} />}
         <HistoryReview
           snapshot={snapshot}
           editing={editor !== null}

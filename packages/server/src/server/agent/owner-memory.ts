@@ -785,7 +785,10 @@ export class OwnerMemory {
     );
     if (reviewHistory && (await this.read()).revision !== snapshot.revision)
       throw Error("Memory changed during review. Reload and try again.");
-    const history = this.catalog?.conversationHistory(ids) ?? { episodes: [], compactions: [] };
+    checkpoint = visibleCheckpoint(snapshot.enabled, checkpoint, after);
+    const history = (snapshot.enabled
+      ? this.catalog?.conversationHistory(ids, after)
+      : undefined) ?? { episodes: [], compactions: [] };
     return {
       pending,
       ...(this.candidateState?.recovery && this.candidateState.recovery.after === after
@@ -880,7 +883,7 @@ export class OwnerMemory {
     if (!snapshot.enabled || !this.catalog) return;
     if (!this.candidateState) await this.withCandidates(async () => undefined);
     const state = this.candidateState;
-    const after = snapshot.recoveryAfter ?? 0;
+    const after = await this.recoveryBoundary(snapshot);
     const items = [...(state?.recentEpisodes ?? []), ...(state?.recovery?.episodes ?? [])].filter(
       (r) => r.at > after && ids.includes(r.agentId),
     );
@@ -1629,4 +1632,12 @@ function normalizeMemoryKey(input: string) {
 
 function omitStale(strength: string | undefined, relevant: boolean, linked: boolean) {
   return strength === "aging" && !relevant && !linked;
+}
+
+function visibleCheckpoint<T extends { savedAt: string }>(
+  enabled: boolean,
+  value: T | undefined,
+  after: number,
+) {
+  return enabled && value && Date.parse(value.savedAt) > after ? value : undefined;
 }
