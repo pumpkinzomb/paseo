@@ -35,7 +35,7 @@ import {
   formatRetryLabel,
   formatUsageAccountName,
 } from "./format";
-import { resolveUsageReport, type UsageRefresh } from "./model";
+import { isUsageRecoveryCard, resolveUsageReport, type UsageRefresh } from "./model";
 import { canPinBalance } from "./pinned";
 import { useReportRefresh } from "./queries";
 import { UsageSourceIcon } from "./source-icon";
@@ -244,7 +244,9 @@ function needsUsageReconnect(entry: UsageReportEntry, agentId?: string) {
     (report.problem.kind === "expired" || report.problem.kind === "rejected");
   return (
     ["claude", "codex", "cursor", "grok"].includes(entry.sourceId) &&
-    (failed(entry.report) || entry.loginErrors?.some(({ report }) => failed(report)))
+    (isUsageRecoveryCard(entry) ||
+      failed(entry.report) ||
+      entry.loginErrors?.some(({ report }) => failed(report)))
   );
 }
 

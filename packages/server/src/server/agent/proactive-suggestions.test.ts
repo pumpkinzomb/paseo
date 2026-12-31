@@ -435,3 +435,29 @@ test("batches notes and suppresses repeat findings and restart bursts without lo
     await removeTempDir(f.home);
   }
 });
+
+test("legacy topic placeholders cannot initiate research until a real fact replaces them", async () => {
+  const review = vi.fn(async (request: Initiative) => {
+    await request.reserve();
+  });
+  const f = await createFixture(review);
+  try {
+    const snapshot = interests("여러 차례 대화한 주제는 ‘기차여행’입니다.");
+    const note = snapshot.entries[0]!;
+    note.source = { kind: "conversation", agentId: "root" };
+    note.key = "Topic · 기차여행";
+    f.setMemory(snapshot);
+    await f.engine.toggle(true, 0, auth);
+    await f.engine.configureReview("root", true, (await f.engine.state(auth, true)).revision, auth);
+    await f.engine.check();
+    expect(review).not.toHaveBeenCalled();
+    note.text = "기차여행을 갈 때는 바다를 볼 수 있는 노선을 좋아해";
+    f.setMemory({ ...snapshot, revision: 2 });
+    f.day();
+    await f.engine.check();
+    expect(review).toHaveBeenCalledTimes(1);
+  } finally {
+    await f.engine.close();
+    await removeTempDir(f.home);
+  }
+});

@@ -12,6 +12,11 @@ import type {
   UsageWindow,
 } from "./types";
 
+// A connection-history placeholder has no login to refresh by report ID.
+export function isUsageRecoveryCard(entry: UsageReportEntry) {
+  return entry.report.status === "error" && entry.id === entry.sourceId + ":$source";
+}
+
 export function isClaudeUsageExpired(entry: UsageReportEntry): boolean {
   return (
     entry.refresh !== "manual" &&
@@ -460,6 +465,7 @@ function usageNotice(
 function usageFailureMessages(entry: UsageReportEntry, t: TFunction, now: number): string[] {
   const { report } = entry;
   if (report.status !== "error" && report.status !== "unavailable") return [];
+  if (isUsageRecoveryCard(entry)) return [t("providerUsage.accountDiscoveryUnavailable")];
   if (entry.loginErrors)
     return entry.loginErrors.map(
       (login) => `${login.harness}: ${usageProblemText(login.report, t, now)}`,

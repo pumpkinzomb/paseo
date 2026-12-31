@@ -1,4 +1,6 @@
 /** @vitest-environment jsdom */
+import { restoreRewoundPrompt } from "@/components/rewind/composer-restore";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -511,6 +513,39 @@ describe("useAgentInputDraft live contract", () => {
 
     await act(async () => {
       useDraftStore.getState().replaceDraftText({ draftKey: "draft:replaced", text: "from away" });
+    });
+
+    expect(getLatest().textReplacement).toMatchObject({ kind: "replace", text: "from away" });
+    expect(getLatest().textReplacement.key).not.toBe(before);
+    expect(getLatest().textSource.getSnapshot()).toBe("from away");
+  });
+
+  it("publishes rewind text to the mounted composer even during an upload", async () => {
+    let latest: ReturnType<typeof useAgentInputDraft> | null = null;
+    function getLatest(): ReturnType<typeof useAgentInputDraft> {
+      if (!latest) throw new Error("Expected hook result");
+      return latest;
+    }
+    function Probe() {
+      latest = useAgentInputDraft({
+        draftKey: buildDraftStoreKey({ serverId: "host", agentId: "rewound" }),
+      });
+      return null;
+    }
+    const container = document.getElementById("root");
+    if (!container) throw new Error("Missing root container");
+    const root = createTestRoot(container);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <Probe />
+        </QueryClientProvider>,
+      );
+    });
+    const before = getLatest().textReplacement.key;
+
+    await act(async () => {
+      expect(restoreRewoundPrompt("host", "rewound", "from away", [], true)).toBe(true);
     });
 
     expect(getLatest().textReplacement).toMatchObject({ kind: "replace", text: "from away" });

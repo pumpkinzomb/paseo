@@ -417,6 +417,9 @@ export class PromptSession {
   }
 
   private takeFocus(view: EditorView): void {
+    // The IME owns the selection. A focus request would resync it and mark
+    // the current syllable as already reported before compositionend.
+    if (view.composing) return;
     view.focus();
     // Focusing does not scroll, so a long draft is brought to its caret here.
     this.dispatchProgrammatic(view, view.state.tr.scrollIntoView());

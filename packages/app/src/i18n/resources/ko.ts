@@ -3327,6 +3327,8 @@ export const ko: TranslationResources = {
     },
     cachedReports: "최근 조회에 실패하여 이전에 불러온 사용량을 표시하고 있어요.",
     reconnect: "다시 연결",
+    accountDiscoveryUnavailable:
+      "사용량을 조회할 계정을 찾지 못했어요. 새로고침하거나 다시 연결해 주세요.",
     reconnectHint:
       "공급자의 기본 CLI 로그인을 시작합니다. 브라우저에서 완료하면 사용량 계정을 다시 찾습니다. 다른 도구의 인증은 변경하지 않습니다.",
     goStatusUnavailable:

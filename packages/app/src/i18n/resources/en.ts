@@ -3331,6 +3331,7 @@ export const en = {
     },
     cachedReports: "Showing previously loaded usage; the latest request failed.",
     reconnect: "Reconnect",
+    accountDiscoveryUnavailable: "No usage account found. Refresh or reconnect.",
     reconnectHint:
       "Start the provider’s native CLI sign-in. Complete the browser login to rediscover usage accounts. Other tools’ credentials are not changed.",
     goStatusUnavailable:

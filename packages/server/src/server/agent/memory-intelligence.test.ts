@@ -1075,7 +1075,7 @@ test("qualified preferences survive questions in live capture and confirmed hist
   await room.recoverHistory(["b"], accept);
   expect((await room.read()).entries.map((n) => n.key)).toEqual(["Interface style"]);
 });
-test("recovers recurring subjects without another prompt, never restores deleted subjects", async () => {
+test("history replay and review do not turn repeated questions into subject notes", async () => {
   const { db, memory, accept, restart } = await fixture();
   seedHistory(db, "a", 1, [
     "기차여행을 어디로 갈까?",
@@ -1089,8 +1089,8 @@ test("recovers recurring subjects without another prompt, never restores deleted
     ),
   );
   await memory.recoverHistory(["a"], accept);
-  expect((await memory.read()).entries.map((n) => n.key)).toEqual(["Topic · 기차여행"]);
-  await memory.apply({ kind: "remove", key: "Topic · 기차여행" }, accept);
+  expect((await memory.read()).entries).toEqual([]);
+  expect((await memory.context(["a"], undefined, true)).review?.candidates).toEqual([]);
   const next = restart();
   await next.recoverHistory(["a"], accept);
   expect((await next.read()).entries).toEqual([]);
@@ -1452,4 +1452,51 @@ test("resume and review reconstruct only the live reply from the same turn", asy
     sql.run("UPDATE timeline_rows SET retired_by=4 WHERE seq_start=2");
   });
   expect(await resume()).toBeUndefined();
+});
+
+test("topic templates never connect unrelated memories or promote chat fragments", async () => {
+  const { notebookInsights } = await import("./memory-insights.js");
+  const { informativeObservation } = await import("./memory-topics.js");
+  const { withOwnerMemory } = await import("./owner-memory.js");
+  for (const text of [
+    "블렌더",
+    "블렌더, 지형, 그래픽",
+    "블렌더 · 지형",
+    "블렌더 지형 그래픽",
+    "여러 차례 대화한 주제는 ‘지형’입니다.",
+    "Recurring conversation topic: video.",
+  ])
+    expect(informativeObservation("주제", text)).toBe(false);
+  expect(informativeObservation("선호", "짧은 답변을 선호해요.")).toBe(true);
+  expect(informativeObservation("Home city", "거주 지역 · 서울")).toBe(true);
+  const entries = ["오케", "블렌더", "지형", "그래픽", "여행", "other"].map((term, i) => ({
+    key: "Topic · " + term,
+    text:
+      i === 5
+        ? "Recurring conversation topic: other."
+        : "여러 차례 대화한 주제는 ‘" + term + "’입니다.",
+    source: { kind: "conversation" as const, agentId: "lead" },
+    updatedAt: new Date().toISOString(),
+  }));
+  const insights = notebookInsights(
+    entries,
+    (n) => ({
+      confidence: "moderate",
+      evidence: ["shared", entries.indexOf(n) < 3 ? "twice" : n.key].map((messageId) => ({
+        agentId: "lead",
+        messageId,
+        at: Date.now(),
+      })),
+    }),
+    Date.now(),
+  );
+  expect(insights.every((n) => !n.related.length)).toBe(true);
+  const snapshot = { revision: 1, enabled: true, entries };
+  const recall = (query: string) =>
+    String(withOwnerMemory(query, snapshot, query, undefined, undefined, undefined, insights));
+  expect(recall("오케 여러 차례 대화한 주제는")).not.toContain("Topic · ");
+  expect(recall("블렌더")).not.toContain("Topic · 블렌더");
+  entries[1]!.text = "블렌더로 아바타를 제작하기로 결정함";
+  expect(recall("블렌더")).toContain(entries[1]!.text);
+  expect(recall("블렌더")).not.toContain("Topic · 여행");
 });

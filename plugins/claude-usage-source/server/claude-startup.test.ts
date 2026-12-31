@@ -10,11 +10,16 @@ it("joins simultaneous checks and never spins on the same expiry", async () => {
   const wake = createClaudeWake(start, () => time);
   await Promise.all([wake(1), wake(1), wake(1)]);
   await wake(2);
-  time = 3600000;
+  time = 30 * 60_000 - 1;
   await wake(1);
   expect(start).toHaveBeenCalledTimes(1);
-  await wake(2);
+  time++;
+  await Promise.all([wake(1), wake(1)]);
+  time += 30 * 60_000;
+  await wake(1);
   expect(start).toHaveBeenCalledTimes(2);
+  await wake(2);
+  expect(start).toHaveBeenCalledTimes(3);
 });
 it("re-reads only after waking the matching native login and never uses the stale value", async () => {
   let ready = false;
@@ -67,7 +72,10 @@ it("waits exactly thirty minutes between distinct Claude Code wake attempts, eve
   expect(start).toHaveBeenCalledTimes(2);
   time += 30 * 60_000;
   await wake(11);
-  expect(start).toHaveBeenCalledTimes(2);
+  expect(start).toHaveBeenCalledTimes(3);
+  time += 30 * 60_000;
+  await wake(11);
+  expect(start).toHaveBeenCalledTimes(3);
 });
 
 it("registers Claude with dormant account verification and native profile locators", () => {

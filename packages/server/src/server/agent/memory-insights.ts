@@ -1,7 +1,7 @@
 import type { OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
 import type { Inference } from "./memory-synthesis.js";
 import { credentialLabel, containsCredential, personalFact } from "./memory-facts.js";
-import { topicTerms, topicKey } from "./memory-topics.js";
+import { isLegacyMemoryTopic } from "@getpaseo/protocol/memory-quality";
 import { memoryConcept } from "./memory-recall.js";
 
 type Context = NonNullable<OwnerMemorySnapshot["context"]>;
@@ -50,6 +50,7 @@ export function notebookInsights(
     const independent =
       new Set(sources.map((s) => s.agentId)).size > 1 ||
       last - Math.min(...sources.map((e) => e.at)) >= day;
+    const legacy = isLegacyMemoryTopic(note);
     const heading = terms(note.key);
     const anchors = new Set([...heading, ...terms(note.text)]);
     // Resolve wiki links against this notebook only. Never follow paths or create notes.
@@ -59,25 +60,23 @@ export function notebookInsights(
         (m) => m[1]!.trim().normalize("NFKC").toLowerCase(),
       ),
     );
-    return { note, refs, last, independent, heading, anchors, links };
+    return { note, refs, last, independent, heading, anchors, links, legacy };
   });
-  return data.map(({ note, refs, last, independent, anchors, heading, links }) => {
+  return data.map(({ note, refs, last, independent, anchors, heading, links, legacy }) => {
     const related = data
       .filter((other) => other.note !== note)
       .map((other) => {
         const shared = [...anchors].filter((term) => other.anchors.has(term));
         const linked = shared.some((term) => heading.has(term) || other.heading.has(term));
         const sameSource = [...refs].some((id) => other.refs.has(id));
+        const skip = legacy || other.legacy;
         return {
           key: other.note.key,
           weight:
             (links.has(other.note.key.normalize("NFKC").toLowerCase()) ||
             other.links.has(note.key.normalize("NFKC").toLowerCase())
               ? 10000
-              : 0) +
-            (sameSource ? 5 : 0) +
-            (linked ? 2 : 0) +
-            shared.length,
+              : 0) + (skip ? 0 : (sameSource ? 5 : 0) + (linked ? 2 : 0) + shared.length),
         };
       })
       .filter((x) => x.weight >= 2)
@@ -172,9 +171,6 @@ export function historyReview(
     examined++;
     const value = personalFact(row.text);
     const facts = value ? [value] : preferences(row.text);
-    if (!facts.length)
-      for (const term of topicTerms(row.text))
-        facts.push({ key: topicKey(term), variant: term, text: term });
     for (const fact of facts) {
       const group = groups.get(fact.key) ?? new Map();
       group.set(row.id, { row, variant: fact.variant, text: fact.text });
@@ -194,21 +190,10 @@ function reviewCandidates(
     const facts = [...group.values()];
     if (new Set(facts.map((x) => x.variant)).size > 1) continue;
     const last = facts.at(-1)!;
-    let text = last.text;
-    if (key.startsWith("Topic · ")) {
-      if (last.row.at - facts[0].row.at < 1200000 || new Set(facts.map((x) => x.row.text)).size < 3)
-        continue;
-      text = /[가-힣]/u.test(last.row.text)
-        ? "여러 차례 대화한 주제 · " + text
-        : "Recurring subject · " + text;
-    }
+    const text = last.text;
     if (notes.some((n) => n.text === text)) continue;
     candidates.push({ key, text, count: group.size, examples: [facts[0].row.text, last.row.text] });
   }
-  candidates.sort(
-    (a, b) =>
-      Number(a.key.startsWith("Topic · ")) - Number(b.key.startsWith("Topic · ")) ||
-      b.count - a.count,
-  );
+  candidates.sort((a, b) => b.count - a.count);
   return candidates.slice(0, 12);
 }

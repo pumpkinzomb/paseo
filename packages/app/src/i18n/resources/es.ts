@@ -3189,6 +3189,8 @@ export const es: TranslationResources = {
     },
     cachedReports: en.providerUsage.cachedReports,
     reconnect: "Reconectar",
+    accountDiscoveryUnavailable:
+      "No se encontró una cuenta para consultar el uso. Actualiza o vuelve a conectarte.",
     reconnectHint: en.providerUsage.reconnectHint,
     goStatusUnavailable: en.providerUsage.goStatusUnavailable,
     goSubscriptionMissing: en.providerUsage.goSubscriptionMissing,

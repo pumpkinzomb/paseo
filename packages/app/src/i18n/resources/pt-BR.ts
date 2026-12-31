@@ -3178,6 +3178,8 @@ export const ptBR: TranslationResources = {
     },
     cachedReports: en.providerUsage.cachedReports,
     reconnect: "Reconectar",
+    accountDiscoveryUnavailable:
+      "Nenhuma conta encontrada para consultar o uso. Atualize ou reconecte-se.",
     reconnectHint: en.providerUsage.reconnectHint,
     goStatusUnavailable: en.providerUsage.goStatusUnavailable,
     goSubscriptionMissing: en.providerUsage.goSubscriptionMissing,

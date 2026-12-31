@@ -3210,6 +3210,8 @@ export const ru: TranslationResources = {
     },
     cachedReports: en.providerUsage.cachedReports,
     reconnect: "Подключить снова",
+    accountDiscoveryUnavailable:
+      "Аккаунт для проверки расхода не найден. Обновите данные или подключитесь заново.",
     reconnectHint: en.providerUsage.reconnectHint,
     goStatusUnavailable: en.providerUsage.goStatusUnavailable,
     goSubscriptionMissing: en.providerUsage.goSubscriptionMissing,

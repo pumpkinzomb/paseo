@@ -95,8 +95,11 @@ function GraphPanel({
         );
         return graph.current;
       })
-      .catch(() => {
-        if (live) fail(true);
+      .catch((cause: unknown) => {
+        if (!live) return;
+        console.warn("Memory graph initialization failed", cause);
+        host.current?.replaceChildren();
+        fail(true);
       });
     return () => {
       live = false;
@@ -147,28 +150,33 @@ function GraphPanel({
           data-testid="memory-canvas"
           onKeyDown={keys}
         />
-        {error && <Button onPress={reload}>{t("leadIdentity.retry")}</Button>}
-        <View style={styles.tools}>
-          <Button size="sm" variant="ghost" onPress={overview}>
-            {t("leadIdentity.history.overview")}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            accessibilityLabel={t("leadIdentity.history.zoomOut")}
-            onPress={zoomOut}
-          >
-            −
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            accessibilityLabel={t("leadIdentity.history.zoomIn")}
-            onPress={zoomIn}
-          >
-            +
-          </Button>
-        </View>
+        {error ? (
+          <View style={styles.failure}>
+            <Button onPress={reload}>{t("leadIdentity.retry")}</Button>
+          </View>
+        ) : (
+          <View style={styles.tools}>
+            <Button size="sm" variant="ghost" onPress={overview}>
+              {t("leadIdentity.history.overview")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              accessibilityLabel={t("leadIdentity.history.zoomOut")}
+              onPress={zoomOut}
+            >
+              −
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              accessibilityLabel={t("leadIdentity.history.zoomIn")}
+              onPress={zoomIn}
+            >
+              +
+            </Button>
+          </View>
+        )}
       </View>
       <View style={styles.legend}>
         <Text style={styles.detail}>
@@ -242,6 +250,7 @@ function GraphPanel({
 const styles = StyleSheet.create((theme) => ({
   wrap: { flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0 },
   surface: { flex: 1, minHeight: 0, overflow: "hidden" },
+  failure: { flex: 1, alignItems: "center", justifyContent: "center" },
   tools: {
     position: "absolute",
     right: theme.spacing[3],

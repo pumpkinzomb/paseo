@@ -37,21 +37,25 @@ export function restoreRewoundPrompt(
   agentId: string,
   text: string,
   attachments: UserComposerAttachment[] = [],
+  trayOccupied = false,
 ): boolean {
   const draftKey = buildDraftStoreKey({ serverId, agentId });
   const store = useDraftStore.getState();
   store.flushDraftText(draftKey);
   const draft = useDraftStore.getState().drafts[draftKey];
-  if (draft?.lifecycle === "active" && draft.input.attachments.length) return false;
-  if (draft?.lifecycle === "active" && draft.input.text.trim() && draft.input.text !== text) {
-    return false;
+  const active = draft?.lifecycle === "active" ? draft.input : undefined;
+  const current = active?.text ?? "";
+  // The tray can contain an upload not yet reflected in the persisted draft.
+  // Protect that upload without suppressing the independent text restore.
+  const restoreFiles = attachments.length > 0 && !trayOccupied && !active?.attachments.length;
+  if (!text && !restoreFiles) return false;
+  let merged = current;
+  if (text && !current.trim()) merged = text;
+  else if (text && current !== text && !current.startsWith(text + "\n\n")) {
+    merged = text + "\n\n" + current;
   }
-  if (
-    attachments.length &&
-    !store.restoreDraftInputIfEmpty({ draftKey, draft: { text, attachments } })
-  )
-    return false;
-  store.replaceDraftText({ draftKey, text });
+  if (restoreFiles) store.saveDraftInput({ draftKey, draft: { text: merged, attachments } });
+  store.replaceDraftText({ draftKey, text: merged });
   return true;
 }
 

@@ -74,7 +74,6 @@ export function useRewindAgentMutation(input: UseRewindAgentMutationInput): {
       );
       const restored =
         restore &&
-        !composer?.hasAttachments() &&
         restoreRewoundPrompt(
           input.serverId,
           input.agentId,
@@ -84,6 +83,7 @@ export function useRewindAgentMutation(input: UseRewindAgentMutationInput): {
             images: loaded,
             attachments: input.attachments,
           }),
+          composer?.hasAttachments(),
         );
       if (loaded.length < images.length) toast.show(t("rewind.errors.missingImages"));
       // COMPAT(timelineRewindOperations): added in v0.18.0, remove after 2027-05-25. A daemon with

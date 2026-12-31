@@ -67,9 +67,13 @@ export function createClaudeWake(start = initialize, now = Date.now) {
   let pending: Promise<void> | undefined;
   let next = 0;
   let lastExpiry: number | undefined;
+  let attempts = 0;
   return (expiry: number) => {
     if (pending) return pending;
-    if (lastExpiry === expiry || now() < next) return Promise.resolve();
+    // Initialization may finish without rotating the credential. Only a later
+    // expired read may retry it, once, with the same global cooldown.
+    if (now() < next || (lastExpiry === expiry && attempts >= 2)) return Promise.resolve();
+    attempts = lastExpiry === expiry ? attempts + 1 : 1;
     lastExpiry = expiry;
     next = now() + 30 * 60_000;
     pending = Promise.resolve()

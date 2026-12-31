@@ -84,6 +84,14 @@ const patterns = [
     "Occupation",
   ],
 ] as const;
+export function isLabeledPersonalFact(key: string, text: string) {
+  return patterns.some(
+    ([name, , label]) =>
+      name === key &&
+      text.startsWith(label + " · ") &&
+      text.slice(label.length + 3).trim().length > 0,
+  );
+}
 export function personalFact(message: string) {
   const value = message
     .normalize("NFKC")

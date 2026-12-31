@@ -3226,6 +3226,8 @@ export const ar: TranslationResources = {
     },
     cachedReports: en.providerUsage.cachedReports,
     reconnect: "إعادة الاتصال",
+    accountDiscoveryUnavailable:
+      "لم يتم العثور على حساب لعرض الاستخدام. حدّث البيانات أو أعد الاتصال.",
     reconnectHint: en.providerUsage.reconnectHint,
     goStatusUnavailable: en.providerUsage.goStatusUnavailable,
     goSubscriptionMissing: en.providerUsage.goSubscriptionMissing,

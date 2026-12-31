@@ -50,9 +50,11 @@ describe("restoreRewoundPrompt", () => {
 
   test("preserves typing while the rewind is in flight", () => {
     useDraftStore.getState().stageDraftText({ draftKey, text: "keep this draft" });
-    expect(restore()).toBe(false);
-    expect(useDraftStore.getState().getDraftInput(draftKey)?.text).toBe("keep this draft");
-    expect(useDraftStore.getState().textReplacementRequestByDraftKey[draftKey]).toBeUndefined();
+    expect(restore()).toBe(true);
+    expect(restore()).toBe(true);
+    expect(useDraftStore.getState().getDraftInput(draftKey)?.text).toBe(
+      text + "\n\nkeep this draft",
+    );
   });
 });
 
@@ -191,6 +193,6 @@ test("rewind restores files to the original draft and preserves them during a se
   const draftKey = buildDraftStoreKey({ serverId: "host", agentId: "files" });
   const attachments = composeRewoundAttachments({ text: "", attachments: [file], images: [image] });
   expect(restoreRewoundPrompt("host", "files", "", attachments)).toBe(true);
-  expect(restoreRewoundPrompt("host", "files", "other")).toBe(false);
-  expect(useDraftStore.getState().getDraftInput(draftKey)).toEqual({ text: "", attachments });
+  expect(restoreRewoundPrompt("host", "files", "other")).toBe(true);
+  expect(useDraftStore.getState().getDraftInput(draftKey)).toEqual({ text: "other", attachments });
 });

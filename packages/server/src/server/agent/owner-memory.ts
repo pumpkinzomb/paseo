@@ -34,7 +34,8 @@ import type { Similarities } from "./memory-vectors.js";
 import { rankMemory } from "./memory-recall.js";
 import type { LocalMemoryCatalog } from "./local-memory-catalog.js";
 import { personalFact, containsCredential, credentialLabel } from "./memory-facts.js";
-import { topicWindow, topicTerms, observeTopics, forgetTopic } from "./memory-topics.js";
+import { isLegacyMemoryTopic } from "@getpaseo/protocol/memory-quality";
+import { informativeObservation } from "./memory-topics.js";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { z } from "zod";
@@ -233,7 +234,7 @@ const EvidenceSchema = z
 const CandidateStateSchema = z
   .object({
     evidence: z.array(EvidenceSchema).max(EVIDENCE_CAP),
-    topics: topicWindow.optional(),
+    topics: z.unknown().optional(), // Read and discard the retired candidate window.
     recentEpisodes: z.array(episodeSchema).max(128).optional(),
     recovery: recoverySchema.optional(),
     legacyReceipts: z.array(receiptSchema).max(472).optional(),
@@ -662,61 +663,6 @@ export class OwnerMemory {
     progress.unfinished = false;
     return "ready";
   }
-  // Rebuild recurring subjects from still-present, confirmed messages only.
-  // A subject is not a preference. Never put the chat transcript into a note.
-  private async recoverTopics(
-    progress: NonNullable<CandidateState["recovery"]>,
-    ids: string[],
-    catalog: LocalMemoryCatalog,
-    current: () => boolean,
-  ) {
-    const refs = (progress.topicRows ?? [])
-      .filter((r) => ids.includes(r.agentId) && r.at > progress.after)
-      .sort((a, b) => a.at - b.at);
-    if (refs.length < 3) return;
-    let window: NonNullable<typeof progress.topicRows> = [];
-    const groups = new Map<
-      string,
-      ReturnType<typeof support> & { text: string; at: number; agentId: string; messageId: string }
-    >();
-    for (let i = 0; i < refs.length; i += 16) {
-      for (const row of catalog.admittedExcerpts(refs.slice(i, i + 16))) {
-        const terms = topicTerms(row.text);
-        if (!terms.length) continue;
-        const { agentId, messageId, at } = row;
-        const observation = observeTopics(window, terms, row.text, { agentId, messageId, at });
-        if (!observation) continue;
-        window = observation.rows;
-        for (const group of observation.matches) {
-          const last = group.at(-1);
-          if (last)
-            groups.set(last.key, { ...support(group), text: last.text, at, agentId, messageId });
-        }
-      }
-    }
-    for (const [key, entry] of [...groups].sort(
-      (a, b) => b[1].evidence.length - a[1].evidence.length || b[1].at - a[1].at,
-    )) {
-      const live = await this.read();
-      if (
-        !current() ||
-        !live.enabled ||
-        (await this.recoveryBoundary(live)) !== progress.after ||
-        live.entries.length >= MAX_ENTRIES ||
-        live.entries.filter((x) => x.key.startsWith("Topic · ")).length >= 8
-      )
-        return;
-      if (live.entries.some((e) => e.key.toLowerCase() === key.toLowerCase())) continue;
-      const saved = await this.apply(
-        { kind: "save", revision: live.revision, key, text: entry.text },
-        current,
-        { agentId: entry.agentId, messageId: entry.messageId },
-        true,
-        support(entry.evidence),
-      );
-      if (saved.revision > live.revision) progress.saved++;
-    }
-  }
   private async saveRecovered(
     progress: NonNullable<CandidateState["recovery"]>,
     snapshot: OwnerMemorySnapshot,
@@ -756,8 +702,6 @@ export class OwnerMemory {
       if (result.revision > latest.revision) progress.saved++;
     }
 
-    if (snapshot.entries.filter((e) => e.key.startsWith("Topic · ")).length < 8)
-      await this.recoverTopics(progress, ids, catalog, current);
     return true;
   }
 
@@ -837,6 +781,10 @@ export class OwnerMemory {
             raw === null
               ? { evidence: [], lastReviewAt: 0 }
               : CandidateStateSchema.parse(JSON.parse(raw));
+          delete this.candidateState.topics;
+          this.candidateState.evidence = this.candidateState.evidence.filter(
+            (item) => !item.variant.startsWith("topic:"),
+          );
           const snapshot = await this.read();
           const after = await this.recoveryBoundary(snapshot);
           this.candidateState.legacyReceipts ??= legacyReceipts(this.candidateState, after);
@@ -967,7 +915,6 @@ export class OwnerMemory {
     const fact = personalFact(message);
     if (!fact && (credentialLabel(message) || containsCredential(message))) return false;
     const candidates = fact ? [fact] : inferAutomaticOwnerPreferences(message);
-    const terms = candidates.length ? [] : topicTerms(message);
     const { agentId, messageId } = source;
     return this.withCandidates(async (state) => {
       const snapshot = await this.read();
@@ -983,37 +930,9 @@ export class OwnerMemory {
       if (!candidates.length) {
         this.engine.observe({ agentId, messageId, at: now, text: message });
         this.engine.stage(snapshot);
-      }
-      if (!terms.length && !candidates.length) {
-        if (this.engine.references().at(-1)?.messageId === messageId && authorize())
+        if ((episode || this.engine.references().at(-1)?.messageId === messageId) && authorize())
           await this.saveCandidates(state);
         return false;
-      }
-      if (terms.length) {
-        const observation = observeTopics(
-          (state.topics ?? []).filter((row) => row.at > now - EVIDENCE_TTL_MS),
-          terms,
-          message,
-          { agentId, messageId, at: now },
-        );
-        if (!observation || !authorize()) return false;
-        state.topics = observation.rows;
-        const room = Math.max(
-          0,
-          8 - snapshot.entries.filter((entry) => entry.key.startsWith("Topic · ")).length,
-        );
-        const inferred = observation.matches
-          .filter(
-            (group) =>
-              group.length &&
-              !snapshot.entries.some((entry) => entry.key === group[0]!.key) &&
-              !previous.some((item) => item.key === group[0]!.key),
-          )
-          .slice(0, Math.min(room, 2))
-          .flat();
-        state.evidence = [...previous, ...inferred].slice(-EVIDENCE_CAP);
-        await this.saveCandidates(state);
-        return inferred.length > 0;
       }
       const fresh = candidates.filter(
         (candidate) =>
@@ -1059,9 +978,6 @@ export class OwnerMemory {
         key === undefined
           ? []
           : state.evidence.filter((item) => item.key.toLowerCase() !== key.trim().toLowerCase());
-      const clear = key === undefined || key.startsWith("Topic · ");
-      if (clear && state.topics) state.topics = forgetTopic(state.topics, key);
-
       state.evidence = retained;
       await this.saveCandidates(state);
     });
@@ -1240,6 +1156,7 @@ export class OwnerMemory {
             value.entries.splice(index, 1);
           } else {
             const text = validatePreference(operation.text, key, automaticallyCaptured);
+            if (automaticallyCaptured && !informativeObservation(key, text)) return value;
             if (this.samePreference(value.entries[index], text)) return value;
             if (index === -1 && value.entries.length >= MAX_ENTRIES)
               throw Error("Personal memory is full");
@@ -1419,6 +1336,7 @@ function promptEntries(
           ({ item, relevant }) =>
             !containsCredential(item.key) &&
             !containsCredential(item.text) &&
+            !isLegacyMemoryTopic(item) &&
             (!item.key.startsWith("Topic · ") || relevant),
         )
         .map((match, index) => {
@@ -1593,7 +1511,6 @@ function reviewTooSoon(reason: string, lastReviewAt: number | undefined, now: nu
 function corroborated(items: CandidateState["evidence"], reason: string, agentId?: string) {
   if (reason === "compaction" && !items.some((item) => item.agentId === agentId)) return false;
   if (!synthesize(items)) return false;
-  if (items[0]?.variant.startsWith("topic:")) return items.length >= 3;
   if (reason === "conversation") return new Set(items.map((item) => item.messageId)).size >= 2;
   const first = items[0]!;
   return (

@@ -3175,6 +3175,8 @@ export const ja: TranslationResources = {
     },
     cachedReports: en.providerUsage.cachedReports,
     reconnect: "再接続",
+    accountDiscoveryUnavailable:
+      "使用量を確認できるアカウントが見つかりません。更新するか、再接続してください。",
     reconnectHint: en.providerUsage.reconnectHint,
     goStatusUnavailable: en.providerUsage.goStatusUnavailable,
     goSubscriptionMissing: en.providerUsage.goSubscriptionMissing,

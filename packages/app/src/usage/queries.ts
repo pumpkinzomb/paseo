@@ -38,6 +38,7 @@ import {
   type UsageQueryState,
   type AgentUsageView,
   type UsageRefresh,
+  isUsageRecoveryCard,
   upsertReport,
 } from "./model";
 import type { UsageReportEntry, UsageView } from "./types";
@@ -402,8 +403,16 @@ export function useReportRefresh(
       : agentUsageQueryKey(serverId, agentId, usageScopeKey);
   const mutation = useMutation({
     mutationKey: [...queryKey, "refresh", entry.id],
-    mutationFn: (attempted: UsageReportEntry) => getReport(serverId, attempted.id, true, agentId),
+    mutationFn: async (attempted: UsageReportEntry) => {
+      if (agentId === undefined && isUsageRecoveryCard(attempted)) {
+        await queryClient.cancelQueries({ queryKey, exact: true });
+        await refreshReports(queryClient, serverId);
+        return;
+      }
+      return getReport(serverId, attempted.id, true, agentId);
+    },
     onSuccess: (report, attempted) => {
+      if (agentId === undefined && isUsageRecoveryCard(attempted)) return;
       const next = report ? acknowledgeDeferredRefresh(report) : null;
       queryClient.setQueryData<UsageReportEntry[]>(queryKey, (reports) =>
         reports ? replaceReport(reports, attempted.id, next) : reports,

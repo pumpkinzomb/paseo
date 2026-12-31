@@ -3274,6 +3274,7 @@ export const zhCN: TranslationResources = {
     },
     cachedReports: "最近一次请求失败，当前显示上次加载的用量。",
     reconnect: "重新连接",
+    accountDiscoveryUnavailable: "找不到可查询用量的账号。请刷新或重新连接。",
     reconnectHint:
       "启动提供商原生 CLI 登录流程。在浏览器完成登录后将重新查找用量账号。其他工具的凭据不会更改。",
     goStatusUnavailable: "无法获取此工作区的 Go 用量。请刷新或连接其他账号。",

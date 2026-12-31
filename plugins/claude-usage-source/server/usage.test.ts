@@ -2371,3 +2371,29 @@ it("rechecks a newly expired native login during discovery before choosing a fal
   );
   expect(accounts[0]?.key).toBe("rotated.org");
 });
+
+it.each([true, false])(
+  "rechecks a disappearing native record once (returns=%s)",
+  async (returns) => {
+    let reads = 0;
+    const accounts = await discover(
+      { kind: "global" },
+      {
+        ...tokenLookup("transient-native"),
+        platform: "darwin",
+        env: { USER: "fixture" },
+        readKeychainCredentials: async () => {
+          reads++;
+          if (reads === 2 || (reads > 2 && !returns)) return null;
+          return { claudeAiOauth: { accessToken: reads === 1 ? "old" : "fresh" } };
+        },
+      },
+      async (_url, init) => {
+        expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer fresh");
+        return jsonResponse({ account: { uuid: "returned" }, organization: { uuid: "org" } });
+      },
+    );
+    expect(reads).toBe(3);
+    expect(accounts.map((a) => a.key)).toEqual(returns ? ["returned.org"] : []);
+  },
+);

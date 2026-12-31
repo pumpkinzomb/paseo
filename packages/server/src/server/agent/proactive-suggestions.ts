@@ -1,3 +1,4 @@
+import { isLegacyMemoryTopic } from "@getpaseo/protocol/memory-quality";
 import type { Hit } from "./linked-memory.js";
 import { TASK_IN_USE } from "../task-process-consumers.js";
 import { eligibleExcerpt, originalDigest, type Decision } from "./memory-consolidation.js";
@@ -268,7 +269,7 @@ function memoryCandidate(
     state.memoryChecks?.filter((c) => now - c.at < TOPIC_DEDUP_WINDOW).map((c) => c.id),
   );
   const notes: Array<{ key: string; text: string; updatedAt: string; reference?: Hit }> = [
-    ...memory.entries,
+    ...memory.entries.filter((entry) => !isLegacyMemoryTopic(entry)),
     ...references.map((reference) => ({
       key: reference.key,
       text: reference.text,
@@ -787,7 +788,7 @@ export class ProactiveSuggestions {
         ...(cue.messageId ? { messageId: cue.messageId } : {}),
       });
     if (memory.enabled) {
-      for (const entry of memory.entries) {
+      for (const entry of memory.entries.filter((note) => !isLegacyMemoryTopic(note))) {
         const storedAt = Date.parse(entry.updatedAt);
         if (!Number.isFinite(storedAt) || storedAt > now) continue;
         const cue = recognizeOwnerCue(entry.text, storedAt);

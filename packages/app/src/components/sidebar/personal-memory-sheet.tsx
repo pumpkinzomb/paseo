@@ -1,3 +1,4 @@
+import { isLegacyMemoryTopic } from "@getpaseo/protocol/memory-quality";
 import { MemoryMap } from "./memory-map-view";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Linking, Text, View } from "react-native";
@@ -218,6 +219,17 @@ export function PersonalMemorySheet({
     const editNote = (entry: Entry) => () => select(entry);
     return { saveNote, removeNote, toggleMemory, addNote, editNote, review, recover };
   }, [snapshot, change, keyInput, textInput, select, t]);
+  const mapSnapshot = useMemo(
+    () =>
+      snapshot && {
+        ...snapshot,
+        entries: snapshot.entries.filter((entry) => !isLegacyMemoryTopic(entry)),
+      },
+    [snapshot],
+  );
+  const memoryMap = mapSnapshot && (
+    <MemoryMap snapshot={mapSnapshot} edit={select} busy={busy} editing={!!editor} />
+  );
   const linkedVisible = snapshot ? showLinked(snapshot, editor) : false;
   const linkedPanel = linkedVisible ? <LinkedMemorySearch manage={manage} /> : null;
   function renderNotebook() {
@@ -244,7 +256,7 @@ export function PersonalMemorySheet({
             {t("leadIdentity.memory.new")}
           </Button>
         </View>
-        {<MemoryMap snapshot={snapshot} edit={select} busy={busy} editing={!!editor} />}
+        {memoryMap}
         <HistoryReview
           snapshot={snapshot}
           editing={editor !== null}

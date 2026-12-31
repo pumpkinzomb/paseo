@@ -476,6 +476,7 @@ jobs:
         run: |
           pnpm --filter @getpaseo/expo-two-way-audio run build
           cd packages/app && PASEO_WEB_PLATFORM=electron pnpm exec expo export --platform web
+          node ../../scripts/check-memory-graph-export.mjs dist
 
       - name: Verify Windows daemon process control
         if: ${{ runner.os == 'Windows' }}

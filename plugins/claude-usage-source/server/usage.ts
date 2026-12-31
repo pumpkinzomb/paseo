@@ -448,7 +448,12 @@ export async function discover(
     let credentials = await resolveClaudeCredentials(input, lookup);
     // Discovery can see the old credential before an account key exists. Give
     // Claude one write window per discovery, never one delay per login.
-    if (!waitedForRotation && credentials && justExpired(input, credentials, lookup)) {
+    // Selecting a Keychain route already required a successful read. A
+    // missing second read may be a rotation gap. Never reuse the old value.
+    if (
+      !waitedForRotation &&
+      (credentials ? justExpired(input, credentials, lookup) : input.route.store === "keychain")
+    ) {
       waitedForRotation = true;
       await delay(350);
       credentials = await resolveClaudeCredentials(input, lookup);

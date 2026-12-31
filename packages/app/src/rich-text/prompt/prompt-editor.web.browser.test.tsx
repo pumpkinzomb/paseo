@@ -165,6 +165,33 @@ describe("PromptEditor undo history", () => {
 });
 
 describe("PromptEditor IME composition on the web", () => {
+  it("keeps Korean syllables intact and publishes each commit across repeated focus requests", async () => {
+    const mounted = mountEditor();
+    await focusEditor(mounted);
+    const committed: string[] = [];
+    let prefix = "";
+    for (const [syllable, candidates] of [
+      ["이", ["ㅇ", "이", "익"]],
+      ["거", ["ㄱ", "거"]],
+      ["왜", ["ㅇ", "오", "왜"]],
+      ["입", ["ㅇ", "이", "입"]],
+      ["력", ["ㄹ", "려", "력"]],
+    ] as const) {
+      for (const candidate of candidates) {
+        await composeText(candidate);
+        await waitForFrames(1);
+        mounted.handle().focus();
+        expect(shownText(mounted.editor())).toBe(prefix + candidate);
+        expect(mounted.recorded.changes).toEqual(committed);
+      }
+      await commitComposition(syllable);
+      prefix += syllable;
+      committed.push(prefix);
+      await expectText(mounted, prefix);
+      await expect.poll(() => mounted.recorded.changes).toEqual(committed);
+    }
+  });
+
   it("replaces the selected text with the composed text", async () => {
     const mounted = mountEditor({ initialText: "hello world" });
     await focusEditor(mounted);

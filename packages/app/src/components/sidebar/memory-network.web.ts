@@ -1,3 +1,5 @@
+// oxlint-disable-next-line import/no-unassigned-import -- Register selection.interrupt before Metro lazily loads zoom.
+import "d3-transition";
 import ForceGraph from "force-graph";
 import { forceLink, forceManyBody, forceCollide, forceX, forceY } from "d3-force";
 import type { buildMemoryMap } from "./memory-map";

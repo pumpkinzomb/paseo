@@ -1,5 +1,5 @@
 import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assistantWorkspaceDirectory } from "../default-assistant/index.js";
@@ -232,7 +232,7 @@ test("independent memory persists across restarts and learns from distinct reque
   }
 });
 
-test("ordinary conversation builds a topic over time without preference syntax, even across restarts and provider handoff", async () => {
+test("repeating a subject across restarts and provider handoff never promotes it to a fact", async () => {
   const home = await createTempDir("ordinary-memory-");
   let now = Date.now();
   const notebook = () => new OwnerMemory(home, () => now).forConversation("logical-lead");
@@ -254,15 +254,13 @@ test("ordinary conversation builds a topic over time without preference syntax, 
   await send("타임라인을 다시 확인할래?", "6", "after");
   const store = notebook();
   const saved = await store.read();
-  expect(saved.entries.map((e) => e.key)).toEqual(["Topic · timeline"]);
-  expect(withOwnerMemory("확인", saved, "타임라인")).toContain("Topic · timeline");
-  await store.apply({ kind: "remove", key: saved.entries[0]!.key, revision: saved.revision }, auth);
-  await store.forgetCandidates(auth, saved.entries[0]!.key);
+  expect(saved.entries).toEqual([]);
+  expect(withOwnerMemory("확인", saved, "타임라인")).not.toContain("Topic · timeline");
   await send("타임라인은 이제 괜찮아?", "7");
   expect((await notebook().read()).entries).toHaveLength(0);
 });
 
-test("a long conversation groups equivalent topics while keeping separate subjects and conflicting preferences distinct", async () => {
+test("a long conversation stores neither repeated keywords nor contradictory preferences", async () => {
   const home = await createTempDir("conversation-topics-");
   let now = Date.now();
   const memory = new OwnerMemory(home, () => now).forConversation("thread");
@@ -290,15 +288,9 @@ test("a long conversation groups equivalent topics while keeping separate subjec
     )
       await memory.consolidateCandidates("conversation", active);
   }
-  expect((await memory.read()).entries.map((item) => item.key).sort()).toEqual([
-    "Topic · merge",
-    "Topic · render",
-  ]);
   const snapshot = await memory.read();
-  expect(withOwnerMemory("인사", snapshot, "안녕")).not.toContain("Topic · ");
-  const relevant = withOwnerMemory("계속", snapshot, "병합을 계속하자");
-  expect(relevant).toContain("Topic · merge");
-  expect(relevant).not.toContain("Topic · render");
+  expect(snapshot.entries).toEqual([]);
+  expect(withOwnerMemory("계속", snapshot, "병합을 계속하자")).not.toContain("Topic · ");
   const revision = snapshot.revision;
   await memory.captureFromConversation("짧은 답변이 좋아", active, {
     agentId: "a",
@@ -392,4 +384,32 @@ test("coordinator can revisit older interests without a forced confirmation or t
   expect(
     withOwnerMemory(raw, snapshot, raw, undefined, undefined, undefined, insights),
   ).not.toContain(entry.text);
+});
+
+test("legacy topic candidates never revive on compaction, but a brief stable preference survives", async () => {
+  const home = await createTempDir("legacy-keywords-");
+  const auth = () => true;
+  const now = Date.now();
+  await writeFile(
+    join(home, "personal-memory-candidates-v1.json"),
+    JSON.stringify({
+      lastReviewAt: 0,
+      topics: [],
+      evidence: [1, 2, 3].map((i) => ({
+        key: "Topic · 블렌더",
+        text: "여러 차례 대화한 주제는 ‘블렌더’입니다.",
+        variant: "topic:블렌더",
+        agentId: "a",
+        messageId: String(i),
+        at: now - i * 1000,
+      })),
+    }),
+  );
+  const memory = new OwnerMemory(home);
+  expect(await memory.consolidateCandidates("compaction", auth, "a")).toBe(0);
+  expect((await memory.context(["a"])).pending).toBe(0);
+  for (const [i, msg] of ["짧은 답변이 좋아", "짧은 답변을 선호해"].entries())
+    await memory.captureFromConversation(msg, auth, { agentId: "a", messageId: "new" + i });
+  expect(await memory.consolidateCandidates("conversation", auth)).toBe(1);
+  expect((await new OwnerMemory(home).read()).entries.map((e) => e.key)).toEqual(["Reply length"]);
 });

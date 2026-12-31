@@ -3220,6 +3220,8 @@ export const fr: TranslationResources = {
     },
     cachedReports: en.providerUsage.cachedReports,
     reconnect: "Reconnecter",
+    accountDiscoveryUnavailable:
+      "Aucun compte trouvé pour le suivi de la consommation. Actualisez ou reconnectez-vous.",
     reconnectHint: en.providerUsage.reconnectHint,
     goStatusUnavailable: en.providerUsage.goStatusUnavailable,
     goSubscriptionMissing: en.providerUsage.goSubscriptionMissing,

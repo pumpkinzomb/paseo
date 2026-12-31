@@ -1,5 +1,4 @@
 import { decisionExcerpt, eligibleExcerpt, originalDigest } from "./memory-consolidation.js";
-import { observeTopics, topicTerms, topicWindow } from "./memory-topics.js";
 import { memoryConcept } from "./memory-recall.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
@@ -20,7 +19,6 @@ export const receiptSchema = reference.extend({
 export type Receipt = z.infer<typeof receiptSchema>;
 export const recoverySchema = z.object({
   extractionVersion: z.number().optional(),
-  topicRows: topicWindow.optional(),
   patterns: z
     .object({
       fingerprint: z.string(),
@@ -80,18 +78,7 @@ export function collect(state: Recovery, row: HistoryRow, extract: Extract) {
   const episode = experience({ agentId: row.agent, messageId: row.id, at: row.at, text: row.text });
   if (episode) state.episodes = [...(state.episodes ?? []), episode].slice(-256);
   const items = signals(decisionExcerpt(row.text) ?? row.text, extract);
-  if (!items.length) {
-    const terms = topicTerms(row.text);
-    if (terms.length) {
-      const observed = observeTopics(state.topicRows ?? [], terms, row.text, {
-        agentId: row.agent,
-        messageId: row.id,
-        at: row.at,
-      });
-      if (observed) state.topicRows = observed.rows;
-    }
-    return;
-  }
+  if (!items.length) return;
   state.eligible++;
   for (const item of items) {
     let group = state.groups.find((g) => g.key === item.key);

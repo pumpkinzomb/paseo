@@ -188,3 +188,25 @@ it.each([
     expect(terminal.killTerminal).not.toHaveBeenCalled();
   },
 );
+
+it.each(["claude", "codex", "cursor", "grok"])(
+  "rediscovers missing %s accounts via refresh or explicit sign-in",
+  async (source) => {
+    await i18n.changeLanguage("ko");
+    entry.id = source + ":$source";
+    entry.sourceId = source;
+    entry.sourceLabel = source;
+    entry.report = { status: "error", error: "No usage accounts discovered for this source." };
+    render();
+    expect(container.textContent).toContain("사용량을 조회할 계정을");
+    expect(button()).not.toBeNull();
+    await act(async () =>
+      container.querySelector<HTMLElement>('[data-testid="usage-refresh"]')!.click(),
+    );
+    await vi.waitFor(() => expect(client.fetchQuery).toHaveBeenCalledOnce());
+    expect(state.login).not.toHaveBeenCalled();
+    await act(async () => button()!.click());
+    expect(state.login).toHaveBeenCalledWith(source);
+    expect(client.fetchQuery).toHaveBeenCalledTimes(2);
+  },
+);

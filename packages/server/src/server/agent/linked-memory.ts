@@ -1,3 +1,4 @@
+import { isLegacyMemoryTopic } from "@getpaseo/protocol/memory-quality";
 import { managementRecord } from "./session-role.js";
 import type { MemoryLookup, MemoryResults, OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
 import type { OwnerMemory } from "./owner-memory.js";
@@ -121,7 +122,12 @@ async function collect(ctx: LocalSearch, withOwner: boolean) {
         const data = await store.read().catch(() => null);
         if (!data?.enabled || containsCredential(lead)) return;
         for (const entry of data.entries) {
-          if (containsCredential(entry.key) || containsCredential(entry.text)) continue;
+          if (
+            isLegacyMemoryTopic(entry) ||
+            containsCredential(entry.key) ||
+            containsCredential(entry.text)
+          )
+            continue;
           items.push({ anchor, lead, entry, store, revision: data.revision });
         }
       }),

@@ -462,6 +462,26 @@ it("looks up other notebooks on demand only, showing sources and offline hosts",
   );
 });
 
+it("retains the old automatic keyword for manual editing without presenting it as a map", async () => {
+  state.memory.mockResolvedValue({
+    revision: 7,
+    enabled: true,
+    entries: [
+      {
+        key: "Topic · 지형",
+        text: "여러 차례 대화한 주제는 ‘지형’입니다.",
+        updatedAt: "2026-12-04T00:00:00.000Z",
+        source: { kind: "conversation", agentId: "a" },
+      },
+    ],
+  });
+  render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
+  fireEvent.click(screen.getByText("leadIdentity.memory.title"));
+  expect(await screen.findByText("Topic · 지형")).toBeTruthy();
+  expect(screen.queryByTestId("memory-map-toggle")).toBeNull();
+  expect(state.memory).toHaveBeenCalledTimes(1);
+});
+
 it("opens the notebook map, follows a link and edits the selected memory without saving on view", async () => {
   state.memory.mockResolvedValue({
     revision: 7,
