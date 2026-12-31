@@ -1,3 +1,4 @@
+import { memoryLinkResolver } from "@getpaseo/protocol/memory-quality";
 import type { OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
 import {
   forceSimulation,
@@ -20,17 +21,17 @@ interface Edge {
   target: Node;
   explicit: boolean;
 }
-const normalize = (key: string) => key.trim().normalize("NFKC").toLowerCase();
 export function buildMemoryMap(
   entries: Note[],
   insights: Array<{ key: string; related: string[] }> = [],
   settle = true,
 ) {
   const nodes: Node[] = entries.map((note) => ({ note, degree: 0, missing: [] }));
-  const lookup = new Map(nodes.map((n) => [normalize(n.note.key), n]));
+  const resolve = memoryLinkResolver(entries.map((entry) => entry.key));
+  const lookup = new Map(nodes.map((n) => [n.note.key, n]));
   const edges = new Map<string, Edge>();
   function link(source: Node, name: string, explicit: boolean) {
-    const target = lookup.get(normalize(name));
+    const target = lookup.get(resolve(name) ?? "");
     if (!target) {
       if (explicit && !source.missing.includes(name)) source.missing.push(name);
       return;
@@ -49,11 +50,11 @@ export function buildMemoryMap(
       link(node, match[1]!.trim(), true);
   }
   for (const insight of insights) {
-    const node = lookup.get(normalize(insight.key));
+    const node = lookup.get(resolve(insight.key) ?? "");
     if (node) for (const name of insight.related) link(node, name, false);
   }
   const links = Array.from(edges.values());
-  // Bounded notebook (64). Settle once, without keeping an animation timer alive.
+  // Settle once, without keeping an animation timer alive.
   if (settle)
     forceSimulation(nodes)
       .stop()
@@ -62,7 +63,7 @@ export function buildMemoryMap(
       .force("charge", forceManyBody().strength(-280))
       .force("link", forceLink<Node, Edge>(links).distance(68).strength(0.6))
       .force("spacing", forceCollide(28))
-      .tick(110);
+      .tick(nodes.length > 200 ? 50 : 110);
   return { nodes, links };
 }
 

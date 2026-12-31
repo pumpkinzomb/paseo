@@ -2553,7 +2553,7 @@ export const en = {
       server: {
         title: "Relay server",
         default: "Default",
-        defaultHint: "relay.paseo.sh (hosted by Paseo)",
+        defaultHint: "relay.paseo.sh (hosted by paseo.sh)",
         custom: "Custom",
         customHint: "Your own relay server",
         encryption: "Traffic is end-to-end encrypted. The relay can't read it.",
@@ -4966,6 +4966,7 @@ export const en = {
       previous: "Previous memory",
       recovery:
         "Reviewed {{examined}} messages · {{experiences}} possible decisions or experiences · {{eligible}} preference or fact signals · {{saved}} memories recovered · {{conflicts}} conflicts",
+      mapExcluded: "Keyword notes excluded: {{total}}",
       map: "Memory map",
       explicit: "Direct links",
       suggested: "Suggested",
@@ -4976,7 +4977,7 @@ export const en = {
       zoomOut: "Zoom out",
       related: "Related memories",
       duplicate: "This name is taken. Choose a different one or edit the existing memory.",
-      review: "Find memories and check earlier answers",
+      review: "Review past chats and answers",
       found: "{{total}} memory candidates",
       expand: "Expand",
       examined: "Reviewed {{total}} recent requests. Only drafts you save become memories.",

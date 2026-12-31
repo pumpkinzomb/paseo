@@ -153,8 +153,7 @@ test.runIf(worker)(
     expect(similarities!.scores[0] - similarities!.scores[1]).toBeGreaterThan(0.2);
     const prompt = String(withOwnerMemory(query, snapshot, query, undefined, similarities));
     expect(prompt).toContain("우산");
-    expect(prompt).toContain("맥북");
-    expect(prompt.indexOf("우산")).toBeLessThan(prompt.indexOf("맥북"));
+    expect(prompt).not.toContain("맥북");
     expect(row()?.size).toBe(1536);
     expect(warn).not.toHaveBeenCalled();
   },

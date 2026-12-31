@@ -70,24 +70,31 @@ export async function similarity(
     if (vector) vectors[i] = vector;
     else misses.push(i);
   }
-  const output = await model.embed([query.slice(0, 512), ...misses.map((i) => inputs[i].text)]);
-  if (!output || output.length !== misses.length + 1 || !output.every(valid)) return;
-  if (misses.length)
-    db.write((sql) => {
-      for (const [offset, i] of misses.entries()) {
-        const row = rows[i]!;
-        vectors[i] = output[offset + 1];
-        // A concurrent edit, deletion or re-addition supersedes this in-flight result.
-        sql.run(
-          "UPDATE local_memory_records SET vector=?,model=? WHERE id=? AND version=? AND deleted_at IS NULL",
-          new Uint8Array(vectors[i].buffer, vectors[i].byteOffset, vectors[i].byteLength),
-          MODEL_ID,
-          row.id,
-          row.version,
-        );
-      }
-    });
-  return { scores: vectors.map((v) => cosine(output[0], v)), vectors };
+  let queryVector: Float32Array;
+  let offset = 0;
+  do {
+    const batch = misses.slice(offset, offset + 32);
+    offset += batch.length;
+    const output = await model.embed([query.slice(0, 512), ...batch.map((i) => inputs[i].text)]);
+    if (!output || output.length !== batch.length + 1 || !output.every(valid)) return;
+    queryVector = output[0];
+    if (batch.length)
+      db.write((sql) => {
+        for (const [position, i] of batch.entries()) {
+          const row = rows[i]!;
+          vectors[i] = output[position + 1];
+          // A concurrent edit, deletion or re-addition supersedes this in-flight result.
+          sql.run(
+            "UPDATE local_memory_records SET vector=?,model=? WHERE id=? AND version=? AND deleted_at IS NULL",
+            new Uint8Array(vectors[i].buffer, vectors[i].byteOffset, vectors[i].byteLength),
+            MODEL_ID,
+            row.id,
+            row.version,
+          );
+        }
+      });
+  } while (offset < misses.length);
+  return { scores: vectors.map((v) => cosine(queryVector, v)), vectors };
 }
 
 export async function boundedRecall<T>(work: Promise<T>, limit: number) {

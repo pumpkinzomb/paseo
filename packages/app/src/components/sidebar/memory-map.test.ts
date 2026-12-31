@@ -16,7 +16,7 @@ it("keeps all explicit links, separates suggested links and ignores foreign targ
   expect(projectMemoryMap(graph, 280, 330, 1, "B").neighbors.size).toBe(2);
   expect(entries[0]).not.toHaveProperty("x");
 });
-it.each([1, 20, 64])("fits %i entries in a narrow panel and recenters zoom", (count) => {
+it.each([1, 20, 64, 256])("fits %i entries in a narrow panel and recenters zoom", (count) => {
   const graph = buildMemoryMap(
     Array.from({ length: count }, (_, i) => note(String(i), i ? "[[0]]" : "")),
   );
@@ -27,4 +27,13 @@ it.each([1, 20, 64])("fits %i entries in a narrow panel and recenters zoom", (co
     y: 165,
     label: true,
   });
+});
+
+it("repairs spacing differences only for an unambiguous title", () => {
+  const source = note("A", "[[ video   review |editor]]");
+  const target = note("Video review");
+  expect(buildMemoryMap([source, target]).links).toHaveLength(1);
+  const ambiguous = buildMemoryMap([source, target, note("Video  review")]);
+  expect(ambiguous.links).toHaveLength(0);
+  expect(ambiguous.nodes[0]?.missing).toEqual(["video   review"]);
 });

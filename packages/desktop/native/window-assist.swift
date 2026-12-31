@@ -335,6 +335,18 @@ func pending() -> [String:String]? {
     let scope = request["scope"], grantKey(scope) != nil else { return nil }
   return request
 }
+let captureKey = "NekoCaptureRequest.v1"
+let screenAskedKey = "NekoCaptureRequested.v1"
+func liveCapture(_ store: UserDefaults, id: String, now: Double) -> Bool {
+  guard UUID(uuidString: id) != nil,
+    let req = store.dictionary(forKey: captureKey) as? [String:String],
+    req["id"] == id, let expiry = Double(req["until"] ?? ""),
+    expiry > now, expiry <= now + 72,
+    let pin = req["pin"], hasGrant(store, "mac", pin),
+    let pid = Int32(req["pid"] ?? ""), pid > 0, kill(pid,0) == 0
+  else { return false }
+  return true
+}
 let trusted = AXIsProcessTrusted()
 if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access" {
   guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath(),
@@ -343,6 +355,19 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access
     parent.deletingLastPathComponent().deletingLastPathComponent() == executable.deletingLastPathComponent().deletingLastPathComponent()
   else { end("Invalid desktop parent") }
   let action = CommandLine.arguments[2]
+  if action == "request-screen" {
+    guard #available(macOS 14.0, *), trusted, CommandLine.arguments.count == 4 else { exit(0) }
+    let id = CommandLine.arguments[3]
+    func current() -> Bool { liveCapture(prefs, id:id, now:Date().timeIntervalSince1970) }
+    guard current(), !CGPreflightScreenCaptureAccess() else { send(["openScreenSettings":false]); exit(0) }
+    // A previous denial cannot be prompted again. Keep ordinary settings visits passive.
+    if !prefs.bool(forKey: screenAskedKey) {
+      prefs.set(true,forKey:screenAskedKey)
+      if CGRequestScreenCaptureAccess() { send(["openScreenSettings":false]); exit(0) }
+    }
+    send(["openScreenSettings":current() && !CGPreflightScreenCaptureAccess()])
+    exit(0)
+  }
   if action == "duet" || action == "open-dot" || action == "open-duet" {
     let dot = action == "open-dot"
     let id = dot ? "com.openai.codex" : "com.anthropic.claudefordesktop"
@@ -860,6 +885,31 @@ var refs = [String: Item]()
     }
     send(["windows": rows, "desktop": true])
   }
+  static var showedCaptureSetup = false
+  @MainActor static func waitForScreenAccess(_ unchanged: () -> Bool) async -> Bool {
+    if CGPreflightScreenCaptureAccess() { return true }
+    guard !showedCaptureSetup, let executable = Bundle.main.executableURL else { return false }
+    let id = UUID().uuidString
+    guard let url = URL(string:"paseo://capture-access/" + id) else { return false }
+    let bundle = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let deadline = Date().addingTimeInterval(60)
+    prefs.set(["id":id,"pin":owner,"until":String(deadline.timeIntervalSince1970),
+      "pid":String(getpid())],forKey:captureKey)
+    defer {
+      if prefs.dictionary(forKey:captureKey)?["id"] as? String == id { prefs.removeObject(forKey:captureKey) }
+    }
+    showedCaptureSetup = true
+    do {
+      let config = NSWorkspace.OpenConfiguration()
+      config.activates = false
+      _ = try await NSWorkspace.shared.open([url], withApplicationAt:bundle, configuration:config)
+    } catch { showedCaptureSetup = false; return false }
+    while Date() < deadline && !Task.isCancelled && unchanged() {
+      if CGPreflightScreenCaptureAccess() { showedCaptureSetup = false; return true }
+      do { try await Task.sleep(nanoseconds:500_000_000) } catch { break }
+    }
+    return false
+  }
   // AX references and ScreenCaptureKit IDs are different. Never guess by title alone.
   @available(macOS 14.0, *)
   @MainActor static func captureSelected() async {
@@ -868,16 +918,18 @@ var refs = [String: Item]()
       let frame = bounds(window), frame.width > 0, frame.height > 0,
       let title = attr(window, kAXTitleAttribute) as? String, !title.isEmpty
     else { send(["capture":"select_window"]); return }
-    guard CGPreflightScreenCaptureAccess() else {
-      send(["capture":"permission_required","settings":"paseo://settings/mac-control"])
-      return
-    }
     let selected = window
     var pid: pid_t = 0
     guard AXUIElementGetPid(selected, &pid) == .success else { send(["capture":"select_window"]); return }
     func unchanged() -> Bool {
       authorized() && AXIsProcessTrusted() && hasWindow && valid() && CFEqual(selected,window)
         && bounds(selected) == frame && attr(selected,kAXTitleAttribute) as? String == title
+    }
+    let granted = await waitForScreenAccess(unchanged)
+    guard unchanged() else { send(["capture":"window_changed"]); return }
+    guard granted else {
+      send(["capture":"permission_required","settings":"paseo://settings/mac-control"])
+      return
     }
     do {
       let list = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly:true)

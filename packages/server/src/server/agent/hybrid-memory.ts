@@ -66,13 +66,14 @@ function fuse(
 
 function rerank(candidates: Candidate[], vectors?: Float32Array[]) {
   const remaining = new Set(candidates);
-  const penalties = new Float32Array(candidates.length);
+  // Shortlisted candidates retain their original, potentially sparse indices.
+  const penalties = new Map<Candidate, number>();
   const ordered: Candidate[] = [];
   while (remaining.size) {
     let best: Candidate | undefined;
     let max = -Infinity;
     for (const item of remaining) {
-      const redundancy = penalties[item.index];
+      const redundancy = penalties.get(item) ?? 0;
       const utility = item.score * (1 - redundancy);
       if (utility > max || (utility === max && best && item.updated > best.updated)) {
         best = item;
@@ -84,9 +85,12 @@ function rerank(candidates: Candidate[], vectors?: Float32Array[]) {
     remaining.delete(best);
     if (vectors)
       for (const item of remaining)
-        penalties[item.index] = Math.max(
-          penalties[item.index],
-          cosine(vectors[item.index], vectors[best.index]) - 0.7,
+        penalties.set(
+          item,
+          Math.max(
+            penalties.get(item) ?? 0,
+            cosine(vectors[item.index], vectors[best.index]) - 0.7,
+          ),
         );
   }
   return ordered;
@@ -100,7 +104,7 @@ export function hybridRank(
   now = Date.now(),
 ) {
   const window = timeWindow(query, now);
-  const links = relationships(docs, similarities?.vectors);
+
   const candidates = docs.map(({ updated }, index) => {
     const similarity = similarities?.scores[index] ?? 0;
     const temporal =
@@ -115,9 +119,19 @@ export function hybridRank(
       temporal,
       graph: 0,
       score: 0,
-      related: links[index],
+      related: [] as number[],
     };
   });
+  // Score every record, but bound quadratic graph and diversity work independently.
+  const windowSize = 64;
+  const best = candidates
+    .toSorted((a, b) => b.semantic + Math.log1p(b.lexical) - (a.semantic + Math.log1p(a.lexical)))
+    .slice(0, windowSize);
+  const links = relationships(
+    best.map((c) => docs[c.index]),
+    similarities?.vectors && best.map((c) => similarities.vectors[c.index]),
+  );
+  for (const [i, item] of best.entries()) item.related = links[i].map((j) => best[j].index);
   const relevant = candidates.filter((c) => c.semantic || c.lexical);
   for (const c of relevant) {
     c.graph = c.related.filter((i) => candidates[i].semantic || candidates[i].lexical).length;
@@ -131,5 +145,10 @@ export function hybridRank(
     const logit = similarities?.cross?.get(candidate.index);
     if (logit !== undefined) candidate.score *= 1 + 0.55 * Math.tanh(logit / 5);
   }
-  return rerank(candidates, similarities?.vectors);
+  if (candidates.length <= windowSize) return rerank(candidates, similarities?.vectors);
+  candidates.sort((a, b) => b.score - a.score || b.updated - a.updated);
+  return [
+    ...rerank(candidates.slice(0, windowSize), similarities?.vectors),
+    ...candidates.slice(windowSize),
+  ];
 }

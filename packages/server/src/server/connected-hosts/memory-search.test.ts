@@ -1,3 +1,4 @@
+import { memoryTokens, memoryTokenBudget } from "../agent/memory-budget.js";
 import { expect, test, vi, onTestFinished } from "vitest";
 import { timelineSchema } from "../agent/timeline/index.js";
 import { join } from "node:path";
@@ -144,7 +145,7 @@ test("only reachable hosts receive a lookup, slow peer cannot delay replies inde
     ),
   ).rejects.toThrow("not paired");
 });
-test("limited context includes at most three unique notes, no secrets or generic follow-ups", () => {
+test("linked notes share a token budget, exclude secrets and suppress generic follow-ups", () => {
   const hits: Hit[] = Array.from({ length: 20 }, (_, i) => ({
     host: "Mini",
     lead: "lead",
@@ -162,14 +163,14 @@ test("limited context includes at most three unique notes, no secrets or generic
       "Sunny",
       undefined,
       undefined,
-      undefined,
       [{ ...hits[0], text: "api_key=sk-123456789123456789" }, hits[0], ...hits],
     ),
   );
-  expect(prompt.match(/"host":"Mini"/gu)).toHaveLength(3);
+  expect(prompt.match(/"host":"Mini"/gu)!.length).toBeGreaterThan(3);
+  expect(prompt.match(/"render 0"/gu)).toHaveLength(1);
   expect(prompt).not.toContain("sk-");
-  expect(prompt).not.toContain("render 3");
-  expect(prompt.length).toBeLessThan(3200);
+  expect(prompt).not.toContain("render 19");
+  expect(memoryTokens(prompt.slice(0, -1))).toBeLessThanOrEqual(memoryTokenBudget());
   expect(recallTerms("응 오케이")).toBe("");
   expect(recallTerms("render password=1234")).toBe("");
   expect(recallTerms("https://a.b/session")).toBe("");
@@ -288,7 +289,6 @@ test("shared themes keep multiple sources without copying or turning them into p
       await memory.read(),
       "기차여행",
       "Coordinator",
-      undefined,
       undefined,
       undefined,
       results.hits,

@@ -352,7 +352,7 @@ it("addresses a single lead and separates missing provider summaries from actual
   expect(await screen.findByText("actual provider summary")).toBeTruthy();
 });
 
-it("previews earlier requests for just the current notebook and only saves after editing and confirmation", async () => {
+it("protects existing notebook keys during manual entry", async () => {
   const data = {
     revision: 4,
     enabled: true,
@@ -366,23 +366,7 @@ it("previews earlier requests for just the current notebook and only saves after
     ],
     context: { scope: "conversation", insights: [], pending: 0, episodes: [], compactions: [] },
   };
-  const review = {
-    examined: 24,
-    after: 0,
-    quality: { matched: 1, conflict: 0, unclear: 0 },
-    candidates: [
-      {
-        key: "Hobby",
-        text: "취미 · 수영",
-        count: 2,
-        examples: ["내 취미는 수영이야", "제 취미는 수영입니다"],
-      },
-    ],
-  };
-  state.memory
-    .mockResolvedValueOnce(data)
-    .mockResolvedValueOnce({ ...data, context: { ...data.context, review } })
-    .mockResolvedValue(data);
+  state.memory.mockResolvedValue(data);
   render(
     <HostIdentity
       serverId="host"
@@ -392,18 +376,12 @@ it("previews earlier requests for just the current notebook and only saves after
       onClose={vi.fn()}
     />,
   );
-  fireEvent.click(await screen.findByText("leadIdentity.history.review"));
-  expect(screen.queryByTestId("linked-lead-memory")).toBeNull();
-  fireEvent.click(await screen.findByText("leadIdentity.history.draft"));
-  expect(state.memory.mock.calls).toEqual([
-    [{ kind: "read" }, "lead-2"],
-    [{ kind: "read", reviewHistory: true }, "lead-2"],
-  ]);
+  fireEvent.click(await screen.findByTestId("lead-memory-add"));
   const keyField = screen.getAllByRole("textbox")[0];
   fireEvent.change(keyField, { target: { value: " Ｓtyle " } });
   expect(await screen.findByText("leadIdentity.history.duplicate")).toBeTruthy();
   fireEvent.click(screen.getByText("leadIdentity.save"));
-  expect(state.memory).toHaveBeenCalledTimes(2);
+  expect(state.memory).toHaveBeenCalledTimes(1);
   fireEvent.change(keyField, { target: { value: "Hobby" } });
   fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: "수영을 좋아함" } });
   fireEvent.click(screen.getByText("leadIdentity.save"));
@@ -505,4 +483,69 @@ it("opens the notebook map, follows a link and edits the selected memory without
   fireEvent.click(screen.getByTestId("memory-map-edit"));
   expect(screen.getByDisplayValue("[[gone]]")).toBeTruthy();
   expect(state.memory.mock.calls.every(([op]) => op.kind === "read")).toBe(true);
+});
+
+it("opens a notebook without requiring review or manual recovery", async () => {
+  const entry = {
+    key: "One",
+    text: "Example",
+    source: { kind: "settings" },
+    updatedAt: "2026-12-04T00:00:00.000Z",
+  };
+  const old = {
+    key: "Topic · 지형",
+    text: "여러 차례 대화한 주제는 ‘지형’입니다.",
+    source: { kind: "conversation", agentId: "a" },
+    updatedAt: entry.updatedAt,
+  };
+  const context = {
+    scope: "conversation",
+    pending: 0,
+    episodes: [],
+    compactions: [],
+    insights: [],
+  };
+  state.memory.mockResolvedValue({ revision: 7, enabled: true, entries: [entry, old], context });
+  render(
+    <HostIdentity
+      serverId="home"
+      name="Test"
+      memoryAgentId="local"
+      initialSection="memory"
+      onClose={vi.fn()}
+    />,
+  );
+  expect((await screen.findByTestId("memory-map-toggle")).textContent).toContain("· 1");
+  expect(screen.getByTestId("memory-map-excluded")).toBeTruthy();
+  expect(state.memory).toHaveBeenCalledTimes(1);
+  expect(state.memory).toHaveBeenCalledWith({ kind: "read" }, "local");
+  expect(screen.queryByTestId("memory-map-repair")).toBeNull();
+  expect(screen.queryByText("leadIdentity.history.review")).toBeNull();
+});
+
+it("pages through long notebooks without changing the full map or writing memory", async () => {
+  const entries = Array.from({ length: 26 }, (_, i) => ({
+    key: "Preference " + i,
+    text: "Choice " + i,
+    source: { kind: "settings" },
+    updatedAt: "2026-12-04T00:00:00.000Z",
+  }));
+  state.memory.mockResolvedValue({ revision: 7, enabled: true, entries });
+  render(
+    <HostIdentity
+      serverId="home"
+      name="Test"
+      memoryAgentId="local"
+      initialSection="memory"
+      onClose={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText("Preference 0")).toBeTruthy();
+  expect(screen.queryByText("Preference 25")).toBeNull();
+  fireEvent.click(screen.getByText("leadIdentity.history.nextPage"));
+  expect(await screen.findByText("Preference 25")).toBeTruthy();
+  expect(screen.getByTestId("memory-map-toggle").textContent).toContain("· 26");
+  fireEvent.click(screen.getByText("leadIdentity.history.previousPage"));
+  expect(await screen.findByText("Preference 0")).toBeTruthy();
+  expect(state.memory).toHaveBeenCalledTimes(1);
 });

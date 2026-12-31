@@ -2445,7 +2445,7 @@ export const ru: TranslationResources = {
       server: {
         title: "Сервер ретранслятора",
         default: "По умолчанию",
-        defaultHint: "relay.paseo.sh (размещён Paseo)",
+        defaultHint: "relay.paseo.sh (размещён paseo.sh)",
         custom: "Свой",
         customHint: "Ваш собственный сервер ретранслятора",
         encryption: "Трафик защищён сквозным шифрованием. Ретранслятор не может его прочитать.",

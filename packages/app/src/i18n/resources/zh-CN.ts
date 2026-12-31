@@ -2517,7 +2517,7 @@ export const zhCN: TranslationResources = {
       server: {
         title: "中继服务器",
         default: "默认",
-        defaultHint: "relay.paseo.sh（由 Paseo 托管）",
+        defaultHint: "relay.paseo.sh（由 paseo.sh 托管）",
         custom: "自定义",
         customHint: "你自己的中继服务器",
         encryption: "流量经过端到端加密，中继无法读取。",
@@ -4762,6 +4762,7 @@ export const zhCN: TranslationResources = {
       previous: "上一条记忆",
       recovery:
         "已检查 {{examined}} 条消息 · 可能的决定或经历 {{experiences}} 条 · 偏好或事实线索 {{eligible}} 条 · 已恢复 {{saved}} 条记忆 · {{conflicts}} 处冲突",
+      mapExcluded: "已排除 {{total}} 条关键词记录",
       map: "记忆图谱",
       explicit: "直接连接",
       suggested: "自动推荐",
@@ -4772,7 +4773,7 @@ export const zhCN: TranslationResources = {
       zoomOut: "缩小",
       related: "相关记忆",
       duplicate: "此名称已被使用。请更换名称或编辑已有记忆。",
-      review: "查找记忆并核对之前的回答",
+      review: "手动检查以往对话和回答",
       found: "{{total}} 条候选记忆",
       expand: "展开",
       examined: "已检查最近的 {{total}} 条请求。只有你保存的草稿才会成为记忆。",

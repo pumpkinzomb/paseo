@@ -1,5 +1,5 @@
 import { paseoCheckpointCeiling, COMPACTION_KEY } from "./agent/context-compaction-policy.js";
-import { managementRecord } from "./agent/session-role.js";
+import { managementRecord, sessionRole } from "./agent/session-role.js";
 import { recallTerms, searchLocal } from "./agent/linked-memory.js";
 import { linkedSearch } from "./connected-hosts/memory-search.js";
 import { manageExternalAgents } from "./agent/external/registry.js";
@@ -15865,6 +15865,11 @@ export class Session {
       } else {
         if (operation.kind !== "read" && operation.revision === undefined)
           throw Error("Reload memory before editing.");
+        if (operation.kind === "read" && scoped && !operation.search && !operation.reviewHistory) {
+          await store
+            .recoverHistory(scoped.ids, authorize)
+            .catch(() => this.sessionLogger.warn("Could not refresh memory history"));
+        }
         const base = await store.apply(operation, authorize);
         if (operation.kind === "toggle" && !operation.enabled)
           await store.forgetCandidates(authorize);
@@ -15955,6 +15960,19 @@ export class Session {
     return this.proactiveSuggestions?.coaching(anchor, memory.recoveryAfter).catch(() => undefined);
   }
 
+  private memoryWindow(agent: StoredAgentRecord) {
+    const live = this.agentManager.getAgent(agent.id)?.lastUsage;
+    const contextWindow =
+      live?.contextWindowMaxTokens ?? agent.lastSessionContext?.contextWindowMaxTokens;
+    const threshold = paseoCheckpointCeiling(
+      contextWindow,
+      agent.metadata?.[COMPACTION_KEY],
+      agent.provider,
+    );
+    const used = (live ?? agent.lastSessionContext)?.contextWindowUsedTokens ?? 0;
+    return { contextWindow, pressure: threshold !== undefined && used >= threshold };
+  }
+
   private async conversationMemory(agentId: string, source?: object) {
     if (!this.ownerMemory || !this.nativeMemoryOwner(source)) return;
     const agent = await this.agentStorage.get(agentId);
@@ -15978,16 +15996,8 @@ export class Session {
       shared,
       checkpoint: agent.leadContextCheckpoint,
       sessionId: agent.persistence?.sessionId,
-      pressure: (() => {
-        const live = this.agentManager.getAgent(agentId);
-        const usage = live?.lastUsage ?? agent.lastSessionContext;
-        const threshold = paseoCheckpointCeiling(
-          usage?.contextWindowMaxTokens,
-          agent.metadata?.[COMPACTION_KEY],
-          agent.provider,
-        );
-        return threshold !== undefined && (usage?.contextWindowUsedTokens ?? 0) >= threshold;
-      })(),
+      role: sessionRole(agent),
+      ...this.memoryWindow(agent),
     };
   }
 
@@ -16652,63 +16662,57 @@ export class Session {
             );
             if (!scoped) return prepared;
             const plain = !msg.images?.length && !msg.attachments?.length && !msg.sessionMode;
-            const memory = await scoped.store
-              .recallTurn({
-                query: msg.text,
-                ids: scoped.ids,
-                agentId: destinationAgentId,
-                pressure: scoped.pressure,
-                checkpoint: scoped.checkpoint,
-                sessionId: scoped.sessionId,
-              })
-              .catch(() => {
-                this.sessionLogger.warn("Could not read personal memory; continuing without it");
-                return null;
-              });
-            if (!memory) return prepared;
-            const references =
-              scoped.shared && plain
-                ? this.recallLeadReferences(scoped.store, memory.query, source).catch(
-                    () => undefined,
-                  )
+            // Rebuild all dependent context once if capture races linked recall.
+            for (let attempt = 0; attempt < 2 && this.nativeMemoryOwner(source); attempt++) {
+              const memory = await scoped.store
+                .recallTurn({
+                  query: msg.text,
+                  ids: scoped.ids,
+                  agentId: destinationAgentId,
+                  pressure: scoped.pressure,
+                  checkpoint: scoped.checkpoint,
+                  sessionId: scoped.sessionId,
+                })
+                .catch(() => {
+                  this.sessionLogger.warn("Could not read personal memory; continuing without it");
+                  return null;
+                });
+              if (!memory) return prepared;
+              const references =
+                scoped.shared && plain
+                  ? this.recallLeadReferences(scoped.store, msg.text, source).catch(() => undefined)
+                  : undefined;
+              const name = scoped.shared
+                ? await this.personalCoordinatorName(destinationAgentId).catch(() => undefined)
                 : undefined;
-            const name = scoped.shared
-              ? await this.personalCoordinatorName(destinationAgentId).catch(() => undefined)
-              : undefined;
-            const synthesis = plain
-              ? await scoped.store
-                  .prepareSynthesis(
-                    destinationAgentId,
+              const linked = await references;
+              const episode = plain
+                ? await scoped.store
+                    .recallExperience(memory.query, scoped.ids, memory.snapshot)
+                    .catch(() => undefined)
+                : undefined;
+              const coaching = await this.coordinatorHabits(scoped, memory.snapshot);
+              const latest = await scoped.store.read().catch(() => null);
+              if (!latest) return prepared;
+              if (latest.revision !== memory.snapshot.revision) continue;
+              return this.nativeMemoryOwner(source)
+                ? withOwnerMemory(
+                    prepared,
                     memory.snapshot,
-                    () => this.nativeMemoryOwner(source),
-                    scoped.ids,
+                    memory.query,
+                    name,
+                    memory.similarities,
+                    memory.insights,
+                    linked?.hits,
+                    episode,
+                    coaching,
+                    memory.work,
+                    scoped.contextWindow,
+                    scoped.role,
                   )
-                  .catch(() => undefined)
-              : undefined;
-            const linked = await references;
-            const episode = plain
-              ? await scoped.store
-                  .recallExperience(memory.query, scoped.ids, memory.snapshot)
-                  .catch(() => undefined)
-              : undefined;
-            const coaching = await this.coordinatorHabits(scoped, memory.snapshot);
-            const latest = await scoped.store.read().catch(() => null);
-            if (latest?.revision !== memory.snapshot.revision) return prepared;
-            return this.nativeMemoryOwner(source)
-              ? withOwnerMemory(
-                  prepared,
-                  memory.snapshot,
-                  memory.query,
-                  name,
-                  memory.similarities,
-                  synthesis,
-                  memory.insights,
-                  linked?.hits,
-                  episode,
-                  coaching,
-                  memory.work,
-                )
-              : prepared;
+                : prepared;
+            }
+            return prepared;
           },
           messageId: msg.messageId,
           fingerprint,
@@ -16777,6 +16781,7 @@ export class Session {
               if (captured)
                 await memory.consolidateCandidates("conversation", active, destinationAgentId);
               await memory.recoverHistory(scoped.ids, active);
+              await memory.consolidateLocally(destinationAgentId, active, scoped.ids);
               return 0;
             })
             .catch(() => this.sessionLogger.warn("Could not capture a personal preference"));

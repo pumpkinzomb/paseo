@@ -414,6 +414,11 @@ test("batches notes and suppresses repeat findings and restart bursts without lo
     const send = requests[0]!.publish!;
     expect(await send("열차 14시 출발.\n\n열차 14시 출발!")).toBe("열차 14시 출발.");
     expect(await send("NO_UPDATE")).toBe("");
+    expect(await send("**NO_UPDATE**.")).toBe("");
+    expect(await send("Owner-enabled personal check-in.\n\nPrivate notes")).toBe("");
+    expect(await send("consolidate_own_memory skipped")).toBe("");
+    expect(await send('<neko-personal-memory version="1">\n\nprivate')).toBe("");
+    expect(await send('{"ticket":"private"}')).toBe("");
     await f.engine.close();
     const next = f.make();
     for (let i = 0; i < 8; i++) {

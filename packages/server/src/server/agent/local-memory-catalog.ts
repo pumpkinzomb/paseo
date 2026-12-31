@@ -126,6 +126,19 @@ export class LocalMemoryCatalog {
       return null;
     return originalDigest({ agentId, messageId, text }) === ref.originalDigest ? text : null;
   }
+  // Detect inserts and retirements behind a saved cursor without loading message bodies.
+  recoveryPrefixCount(agent: string, seq: number) {
+    return this.db.read(
+      (sql) =>
+        sql.get<{ total: number }>(
+          `SELECT COUNT(*) AS total FROM timeline_rows INDEXED BY timeline_rows_type
+         WHERE scope_id=(SELECT id FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL)
+         AND retired_by IS NULL AND item_type='user_message' AND seq_start<=?`,
+          agent,
+          seq,
+        )?.total ?? 0,
+    );
+  }
   recoveryPage(agent: string, cursor?: { epoch: string; seq: number }) {
     return this.db.read((sql) => {
       const scope = sql.get<{ id: number; epoch: string }>(
@@ -263,7 +276,7 @@ export class LocalMemoryCatalog {
           kind,
           limit,
         );
-      const rows = [...read("user_message", 16), ...read("compaction", 1)].sort(
+      const rows = [...read("user_message", 64), ...read("compaction", 1)].sort(
         (a, b) => b.seq - a.seq,
       );
       let before = Number.MAX_SAFE_INTEGER;
@@ -523,6 +536,25 @@ export class LocalMemoryCatalog {
     return (await boundedRecall(refined, remaining)) ?? base;
   }
 
+  personalChange(key: string, entry?: OwnerMemorySnapshot["entries"][number]) {
+    const locator = this.locator(key);
+    return this.sync(
+      "personal",
+      entry
+        ? [
+            {
+              project: this.scope,
+              locator,
+              source: entry.source.kind,
+              updated: Date.parse(entry.updatedAt),
+              fingerprint: digest(entry),
+            },
+          ]
+        : [],
+      locator,
+    );
+  }
+
   personal(snapshot: OwnerMemorySnapshot) {
     return this.sync(
       "personal",
@@ -549,12 +581,12 @@ export class LocalMemoryCatalog {
     );
   }
 
-  private sync(kind: Kind, entries: Item[]) {
+  private sync(kind: Kind, entries: Item[], locator?: string) {
     try {
       this.db.write((sql) => {
         const profile = sql.get<Profile>("SELECT * FROM local_memory_profile WHERE singleton=1");
         if (!profile) throw new Error("Missing local memory profile");
-        reconcile(sql, profile, kind, entries, this.scope);
+        reconcile(sql, profile, kind, entries, this.scope, locator);
       });
       return true;
     } catch {
@@ -564,13 +596,28 @@ export class LocalMemoryCatalog {
   }
 }
 
-function reconcile(sql: WriteSql, profile: Profile, kind: Kind, entries: Item[], scope: string) {
-  const rows = sql.all<Row>(
-    "SELECT id, project_id, locator, fingerprint FROM local_memory_records WHERE user_id=? AND kind=? AND (kind!='personal' OR project_id=?)",
-    profile.user_id,
-    kind,
-    scope,
-  );
+function reconcile(
+  sql: WriteSql,
+  profile: Profile,
+  kind: Kind,
+  entries: Item[],
+  scope: string,
+  locator?: string,
+) {
+  const rows = locator
+    ? sql.all<Row>(
+        "SELECT id, project_id, locator, fingerprint FROM local_memory_records WHERE user_id=? AND kind=? AND project_id=? AND locator=?",
+        profile.user_id,
+        kind,
+        scope,
+        locator,
+      )
+    : sql.all<Row>(
+        "SELECT id, project_id, locator, fingerprint FROM local_memory_records WHERE user_id=? AND kind=? AND (kind!='personal' OR project_id=?)",
+        profile.user_id,
+        kind,
+        scope,
+      );
   const byKey = new Map(rows.map((row) => [JSON.stringify([row.project_id, row.locator]), row]));
   for (const item of entries) {
     const key = JSON.stringify([item.project, item.locator]);

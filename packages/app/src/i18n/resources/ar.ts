@@ -2432,7 +2432,7 @@ export const ar: TranslationResources = {
       server: {
         title: "خادم التتابع",
         default: "الافتراضي",
-        defaultHint: "relay.paseo.sh (تستضيفه Paseo)",
+        defaultHint: "relay.paseo.sh (تستضيفه paseo.sh)",
         custom: "مخصص",
         customHint: "خادم التتابع الخاص بك",
         encryption: "حركة البيانات مشفّرة من طرف إلى طرف. لا يمكن لخادم التتابع قراءتها.",

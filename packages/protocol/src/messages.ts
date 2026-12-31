@@ -2412,27 +2412,25 @@ export const OwnerMemorySnapshotSchema = z
     recoveryAfter: z.number().int().nonnegative().optional(),
     revision: z.number().int().nonnegative(),
     enabled: z.boolean(),
-    entries: z
-      .array(
-        z
-          .object({
-            key: z.string().min(1).max(60),
-            text: z.string().min(1).max(600),
-            updatedAt: z.iso.datetime(),
-            source: z.discriminatedUnion("kind", [
-              z.object({ kind: z.literal("settings") }).strict(),
-              z
-                .object({
-                  kind: z.literal("conversation"),
-                  agentId: z.string().max(200),
-                  messageId: z.string().max(200).optional(),
-                })
-                .strict(),
-            ]),
-          })
-          .strict(),
-      )
-      .max(64),
+    entries: z.array(
+      z
+        .object({
+          key: z.string().min(1).max(60),
+          text: z.string().min(1).max(600),
+          updatedAt: z.iso.datetime(),
+          source: z.discriminatedUnion("kind", [
+            z.object({ kind: z.literal("settings") }).strict(),
+            z
+              .object({
+                kind: z.literal("conversation"),
+                agentId: z.string().max(200),
+                messageId: z.string().max(200).optional(),
+              })
+              .strict(),
+          ]),
+        })
+        .strict(),
+    ),
     proactive: proactiveSnapshot.optional(),
     context: z
       .object({
@@ -2449,7 +2447,6 @@ export const OwnerMemorySnapshotSchema = z
               related: z.array(z.string()).max(4),
             }),
           )
-          .max(64)
           .optional(),
         review: z
           .object({

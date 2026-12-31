@@ -571,6 +571,15 @@ export class ProactiveSuggestions {
     return (state.starts ?? []).filter((at) => at <= now && now - at < 60_000);
   }
   private async publish(anchor: string, text: string) {
+    // Suppress the whole check-in if the provider echoes a private envelope.
+    // A later paragraph may still contain excerpts without a marker of its own.
+    if (
+      /neko-personal-memory|consolidate_own_memory|Owner-enabled personal check-in|Weekly coordinator retrospective|Weekly coaching review|"(?:ticket|episodePolicy|referencePolicy|coachingPolicy)"\s*:/iu.test(
+        text,
+      ) ||
+      containsCredential(text)
+    )
+      return "";
     return this.write(async (live) => {
       if (!live.enabled || live.reviewAnchor !== anchor || !(await this.deps.memory()).enabled)
         return "";
@@ -588,7 +597,7 @@ export class ProactiveSuggestions {
           .replace(/\s+/gu, " ")
           .replace(/[.!。！]+$/gu, "")
           .trim();
-        if (!normalized) continue;
+        if (!normalized || normalized === "noupdate") continue;
         const id = fingerprint("notice", anchor, normalized);
         if (seen.has(id)) continue;
         seen.add(id);

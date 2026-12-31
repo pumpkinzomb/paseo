@@ -29,11 +29,13 @@ test("follows a coordinator handoff, skips busy turns, and reserves immediately 
     current: async () => true,
     reserve,
   };
+  const getAgent = vi.fn(() => ({ lastUsage: { contextWindowMaxTokens: 8192 } }));
   let busy = true;
   type Deps = Parameters<typeof createCoordinatorReview>[0];
   const review = createCoordinatorReview({
     paseoHome: "/home/test",
     agentManager: {
+      getAgent,
       updateAdmission: { enter: () => release },
       hasInFlightRun: () => busy,
       hasPendingPermissions: () => false,
@@ -69,6 +71,7 @@ test("follows a coordinator handoff, skips busy turns, and reserves immediately 
   expect(start).not.toHaveBeenCalled();
   busy = false;
   await review(input);
+  expect(getAgent).toHaveBeenCalledWith("active");
   expect(reserve).toHaveBeenCalledTimes(1);
   expect(reserve.mock.invocationCallOrder[0]).toBeLessThan(dispatch.mock.invocationCallOrder[0]!);
   expect(release).toHaveBeenCalledTimes(2);

@@ -1,3 +1,4 @@
+import { memoryTokens, memoryTokenBudget } from "./memory-budget.js";
 import { timelineSchema } from "./timeline/index.js";
 import { credentialLabel, containsCredential } from "./memory-facts.js";
 import {
@@ -371,17 +372,13 @@ test("evidence strength changes with corroboration and age; related notes preced
   expect(insights[3].strength).toBe("aging");
   const snapshot = { revision: 2, enabled: true, entries: notes };
 
-  const result = String(
-    withOwnerMemory("검수", snapshot, "검수", undefined, undefined, undefined, insights),
-  );
+  const result = String(withOwnerMemory("검수", snapshot, "검수", undefined, undefined, insights));
   expect(result).toContain('"relatedTo":"타임라인 검수"');
   expect(result.indexOf("타임라인 영상")).toBeGreaterThan(0);
-  expect(result.indexOf("타임라인 영상")).toBeLessThan(result.indexOf("외부 회의"));
+  expect(result).not.toContain("외부 회의");
   expect(result).not.toContain("오래된 기록");
   expect(
-    String(
-      withOwnerMemory("기록", snapshot, "오래된 기록", undefined, undefined, undefined, insights),
-    ),
+    String(withOwnerMemory("기록", snapshot, "오래된 기록", undefined, undefined, insights)),
   ).toContain("needsConfirmation");
 });
 
@@ -718,7 +715,7 @@ test("past decisions remain scoped, relevant, and retractable without becoming p
   expect(match?.text).toBe(reason);
   const { withOwnerMemory } = await import("./owner-memory.js");
   expect(
-    withOwnerMemory(query, snapshot, query, undefined, undefined, undefined, undefined, [], match),
+    withOwnerMemory(query, snapshot, query, undefined, undefined, undefined, [], match),
   ).toContain(reason);
   db.write((sql) => sql.exec("UPDATE timeline_rows SET retired_by=7 WHERE seq_start=1"));
   expect(await store.recallExperience(query, ["a"], snapshot)).toBeUndefined();
@@ -1198,7 +1195,6 @@ test("work recall restores a confirmed decision after compaction, surviving rest
     undefined,
     undefined,
     undefined,
-    undefined,
     [],
     undefined,
     undefined,
@@ -1493,10 +1489,267 @@ test("topic templates never connect unrelated memories or promote chat fragments
   expect(insights.every((n) => !n.related.length)).toBe(true);
   const snapshot = { revision: 1, enabled: true, entries };
   const recall = (query: string) =>
-    String(withOwnerMemory(query, snapshot, query, undefined, undefined, undefined, insights));
+    String(withOwnerMemory(query, snapshot, query, undefined, undefined, insights));
   expect(recall("오케 여러 차례 대화한 주제는")).not.toContain("Topic · ");
   expect(recall("블렌더")).not.toContain("Topic · 블렌더");
   entries[1]!.text = "블렌더로 아바타를 제작하기로 결정함";
   expect(recall("블렌더")).toContain(entries[1]!.text);
   expect(recall("블렌더")).not.toContain("Topic · 여행");
+});
+
+test("local consolidation never promotes a bare topic, temporary request, conflicting choice or secret", async () => {
+  for (const [a, b] of [
+    ["영상 편집 검수는 원본 해상도를 선호해", "영상 편집 검수는 원본 해상도를 선호하지 않아"],
+    ["영상 편집 검수는 24 프레임을 선호해", "영상 편집 검수는 60 프레임을 선호해"],
+    ["영상 편집 검수는 원본 해상도를 선호해", "오늘만 영상 편집 검수는 원본 해상도를 선호해"],
+    ["영상 편집 검수 원본 해상도", "다시 영상 편집 검수 원본 해상도"],
+    ["I prefer blue mountain bikes", "I prefer blue mountain bikes with password=abcd"],
+  ] as const) {
+    const { memory, capture, accept } = await fixture();
+    await capture(a, "a");
+    await capture(b, "a");
+    expect(await memory.consolidateLocally("a", accept)).toBe(false);
+    expect((await memory.read()).entries).toEqual([]);
+  }
+});
+test("automatic consolidation respects owner disconnect and consumes a decision once", async () => {
+  const { memory, capture, accept, history, advance } = await fixture();
+  await capture("I prefer dark blue notebooks", "a");
+  await capture("I usually prefer dark blue notebooks", "a");
+  expect(await memory.consolidateLocally("a", () => false)).toBe(false);
+  expect(await memory.consolidateLocally("a", accept)).toBe(true);
+  advance();
+  expect(await memory.consolidateLocally("a", accept)).toBe(false);
+  expect(history()).toHaveLength(1);
+});
+
+test("automatic recovery finds missed history behind a cursor without reviving deleted notes or importing another lead", async () => {
+  const { db, memory, accept, catalog } = await fixture();
+  seedHistory(db, "a", 1, ["나는 깔끔한 UI를 선호해"], 68);
+  seedHistory(db, "other", 2, ["나는 React 웹 개발자야", "나는 React 웹 개발자야"]);
+  await memory.recoverHistory(["a"], accept);
+  seedHistory(db, "a", 1, ["나는 미니멀 디자인을 선호해", ...Array<string>(65).fill("확인")]);
+  await memory.recoverHistory(["a"], () => false);
+  expect((await memory.read()).entries).toEqual([]);
+  await memory.recoverHistory(["a"], accept);
+  const repaired = await memory.read();
+  expect(repaired.entries.map((n) => n.key)).toEqual(["Interface style"]);
+  expect(catalog.inference(repaired.entries[0]!)?.evidence).toHaveLength(2);
+  expect((await memory.context(["a"])).recovery).toMatchObject({ examined: 67, saved: 1 });
+  await memory.recoverHistory(["a"], accept);
+  expect((await memory.read()).revision).toBe(1);
+  const manual = await memory.apply(
+    { kind: "save", key: "Interface style", text: "Keep this manual choice" },
+    accept,
+  );
+  await memory.recoverHistory(["a"], accept);
+  expect((await memory.read()).entries).toEqual(manual.entries);
+  await memory.apply({ kind: "remove", key: "Interface style" }, accept);
+  await memory.recoverHistory(["a"], accept);
+  expect((await memory.read()).entries).toEqual([]);
+});
+
+test("a large notebook survives restart, accepts recovered notes and bounds embedding batches", async () => {
+  const embed = vi.fn(async (texts: string[]) =>
+    texts.map(() => {
+      const v = new Float32Array(384);
+      v[0] = 1;
+      return v;
+    }),
+  );
+  const { home, restart, db, accept } = await fixture({ embed });
+  const { writeFile } = await import("node:fs/promises");
+  const entries = Array.from({ length: 256 }, (_, i) => ({
+    key: "Reference " + i,
+    text: "예전 메모 ".repeat(90),
+    source: { kind: "settings" },
+    updatedAt: new Date().toISOString(),
+  }));
+  await writeFile(
+    join(home, "personal-memory-v1.json"),
+    JSON.stringify({ enabled: true, revision: 2, recoveryAfter: 0, entries }),
+  );
+  seedHistory(db, "a", 1, ["나는 깔끔한 UI를 선호해", "나는 미니멀 디자인을 선호해"]);
+  await restart().recoverHistory(["a"], accept);
+  const store = restart();
+  const data = await store.recall("미니멀 디자인");
+  expect(data.snapshot.entries).toHaveLength(257);
+  expect(data.snapshot.entries.at(-1)?.key).toBe("Interface style");
+  expect(embed.mock.calls.every(([texts]) => texts.length <= 33)).toBe(true);
+  expect(data.similarities?.scores).toHaveLength(257);
+  const { withOwnerMemory } = await import("./owner-memory.js");
+  const prompt = String(
+    withOwnerMemory(
+      "미니멀 디자인",
+      data.snapshot,
+      "미니멀 디자인",
+      undefined,
+      undefined,
+      data.insights,
+    ),
+  );
+  expect(prompt).toContain("Interface style");
+  expect(
+    memoryTokens(
+      prompt.slice(
+        0,
+        prompt.indexOf("</neko-personal-memory>") + "</neko-personal-memory>\n\n".length,
+      ),
+    ),
+  ).toBeLessThanOrEqual(memoryTokenBudget());
+});
+
+test.each(["오케이", "계속해줘", "그럼 마저 해줘"])(
+  "continues real tasks with %s after many acknowledgements, excluding secrets and URLs",
+  async (query) => {
+    const { db, memory } = await fixture();
+    seedHistory(db, "a", 1, [
+      "로그인 권한 화면을 개선하자 https://example.com/test?private=123",
+      "비밀번호: asdfghj",
+      "이번 삭제를 승인했어",
+      ...Array<string>(25).fill("응 계속해줘"),
+    ]);
+    const turn = await memory.recallTurn({ agentId: "a", ids: ["a"], pressure: false, query });
+    expect(turn?.query).toBe(query + "\n로그인 권한 화면을 개선하자");
+    expect(turn?.work?.requests).toEqual(["로그인 권한 화면을 개선하자"]);
+  },
+);
+test("revision race reloads fresh context, never deleted text", async () => {
+  const { memory, accept } = await fixture();
+  await memory.apply({ kind: "save", key: "Choice", text: "Earlier preference" }, accept);
+  vi.spyOn(memory, "recallWork").mockImplementationOnce(async () => {
+    await memory.apply({ kind: "remove", key: "Choice" }, accept);
+    return {
+      requests: ["Deleted draft"],
+      reason: "continuation",
+      pressure: false,
+      result: undefined,
+      saved: undefined,
+    };
+  });
+  const turn = await memory.recallTurn({
+    agentId: "a",
+    ids: ["a"],
+    pressure: false,
+    query: "계속해줘",
+  });
+  expect(turn?.snapshot.revision).toBe(2);
+  expect(turn?.snapshot.entries).toEqual([]);
+  expect(turn?.query).toBe("계속해줘");
+});
+test("explicit graph bridges carry provenance to the second hop", async () => {
+  const { notebookInsights } = await import("./memory-insights.js");
+  const { withOwnerMemory } = await import("./owner-memory.js");
+  const entries = ["Aurora", "Harbor", "Violet"].map((key, i) => ({
+    key,
+    text: ["[[Harbor]]", "[[Violet]]", "원본 비율을 유지"][i]!,
+    updatedAt: new Date().toISOString(),
+    source: { kind: "settings" as const },
+  }));
+  const insights = notebookInsights(entries, () => undefined, Date.now());
+  const prompt = String(
+    withOwnerMemory(
+      "Aurora",
+      { entries, revision: 1, enabled: true },
+      "Aurora",
+      undefined,
+      undefined,
+      insights,
+    ),
+  );
+  expect(prompt).toContain('"relatedTo":"Harbor"');
+});
+
+test("large ranked lists retain every original index with and without vectors", () => {
+  const items = Array.from({ length: 1024 }, (_, i) => i);
+  const vectors = items.map(() => Float32Array.of(1, 0));
+  for (const rankingInput of [
+    undefined,
+    { vectors, scores: items.map((i) => (i === 1023 ? 1 : 0)) },
+  ]) {
+    const hits = rankMemory(
+      "Aurora",
+      items,
+      (i) => ({ text: i === 1023 ? "Aurora" : "unrelated", updated: i }),
+      rankingInput,
+    );
+    expect(hits[0]?.item).toBe(1023);
+    expect(new Set(hits.map((x) => x.item)).size).toBe(items.length);
+  }
+});
+
+test("past 1024 notes both recovery and manual writes survive reload without eviction", async () => {
+  const { home, restart, db, accept } = await fixture();
+  const { writeFile } = await import("node:fs/promises");
+  const { OwnerMemorySnapshotSchema } = await import("@getpaseo/protocol/messages");
+  const entries = Array.from({ length: 1024 }, (_, i) => ({
+    key: "Archive " + i,
+    text: "My original choice " + i,
+    source: { kind: "settings" },
+    updatedAt: "2025-01-01T00:00:00.000Z",
+  }));
+  // Valid JSON padded beyond the old reader limit, without relying on real conversations.
+  await writeFile(
+    join(home, "personal-memory-v1.json"),
+    JSON.stringify({ enabled: true, revision: 12, recoveryAfter: 0, entries }).padEnd(
+      8192 * 1024 + 1,
+    ),
+  );
+  seedHistory(db, "a", 1, ["나는 깔끔한 UI를 선호해", "나는 미니멀 디자인을 선호해"]);
+  const store = restart();
+  await store.recoverHistory(["a"], accept);
+  const result = await store.apply(
+    { kind: "save", key: "Travel", text: "Violet mountain trails" },
+    accept,
+  );
+  expect(result.entries).toHaveLength(1026);
+  const reopened = restart();
+  const data = await reopened.recall("Violet");
+  expect(data.snapshot.entries.slice(0, 1024)).toEqual(entries);
+  expect(data.snapshot.entries.slice(-2).map((n) => n.key)).toEqual(["Interface style", "Travel"]);
+  const parsed = OwnerMemorySnapshotSchema.parse({
+    ...data.snapshot,
+    context: {
+      scope: "conversation",
+      pending: 0,
+      episodes: [],
+      compactions: [],
+      insights: data.insights,
+    },
+  });
+  expect(parsed.context?.insights).toHaveLength(1026);
+  const { withOwnerMemory } = await import("./owner-memory.js");
+  const prompt = String(
+    withOwnerMemory("Violet", parsed, "Violet", undefined, undefined, data.insights),
+  );
+  expect(prompt).toContain("Violet mountain trails");
+  expect(
+    memoryTokens(
+      prompt.slice(
+        0,
+        prompt.indexOf("</neko-personal-memory>") + "</neko-personal-memory>\n\n".length,
+      ),
+    ),
+  ).toBeLessThanOrEqual(memoryTokenBudget());
+});
+
+test("a short improvement request after compaction recalls constraints at the end of a long task", async () => {
+  const { db, restart } = await fixture();
+  const task =
+    "여행 일정을 짜줘 " + "🌿 산책 경로와 이동 시간 ".repeat(165) + "마지막 날은 제주 공항 근처";
+  seedHistory(db, "a", 1, [task, "오케이 그럼 개선해줘", "boundary"]);
+  db.write((sql) =>
+    sql.run(
+      "UPDATE timeline_rows SET item_type='compaction',row=json_set(row,'$.item',json(?)) WHERE scope_id=1 AND seq_start=3",
+      JSON.stringify({ status: "completed", outcome: "succeeded" }),
+    ),
+  );
+  const input = { agentId: "a", ids: ["a"], query: "응 그거 수정해줘", pressure: false };
+  const store = restart();
+  const turn = await store.recallTurn(input);
+  expect(turn?.work?.reason).toBe("compaction");
+  expect(turn?.work?.requests[0]).toContain("여행 일정을");
+  expect(turn?.query).toContain("제주 공항 근처");
+  const other = "응 그럼 자막 위치를 수정해줘";
+  expect((await store.recallTurn({ ...input, query: other }))?.query).toBe(other);
 });

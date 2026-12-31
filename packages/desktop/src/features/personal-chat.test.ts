@@ -233,3 +233,40 @@ print("ok")
   },
   25000,
 );
+
+it.skipIf(process.platform !== "darwin")(
+  "only a live desktop capture may wake the screen permission helper",
+  () => {
+    const swift = readFileSync(
+      new URL("../../native/window-assist.swift", import.meta.url),
+      "utf8",
+    );
+    const input =
+      "import Foundation\n" +
+      swift.slice(swift.indexOf("let desktopKey ="), swift.indexOf("let requestScope =")) +
+      swift.slice(swift.indexOf("func hasGrant("), swift.indexOf("// Personal helpers")) +
+      swift.slice(
+        swift.indexOf("let captureKey ="),
+        swift.indexOf("let trusted = AXIsProcessTrusted()"),
+      ) +
+      `
+let id = UUID().uuidString
+let store = UserDefaults(suiteName:id)!
+defer { store.removePersistentDomain(forName:id) }
+let pin = String(repeating:"a",count:64)
+let req=["id":id,"pin":pin,"until":"160","pid":String(getpid())]
+store.set(req,forKey:captureKey)
+precondition(!liveCapture(store,id:id,now:100))
+store.set(pin,forKey:desktopKey)
+precondition(liveCapture(store,id:id,now:100))
+precondition(!liveCapture(store,id:UUID().uuidString,now:100))
+precondition(!liveCapture(store,id:id,now:160))
+store.removeObject(forKey:desktopKey)
+precondition(!liveCapture(store,id:id,now:101))
+print("ok")
+`;
+    expect(execFileSync("swift", ["-"], { input, encoding: "utf8", timeout: 20000 }).trim()).toBe(
+      "ok",
+    );
+  },
+);

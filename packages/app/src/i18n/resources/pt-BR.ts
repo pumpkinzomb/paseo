@@ -2415,7 +2415,7 @@ export const ptBR: TranslationResources = {
       server: {
         title: "Servidor de relay",
         default: "Padrão",
-        defaultHint: "relay.paseo.sh (hospedado pelo Paseo)",
+        defaultHint: "relay.paseo.sh (hospedado pelo paseo.sh)",
         custom: "Personalizado",
         customHint: "Seu próprio servidor de relay",
         encryption: "O tráfego é criptografado de ponta a ponta. O relay não consegue lê-lo.",

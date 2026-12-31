@@ -7153,7 +7153,7 @@ function createToolCatalog(
       {
         title: "Consolidate related conversation evidence",
         description:
-          "Only for a current synthesis ticket in the owner memory block. For weekly coaching use the ticket instructions for trial, confirmation or withdrawal. Cite unique provided source indices. No arbitrary notes, permissions or credentials. Skip on conflict or ambiguity. saved:false is a normal background decision. Continue the user task without reporting a tool failure or retrying.",
+          "Only for a private weekly coordinator review with a current ticket. Ordinary memory is automatic. Use the ticket instructions for trial, confirmation or withdrawal. Cite unique provided source indices. No arbitrary notes, permissions or credentials. Skip on conflict or ambiguity. saved:false is a normal background decision. Continue the user task without reporting a tool failure or retrying.",
         inputSchema: synthesisInput,
       },
       async (input) => ({

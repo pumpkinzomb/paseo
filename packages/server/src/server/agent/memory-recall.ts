@@ -2,6 +2,7 @@ import { hybridRank, type MemoryDocument } from "./hybrid-memory.js";
 import type { Similarities } from "./memory-vectors.js";
 // Small, bounded banks. Compute term weights over the caller's authorized snapshot only.
 const concepts = [
+  ["occupation", "직업", "profession"],
   ["deployment", "deploy", "deployed", "rollout", "배포"],
   ["build", "building", "빌드"],
   ["test", "tests", "testing", "테스트"],

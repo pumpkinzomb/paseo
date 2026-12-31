@@ -90,3 +90,18 @@ test("translated product names do not regress after an upstream merge", () => {
     assert.doesNotMatch(messages.replaceAll("\\n", " "), /\bPaseo\b/, locale);
   }
 });
+
+test("Mac updates recognize both daemon names across the product rename", () => {
+  const worker = readFileSync(
+    path.join(root, "packages/server/src/server/daemon-worker.ts"),
+    "utf8",
+  );
+  const installer = readFileSync(path.join(root, "scripts/signing/apply-mini.sh"), "utf8");
+  assert.match(worker, /process[.]title = "Neko Agent Daemon"/);
+  const names = installer.match(/pgrep -x '([^']+)'/)?.[1];
+  assert.ok(names);
+  const exact = new RegExp("^(?:" + names + ")$");
+  for (const name of ["Paseo Daemon", "Neko Agent Daemon", "Neko Agent Daem"])
+    assert.ok(exact.test(name));
+  assert.ok(!exact.test("Neko Agent"));
+});

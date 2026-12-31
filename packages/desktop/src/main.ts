@@ -1499,8 +1499,44 @@ function receiveInternalDeepLink(input: string): void {
   });
 }
 
+// A URL is only a wake-up signal. The bundled helper verifies a matching live,
+// authorized capture request before asking macOS for anything.
+let pendingScreenPrompt = false;
+async function handleCaptureAccess(id: string) {
+  if (!app.isPackaged || process.platform !== "darwin" || pendingScreenPrompt) return;
+  pendingScreenPrompt = true;
+  try {
+    await bootstrapComplete;
+    const file = path.resolve(path.dirname(process.execPath), "../Helpers/paseo-window-assist");
+    const { stdout } = await macControlAsync(execFile)(
+      file,
+      ["--mac-access", "request-screen", id],
+      {
+        encoding: "utf8",
+        timeout: 75000,
+        maxBuffer: 4096,
+      },
+    );
+    if (JSON.parse(stdout).openScreenSettings === true) await openScreenSettings();
+  } catch {
+    log.warn("[mac-control] Screen permission helper unavailable");
+  } finally {
+    pendingScreenPrompt = false;
+  }
+}
+function openScreenSettings() {
+  return shell.openExternal(
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+  );
+}
+
 app.on("open-url", (event, url) => {
   event.preventDefault();
+  const match = /^paseo:\/\/capture-access\/([a-f0-9-]{36})$/i.exec(url);
+  if (match) {
+    void handleCaptureAccess(match[1]!);
+    return;
+  }
   receiveInternalDeepLink(url);
 });
 
@@ -1746,9 +1782,7 @@ async function bootstrap(): Promise<void> {
     if (process.platform !== "darwin" || !app.isPackaged || !isTrustedAppFrame(event))
       throw Error("Requires the local Mac app");
     if (action === "screen") {
-      await shell.openExternal(
-        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-      );
+      await openScreenSettings();
       return;
     }
     if (action === "open") {

@@ -133,7 +133,9 @@ export function windowBroker(open = launch, timeout: number | null = 300000) {
     }
     if (!session.child || session.reply) throw Error("Window helper busy");
     return new Promise<Record<string, unknown>>((resolve, reject) => {
-      const deadline = setTimeout(() => close(session), starting ? 90000 : 8000);
+      // The first desktop screenshot may wait 60s for the macOS permission sheet.
+      const interactive = starting || action === "screenshot";
+      const deadline = setTimeout(() => close(session), interactive ? 90000 : 8000);
       session.reply = (line) => {
         clearTimeout(deadline);
         session.reply = undefined;

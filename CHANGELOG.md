@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.2 - 2026-12-31
+
+### Changed
+
+- Neko Agent now tracks the integrated Paseo release version. Selected changes include timeline recovery, bounded history loading and startup fixes. Neko build numbers remain independent.
+
 ## 0.22.4 - 2026-12-22
 
 ### Added

@@ -71,7 +71,7 @@ for i in $(seq 1 90);do test -z "$(pids)" && test ! -e "$home/paseo.pid" && brea
 echo "checked app exit"
 test -z "$(pids)"
 test ! -e "$home/paseo.pid"
-if /usr/bin/pgrep -x 'Paseo Daemon' >/dev/null; then /usr/bin/open -g "$app"; exit 5; fi
+if /usr/bin/pgrep -x 'Paseo Daemon|Neko Agent Daemon|Neko Agent Daem' >/dev/null; then /usr/bin/open -g "$app"; exit 5; fi
 python3 - "$app" "$new" <<'PY'
 import ctypes,os,sys
 if os.stat(sys.argv[1]).st_dev!=os.stat(sys.argv[2]).st_dev: raise SystemExit('Not the same volume')

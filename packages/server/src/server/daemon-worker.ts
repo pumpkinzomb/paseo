@@ -10,7 +10,7 @@ import type { DaemonLifecycleIntent } from "./bootstrap.js";
 import { getProcessDiagnostics } from "./process-diagnostics.js";
 import { publishWorkerOwnerEndpoint } from "./worker-owner-endpoint.js";
 
-process.title = "Paseo Daemon";
+process.title = "Neko Agent Daemon";
 
 type SupervisorLifecycleMessage =
   | {

@@ -1,3 +1,4 @@
+import { memoryTokens, memoryTokenBudget } from "./memory-budget.js";
 import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -69,7 +70,7 @@ test("only explicit requests become commands; recall is bounded and an empty upd
     updatedAt: "2026-12-04T00:00:00.000Z",
   }));
   const context = String(withOwnerMemory(raw, { revision: 6, enabled: true, entries }, raw));
-  expect(context.length - raw.length).toBeLessThan(3200);
+  expect(memoryTokens(context.slice(0, -raw.length))).toBeLessThanOrEqual(memoryTokenBudget());
   expect(context).toContain("Relevant preference");
   expect(stripOwnerMemory(context)).toBe(raw);
   const disabled = String(withOwnerMemory(raw, { revision: 7, enabled: false, entries }, raw));
@@ -358,9 +359,7 @@ test("coordinator can revisit older interests without a forced confirmation or t
     },
   ];
   const raw = "이번 주말에 뭐하지?";
-  const prompt = String(
-    withOwnerMemory(raw, snapshot, raw, "Sunny", undefined, undefined, insights),
-  );
+  const prompt = String(withOwnerMemory(raw, snapshot, raw, "Sunny", undefined, insights));
   expect(prompt).toContain(entry.text);
   expect(prompt).toContain('"olderContext":true');
   expect(prompt).toContain('"lastConfirmed":"2019-06-10"');
@@ -371,19 +370,11 @@ test("coordinator can revisit older interests without a forced confirmation or t
   expect(prompt).not.toContain('"needsConfirmation":true');
   expect(stripOwnerMemory(prompt)).toBe(raw);
   expect(
-    withOwnerMemory(
-      raw,
-      { ...snapshot, enabled: false },
-      raw,
-      "Sunny",
-      undefined,
-      undefined,
-      insights,
-    ),
+    withOwnerMemory(raw, { ...snapshot, enabled: false }, raw, "Sunny", undefined, insights),
   ).not.toContain(entry.text);
-  expect(
-    withOwnerMemory(raw, snapshot, raw, undefined, undefined, undefined, insights),
-  ).not.toContain(entry.text);
+  expect(withOwnerMemory(raw, snapshot, raw, undefined, undefined, insights)).not.toContain(
+    entry.text,
+  );
 });
 
 test("legacy topic candidates never revive on compaction, but a brief stable preference survives", async () => {

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { load } from "js-yaml";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -8,7 +9,20 @@ const rootDir = path.resolve(__dirname, "..");
 const rootPackagePath = path.join(rootDir, "package.json");
 
 const rootPackage = JSON.parse(readFileSync(rootPackagePath, "utf8"));
-const rootVersion = rootPackage.version;
+let rootVersion = rootPackage.version;
+if (process.argv[2] === "--from-tag") {
+  const tag = process.argv[3];
+  if (!/^v\d+\.\d+\.\d+$/.test(tag ?? "")) throw Error("Expected a stable upstream tag");
+  const tagged = JSON.parse(
+    execFileSync("git", ["show", "refs/tags/" + tag + ":package.json"], {
+      cwd: rootDir,
+      encoding: "utf8",
+    }),
+  );
+  if (tag !== "v" + tagged.version || tagged.name !== rootPackage.name)
+    throw Error("Unexpected upstream package or version");
+  rootVersion = tagged.version;
+}
 const { packages: workspacePaths } = load(
   readFileSync(path.join(rootDir, "pnpm-workspace.yaml"), "utf8"),
 );
@@ -36,7 +50,7 @@ const INDEPENDENT_VERSION_WORKSPACES = new Set(["@getpaseo/workflows"]);
 
 const touched = [];
 
-for (const workspacePath of workspacePaths) {
+for (const workspacePath of [".", ...workspacePaths]) {
   const packagePath = path.join(rootDir, workspacePath, "package.json");
   if (!existsSync(packagePath)) {
     continue;
@@ -65,7 +79,8 @@ for (const workspacePath of workspacePaths) {
   }
 
   // pnpm resolves workspace pins when packing publishable packages.
-  const internalDepRange = "workspace:" + (pkg.private === true ? "*" : rootVersion);
+  const internalDepRange =
+    "workspace:" + (workspacePath !== "." && pkg.private === true ? "*" : rootVersion);
 
   for (const section of dependencySections) {
     const deps = pkg[section];

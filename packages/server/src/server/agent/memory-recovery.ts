@@ -12,7 +12,7 @@ export const episodeSchema = reference.extend({
   terms: z.array(z.string()).max(12),
 });
 export type Episode = z.infer<typeof episodeSchema>;
-export const RECOVERY_VERSION = 3;
+export const RECOVERY_VERSION = 6;
 export const receiptSchema = reference.extend({
   originalDigest: z.string().regex(/^[0-9a-f]{64}$/),
 });
@@ -32,17 +32,22 @@ export const recoverySchema = z.object({
   examined: z.number(),
   eligible: z.number(),
   saved: z.number(),
-  cursors: z.array(z.object({ agent: z.string(), epoch: z.string(), seq: z.number() })),
-  groups: z
-    .array(
-      z.object({
-        key: z.string(),
-        variant: z.string(),
-        conflict: z.boolean(),
-        refs: z.array(reference).max(12),
-      }),
-    )
-    .max(64),
+  cursors: z.array(
+    z.object({
+      agent: z.string(),
+      epoch: z.string(),
+      seq: z.number(),
+      examined: z.number().int().nonnegative().optional(),
+    }),
+  ),
+  groups: z.array(
+    z.object({
+      key: z.string(),
+      variant: z.string(),
+      conflict: z.boolean(),
+      refs: z.array(reference).max(12),
+    }),
+  ),
 });
 export type Recovery = z.infer<typeof recoverySchema>;
 export type Extract = (text: string) => (Pick<Signal, "text" | "variant"> & { key: string })[];
@@ -83,7 +88,6 @@ export function collect(state: Recovery, row: HistoryRow, extract: Extract) {
   for (const item of items) {
     let group = state.groups.find((g) => g.key === item.key);
     if (!group) {
-      if (state.groups.length >= 64) continue;
       group = { key: item.key, variant: digest(item.variant), conflict: false, refs: [] };
       state.groups.push(group);
     }

@@ -2454,7 +2454,7 @@ export const fr: TranslationResources = {
       server: {
         title: "Serveur relais",
         default: "Par défaut",
-        defaultHint: "relay.paseo.sh (hébergé par Paseo)",
+        defaultHint: "relay.paseo.sh (hébergé par paseo.sh)",
         custom: "Personnalisé",
         customHint: "Votre propre serveur relais",
         encryption: "Le trafic est chiffré de bout en bout. Le relais ne peut pas le lire.",

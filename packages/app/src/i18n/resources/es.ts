@@ -2425,7 +2425,7 @@ export const es: TranslationResources = {
       server: {
         title: "Servidor de relé",
         default: "Predeterminado",
-        defaultHint: "relay.paseo.sh (alojado por Paseo)",
+        defaultHint: "relay.paseo.sh (alojado por paseo.sh)",
         custom: "Personalizado",
         customHint: "Tu propio servidor de relé",
         encryption: "El tráfico está cifrado de extremo a extremo. El relé no puede leerlo.",

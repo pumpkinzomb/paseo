@@ -37,6 +37,9 @@ test("parses beta release metadata", () => {
     isPrerelease: true,
     isBeta: true,
     betaNumber: 1,
+    isNightly: false,
+    nightlyDate: null,
+    nightlyBuild: null,
   });
 });
 
@@ -102,6 +105,27 @@ const workspacePackagesByName = new Map(
     return [manifest.name, { directory, version: manifest.version }];
   }),
 );
+
+test("Neko tracks the latest integrated upstream release across workspaces", () => {
+  // Selective integrations are not ancestors of HEAD. Fetched tags can be newer.
+  const history = readFileSync(
+    path.join(repoRoot, "docs/project-knowledge/upstream-merge.md"),
+    "utf8",
+  );
+  const versions = [...history.matchAll(/^## (.+)$/gm)]
+    .flatMap((match) => match[1].match(/\b\d+\.\d+\.\d+\b/g) ?? [])
+    .sort(compareReleaseVersions);
+  const integrated = versions.at(-1);
+  assert.ok(integrated);
+  const root = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+  assert.ok(
+    compareReleaseVersions(root.version, integrated) >= 0,
+    "Expected at least " + integrated,
+  );
+  for (const [name, pkg] of workspacePackagesByName) {
+    if (name !== "@getpaseo/workflows") assert.equal(pkg.version, root.version, name);
+  }
+});
 
 function publishedPin(dependency, specifier) {
   if (!specifier.startsWith("workspace:")) return specifier;
@@ -213,6 +237,12 @@ function isAllowedDependencySpec({ relativePath, manifest, name, version }) {
       );
       return targetDir === workspace.directory;
     }
+  }
+
+  if (relativePath === "packages/protocol/package.json" && name === "zod-aot") {
+    return /^https:\/\/github\.com\/getpaseo\/zod-aot\/releases\/download\/v(\d+\.\d+\.\d+-paseo\.\d+)\/zod-aot-\1\.tgz$/.test(
+      version,
+    );
   }
 
   // packages/app/gpui consumes exact immutable release tarballs for react-native-gpui/reanimated forks.

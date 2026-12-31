@@ -1,7 +1,7 @@
 import type { OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
 import type { Inference } from "./memory-synthesis.js";
 import { credentialLabel, containsCredential, personalFact } from "./memory-facts.js";
-import { isLegacyMemoryTopic } from "@getpaseo/protocol/memory-quality";
+import { isLegacyMemoryTopic, memoryLinkResolver } from "@getpaseo/protocol/memory-quality";
 import { memoryConcept } from "./memory-recall.js";
 
 type Context = NonNullable<OwnerMemorySnapshot["context"]>;
@@ -36,11 +36,20 @@ function terms(text: string) {
       .map((x) => memoryConcept(x) ?? x),
   );
 }
+export function explicitTargets(text: string, resolve: ReturnType<typeof memoryLinkResolver>) {
+  return new Set(
+    Array.from(text.matchAll(/\[\[([^[\]#|\n]+)(?:#[^[\]|\n]*)?(?:\|[^[\]\n]*)?\]\]/gu), (m) =>
+      resolve(m[1]!),
+    ),
+  );
+}
+
 export function notebookInsights(
   entries: Note[],
   evidence: (note: Note) => Inference | undefined,
   now: number,
 ): NonNullable<Context["insights"]> {
+  const resolve = memoryLinkResolver(entries.map((entry) => entry.key));
   const data = entries.map((note) => {
     const sources = note.source.kind === "conversation" ? (evidence(note)?.evidence ?? []) : [];
     const refs = new Set(sources.map((e) => JSON.stringify([e.agentId, e.messageId])));
@@ -54,35 +63,52 @@ export function notebookInsights(
     const heading = terms(note.key);
     const anchors = new Set([...heading, ...terms(note.text)]);
     // Resolve wiki links against this notebook only. Never follow paths or create notes.
-    const links = new Set(
-      Array.from(
-        note.text.matchAll(/\[\[([^[\]#|\n]+)(?:#[^[\]|\n]*)?(?:\|[^[\]\n]*)?\]\]/gu),
-        (m) => m[1]!.trim().normalize("NFKC").toLowerCase(),
-      ),
-    );
+    const links = explicitTargets(note.text, resolve);
     return { note, refs, last, independent, heading, anchors, links, legacy };
   });
-  return data.map(({ note, refs, last, independent, anchors, heading, links, legacy }) => {
-    const related = data
-      .filter((other) => other.note !== note)
-      .map((other) => {
-        const shared = [...anchors].filter((term) => other.anchors.has(term));
-        const linked = shared.some((term) => heading.has(term) || other.heading.has(term));
-        const sameSource = [...refs].some((id) => other.refs.has(id));
-        const skip = legacy || other.legacy;
-        return {
-          key: other.note.key,
-          weight:
-            (links.has(other.note.key.normalize("NFKC").toLowerCase()) ||
-            other.links.has(note.key.normalize("NFKC").toLowerCase())
-              ? 10000
-              : 0) + (skip ? 0 : (sameSource ? 5 : 0) + (linked ? 2 : 0) + shared.length),
-        };
-      })
-      .filter((x) => x.weight >= 2)
-      .sort((a, b) => b.weight - a.weight)
+  // Index each signal once. Avoid scanning every pair of note bodies on every turn.
+  const headings = new Map(data.map((item, i) => [item.note.key, i]));
+  const termsIndex = new Map<string, number[]>();
+  const sourcesIndex = new Map<string, number[]>();
+  const direct = data.map(() => new Set<number>());
+  function append(index: Map<string, number[]>, key: string, i: number) {
+    const list = index.get(key);
+    if (list) list.push(i);
+    else index.set(key, [i]);
+  }
+  for (const [i, item] of data.entries()) {
+    for (const key of item.links) {
+      const other = key ? headings.get(key) : undefined;
+      if (other === undefined || other === i) continue;
+      direct[i].add(other);
+      direct[other].add(i);
+    }
+    if (item.legacy) continue;
+    for (const term of item.anchors) append(termsIndex, term, i);
+    for (const ref of item.refs) append(sourcesIndex, ref, i);
+  }
+  return data.map(({ note, refs, last, independent, anchors, heading, legacy }, i) => {
+    const weights = new Map<number, number>();
+    const titles = new Set<number>();
+    if (!legacy) {
+      for (const id of refs) for (const j of sourcesIndex.get(id) ?? []) weights.set(j, 5);
+      for (const term of anchors) {
+        const neighbors = termsIndex.get(term) ?? [];
+        if (neighbors.length > Math.max(16, data.length / 3)) continue;
+        for (const j of neighbors) {
+          if (heading.has(term) || data[j].heading.has(term)) titles.add(j);
+          weights.set(j, (weights.get(j) ?? 0) + 1);
+        }
+      }
+    }
+    for (const j of titles) weights.set(j, weights.get(j)! + 2);
+    for (const j of direct[i]) weights.set(j, (weights.get(j) ?? 0) + 10000);
+    weights.delete(i);
+    const related = [...weights]
+      .filter(([, weight]) => weight >= 2)
+      .sort(([a, x], [b, y]) => y - x || a - b)
       .slice(0, 4)
-      .map((x) => x.key);
+      .map(([j]) => data[j].note.key);
     let strength: NonNullable<Context["insights"]>[number]["strength"] = "direct";
     if (refs.size) {
       strength = refs.size >= 3 && independent ? "strong" : "supported";

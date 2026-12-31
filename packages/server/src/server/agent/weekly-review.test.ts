@@ -70,6 +70,7 @@ test("coaching learns only from owner evidence, survives a model handoff and is 
     const prompt = String(reviewPrompt(r, "Sunny", "weekly-id"));
     expect(prompt).toContain("consolidate_own_memory");
     expect(prompt).not.toContain("pipeline/auto");
+    expect(prompt).not.toContain("<neko-personal-memory");
     const decision = {
       ticket: r.weekly!.request.ticket,
       action: "create" as const,
@@ -92,7 +93,6 @@ test("coaching learns only from owner evidence, survives a model handoff and is 
           f.memory,
           "작업",
           "Sunny",
-          undefined,
           undefined,
           undefined,
           [],

@@ -107,3 +107,26 @@ it("captures only for the desktop owner and keeps AX available on denial", async
   expect(() => windowImageResult({ jpeg: "bad" })).toThrow();
   await broker(owner, { action: "stop" });
 });
+
+it("keeps a pending screenshot alive through system consent but cancels it on stop", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { child, broker } = fixture();
+    const owner = {};
+    const ready = broker(owner, { action: "desktop" }, "a".repeat(64));
+    await new Promise((resolve) => setImmediate(resolve));
+    child.stdout.write("{}\n");
+    await ready;
+    const shot = broker(owner, { action: "screenshot" });
+    await vi.advanceTimersByTimeAsync(61000);
+    expect(child.kill).not.toHaveBeenCalled();
+    child.stdout.write('{"capture":"window_changed"}\n');
+    await expect(shot).resolves.toEqual({ capture: "window_changed" });
+    const cancelled = expect(broker(owner, { action: "screenshot" })).rejects.toThrow(/ended/);
+    await broker(owner, { action: "stop" });
+    await cancelled;
+    expect(child.kill).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});

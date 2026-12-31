@@ -2550,7 +2550,7 @@ export const ko: TranslationResources = {
       server: {
         title: "릴레이 서버",
         default: "기본값",
-        defaultHint: "relay.paseo.sh(Paseo에서 호스팅)",
+        defaultHint: "relay.paseo.sh(paseo.sh에서 호스팅)",
         custom: "사용자 지정",
         customHint: "직접 운영하는 릴레이 서버",
         encryption: "트래픽은 엔드투엔드로 암호화됩니다. 릴레이는 내용을 읽을 수 없습니다.",
@@ -4876,6 +4876,7 @@ export const ko: TranslationResources = {
       previous: "이전 기억",
       recovery:
         "메시지 {{examined}}건 검토 · 결정·경험 후보 {{experiences}}건 · 취향·사실 후보 {{eligible}}건 · 기억 {{saved}}개 복구 · 내용 충돌 {{conflicts}}개",
+      mapExcluded: "지도에서 제외한 단어 기록 {{total}}개",
       map: "기억 지도",
       explicit: "직접 연결",
       suggested: "자동 추천",
@@ -4886,7 +4887,7 @@ export const ko: TranslationResources = {
       zoomOut: "축소",
       related: "연결된 기억",
       duplicate: "이미 있는 이름이에요. 다른 이름을 쓰거나 기존 기억을 수정해 주세요.",
-      review: "과거 대화에서 기억 찾기 · 답변 점검",
+      review: "과거 대화와 답변 직접 검토",
       found: "기억 후보 {{total}}개",
       expand: "펼치기",
       examined: "최근 요청 {{total}}개를 살펴봤어요. 편집 후 저장한 항목만 기억에 추가돼요.",

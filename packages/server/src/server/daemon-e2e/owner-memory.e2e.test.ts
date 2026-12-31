@@ -1,5 +1,3 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { randomUUID } from "node:crypto";
@@ -191,6 +189,9 @@ test("personal memory follows provider changes but never reaches project or uncr
     );
     const scan = () => owner.manageOwnerMemory({ kind: "read", reviewHistory: true }, room);
     const reviewed = await scan();
+    const refreshed = await loadRoom();
+    expect(refreshed.entries).toEqual(reviewed.entries);
+    expect(refreshed.context).toMatchObject({ recovery: { examined: expect.any(Number) } });
     expect(reviewed.context?.review?.examined).toBeGreaterThanOrEqual(2);
     expect(reviewed.context?.review?.candidates.some((x) => x.key === "Occupation")).toBe(false);
     expect((await loadRoom()).revision).toBe(reviewed.revision);
@@ -475,94 +476,51 @@ test("coordinator daily review survives provider handoff and restart without a m
 }, 60_000);
 
 test(
-  "an active lead can submit only grounded synthesis once, without an extra scheduled model turn",
+  "the daemon saves supported preferences without prompting the lead or starting an extra turn",
   { timeout: 30000 },
   async () => {
     const prompts: string[] = [];
-    let release!: () => void;
-    const hold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
     const host = await createTestPaseoDaemon({
       agentClients: createTestAgentClients({
         onStartTurn: (prompt) => {
           prompts.push(String(prompt));
         },
-        beforeTurnComplete: async () => {
-          if (prompts.length === 3) await hold;
-        },
       }),
     });
-    const address = "127.0.0.1:" + host.port;
     const owner = new DaemonClient({
-      url: "ws://" + address + "/ws",
+      url: "ws://127.0.0.1:" + host.port + "/ws",
       clientId: randomUUID(),
       socketPath: host.ownerEndpoint,
     });
-    const mcpClients: Client[] = [];
-    const openMcp = async (id: string) => {
-      const client = new Client({ name: "local-files-fixture", version: "1" });
-      mcpClients.push(client);
-      // Use the test daemon's current per-agent token registry. Production
-      // issues this token only while preparing the interactive agent runtime.
-      const manager = host.daemon.agentManager;
-      const testTokens = Reflect.get(manager, "mcpTokenRegistry") as {
-        issue(id: string): string;
-      };
-      const sign = (agentId: string) =>
-        manager.getAgentMcpToken(agentId) ?? testTokens.issue(agentId);
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL(`http://${address}/_internal/mcp/agents`), {
-          requestInit: { headers: { Authorization: "Bearer " + sign(id) } },
-        }),
-      );
-      return client;
-    };
-
     try {
       await owner.connect();
       const { agent } = await owner.ensureDefaultAssistant({ newSession: true, provider: "codex" });
       if (!agent) throw Error("missing lead");
-      const client = await openMcp(agent.id);
-      const send = (text: string) =>
-        owner.sendAgentMessage(agent.id, text, { messageId: randomUUID() });
-      for (const line of [
-        "영상 편집 검수는 원본 해상도를 유지해서 진행해",
-        "영상 편집 검수는 자막 시간도 같이 확인해",
-      ]) {
-        await send(line);
+      await owner.updateAgent(agent.id, { name: "Nova", labels: { "neko.coordinator": "true" } });
+      const send = async (text: string) => {
+        await owner.sendAgentMessage(agent.id, text, { messageId: randomUUID() });
         await owner.waitForFinish(agent.id);
-      }
-      await send("다음 자료도 같이 보자");
-      await expect.poll(() => prompts.length, { timeout: 5000 }).toBe(3);
-      const block = JSON.parse(prompts[2].split("\n")[1]);
-      expect(block.synthesis.evidence).toHaveLength(2);
-      const submit = () =>
-        client.callTool({
-          name: "consolidate_own_memory",
-          arguments: {
-            ticket: block.synthesis.ticket,
-            action: "create",
-            key: "영상 검수",
-            sources: [0, 1],
-            observation: "영상 편집 검수는 원본 해상도를 유지하고 자막 시간도 확인한다.",
-          },
-        });
-      const result = await submit();
-      expect(result.isError, JSON.stringify(result)).not.toBe(true);
-      expect(result.structuredContent).toMatchObject({ saved: true });
-      const duplicate = await submit();
-      expect(duplicate.isError).not.toBe(true);
-      expect(duplicate.structuredContent).toMatchObject({ saved: false, retry: false });
-      release();
-      await owner.waitForFinish(agent.id);
-      expect((await owner.manageOwnerMemory({ kind: "read" }, agent.id)).entries[0]?.key).toBe(
-        "영상 검수",
+      };
+      const preference = "영상 편집 검수는 원본 해상도를 선호해";
+      await send(preference);
+      await send("평소 영상 편집 검수는 원본 해상도를 더 선호해");
+      await expect
+        .poll(
+          async () =>
+            (await owner.manageOwnerMemory({ kind: "read" }, agent.id)).entries.map(
+              (entry) => entry.text,
+            ),
+          { timeout: 10000 },
+        )
+        .toContain(preference);
+      expect(prompts).toHaveLength(2);
+      await send("영상 편집 검수 기준을 알려줘");
+      expect(prompts[2]).toContain(preference);
+      expect(prompts.join(" ")).not.toMatch(
+        /consolidate_own_memory|"(?:ticket|synthesis|initiative)":/,
       );
       expect(prompts).toHaveLength(3);
     } finally {
-      release();
-      await Promise.allSettled(mcpClients.map((client) => client.close()));
       await owner.close();
       await host.close();
     }
