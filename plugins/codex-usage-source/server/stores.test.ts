@@ -136,7 +136,9 @@ test("Pi honors directory override and ignores API keys and malformed files", as
   await json(path, {
     "openai-codex": { type: "oauth", access: "fixture-pi", accountId: "pi-account" },
   });
-  expect(await logins(lookup(env))).toEqual([{ route: { store: "pi", path } }]);
+  expect(await logins(lookup(env))).toEqual([
+    { route: { store: "pi", path }, expectedAccountKey: "pi-account" },
+  ]);
   await json(path, { "openai-codex": { type: "api_key", key: "fixture-key" } });
   expect(await logins(lookup(env))).toEqual([]);
   await writeFile(path, "broken");
@@ -254,7 +256,10 @@ test("OpenCode v2 database login replaces a stale v1 file login and reports prov
       key: "db-account",
       harness: "OpenCode",
       provider: "opencode",
-      input: { route: { store: "opencode-db", path: databasePath, credentialId: "cred_1" } },
+      input: {
+        route: { store: "opencode-db", path: databasePath, credentialId: "cred_1" },
+        expectedAccountKey: "db-account",
+      },
     },
   ]);
   const inputs = discovered.map((account) => account.input as Parameters<typeof fetchUsage>[0]);
@@ -435,7 +440,12 @@ test.each(["absolute", "relative"])(
           OPENCODE_DB: kind === "absolute" ? databasePath : "custom-opencode.db",
         }),
       ),
-    ).toEqual([{ route: { store: "opencode-db", path: databasePath, credentialId: "cred_1" } }]);
+    ).toEqual([
+      {
+        route: { store: "opencode-db", path: databasePath, credentialId: "cred_1" },
+        expectedAccountKey: "db-account",
+      },
+    ]);
   },
 );
 
@@ -480,6 +490,7 @@ test.each([false, true])(
           path: databasePath,
           credentialId: selected ? "older" : "newer",
         },
+        expectedAccountKey: selected ? "older-account" : "newer-account",
       },
     ]);
     expect(await accountIdentity(inputs[0]!, env)).toEqual({

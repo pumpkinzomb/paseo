@@ -10,7 +10,8 @@ import type { CollectionSourceState } from "../../sync/index.js";
 
 export interface AgentHeadSource {
   workspaceRegistry: Pick<WorkspaceRegistry, "get">;
-  agentStorage: Pick<AgentStorage, "listByWorkspaces">;
+  agentStorage: Pick<AgentStorage, "listByWorkspaces"> &
+    Partial<Pick<AgentStorage, "recordBatches">>;
 }
 
 type ArchivedAgentRecord = StoredAgentRecord & { archivedAt: string };
@@ -31,18 +32,26 @@ export function createAgentHeadReader(options: { source: AgentHeadSource; limit:
     workspaceId: string;
   }): Promise<CollectionSourceState<ArchivedAgentHeadItem, ArchiveHeadMeta>> {
     const workspace = await source.workspaceRegistry.get(workspaceId);
-    const records = await source.agentStorage.listByWorkspaces([workspaceId], {
-      includeArchived: true,
-    });
-    const archived = records
-      .filter(
-        (record): record is ArchivedAgentRecord =>
-          Boolean(record.archivedAt) &&
-          !record.internal &&
-          !isDelegatedAgent(record) &&
-          (!record.background || workspace?.background === true),
-      )
-      .sort(latestArchiveFirst);
+    const batches = source.agentStorage.recordBatches
+      ? source.agentStorage.recordBatches({
+          workspaceId,
+          includeArchived: true,
+          archivedOnly: true,
+        })
+      : [await source.agentStorage.listByWorkspaces([workspaceId], { includeArchived: true })];
+    const archived: ArchivedAgentRecord[] = [];
+    for await (const records of batches) {
+      archived.push(
+        ...records.filter(
+          (record): record is ArchivedAgentRecord =>
+            Boolean(record.archivedAt) &&
+            !record.internal &&
+            !isDelegatedAgent(record) &&
+            (!record.background || workspace?.background === true),
+        ),
+      );
+      archived.sort(latestArchiveFirst).splice(limit + 1);
+    }
     const hasOlder = archived.length > limit;
     return {
       items: archived.slice(0, limit).map((record) => ({

@@ -78,6 +78,7 @@ export function createFetchAgentsPager(): SortablePager<AgentSnapshotPayload, Fe
 }
 
 export interface QueryAgentsInput {
+  archivedSince?: number;
   query?: string;
   order?: "updated_at" | "attention";
   workspaceId?: string;
@@ -340,7 +341,8 @@ export class AgentDirectory {
       storage: Pick<
         AgentStorage,
         "get" | "listActive" | "listByWorkspaces" | "lastUserMessageAtByWorkspace"
-      >;
+      > &
+        Partial<Pick<AgentStorage, "recordBatches">>;
       workspaces: Pick<WorkspaceRegistry, "get">;
       listWorkspaceProjectKeys?(
         workspaceIds: readonly string[],
@@ -419,9 +421,6 @@ export class AgentDirectory {
   }): Promise<AgentSnapshotPayload[]> {
     const requested = filter?.workspaceIds ? new Set(filter.workspaceIds) : null;
     const live = this.deps.manager.listAgents();
-    const liveIds = new Set(live.map((agent) => agent.id));
-    const labels = Object.entries(filter?.labels ?? {});
-    const visibility = filter?.includeBackground ?? false;
     const records = requested
       ? await this.deps.storage.listByWorkspaces(requested, filter)
       : await this.deps.storage.listActive(filter);
@@ -432,6 +431,41 @@ export class AgentDirectory {
       await this.appendAncestors(live, selectedLive, records);
     }
 
+    return this.projectBatch(filter, selectedLive, records, new Set(live.map((agent) => agent.id)));
+  }
+
+  async *listBatches(
+    filter: Parameters<AgentDirectory["list"]>[0],
+    workspaceId?: string,
+    archivedOnly = false,
+  ): AsyncGenerator<AgentSnapshotPayload[]> {
+    const { storage } = this.deps;
+    if (!storage.recordBatches) {
+      yield await this.list(filter);
+      return;
+    }
+    const live = this.deps.manager.listAgents();
+    const ids = new Set(live.map((agent) => agent.id));
+    const selected = live.filter((agent) => !workspaceId || agent.workspaceId === workspaceId);
+    for (let i = 0; i < selected.length; i += 128)
+      yield await this.projectBatch(filter, selected.slice(i, i + 128), [], ids);
+    for await (const records of storage.recordBatches({
+      workspaceId,
+      includeArchived: filter?.includeArchived,
+      archivedOnly,
+    })) {
+      yield await this.projectBatch(filter, [], records, ids);
+    }
+  }
+
+  private async projectBatch(
+    filter: Parameters<AgentDirectory["list"]>[0],
+    selectedLive: ManagedAgent[],
+    records: StoredAgentRecord[],
+    liveIds: Set<string>,
+  ) {
+    const labels = Object.entries(filter?.labels ?? {});
+    const visibility = filter?.includeBackground ?? false;
     const workspaceIds = new Set(
       [...selectedLive, ...records].flatMap((agent) =>
         agent.workspaceId ? [agent.workspaceId] : [],
@@ -468,8 +502,40 @@ export class AgentDirectory {
       .filter((agent) => this.deps.isProviderVisible(agent.provider));
   }
 
-  async queryAgents(
-    input: QueryAgentsInput = {},
+  /** Keep the best page plus one row proving there is another page, using
+   * the same placement, visibility, ranking and cursor rules on each pass. */
+  async queryAgents(input: QueryAgentsInput = {}): Promise<QueryAgentsResult> {
+    if (input.limit === undefined) return this.queryPage(input);
+    const window = { ...input, offset: 0, limit: (input.offset ?? 0) + input.limit + 1 };
+    const workspaceId = input.workspaceId?.trim() || undefined;
+    // Amortize sorting for large MCP offsets instead of re-sorting the same
+    // prefix for every 128 additional records.
+    const reduceAt = Math.max(128, window.limit * 2);
+    let discardedCount = 0;
+    let best: AgentSnapshotPayload[] = [];
+    for await (const batch of this.listBatches(
+      {
+        workspaceIds: workspaceId ? [workspaceId] : undefined,
+        labels: input.labels,
+        includeArchived: input.includeArchived,
+        includeBackground: input.includeBackground,
+        includeUnavailablePersisted: input.includeUnavailablePersisted,
+      },
+      workspaceId,
+      input.archivedOnly,
+    )) {
+      best.push(...batch);
+      if (best.length <= reduceAt) continue;
+      const result = await this.queryPage(window, async () => best);
+      discardedCount += result.totalCount - result.entries.length;
+      best = result.entries.map((item) => item.agent);
+    }
+    const page = await this.queryPage(input, async () => best);
+    return { ...page, totalCount: page.totalCount + discardedCount };
+  }
+
+  private async queryPage(
+    input: QueryAgentsInput,
     loadCandidates: (
       filter?: Parameters<AgentDirectory["list"]>[0],
     ) => Promise<AgentSnapshotPayload[]> = (filter) => this.list(filter),
@@ -655,7 +721,13 @@ export class AgentDirectory {
           !agent.archivedAt && agent.workspaceId != null && activePlacements.has(agent.workspaceId),
       );
     }
-    return candidates.filter((agent) => matchesAgentSnapshotFilters(agent, input));
+    return candidates.filter(
+      (agent) =>
+        (input.archivedSince === undefined ||
+          !agent.archivedAt ||
+          resolveAgentListActivityTime(agent) >= input.archivedSince) &&
+        matchesAgentSnapshotFilters(agent, input),
+    );
   }
 
   private async matchAndRankAgents(

@@ -475,13 +475,59 @@ test("queryAgents defaults to updated_at desc with cursor pagination without que
     expect(attentionP2.hasMore).toBe(false);
     expect(attentionP2.nextCursor).toBeNull();
     expect(attentionP2.entries.map((e) => e.agent.id)).toEqual(["ag-scattered", "ag-inside-word"]);
-    const continuedByOffset = await queryDir.queryAgents({ order: "attention", limit: 2, offset: 2 });
+    const continuedByOffset = await queryDir.queryAgents({
+      order: "attention",
+      limit: 2,
+      offset: 2,
+    });
     expect(continuedByOffset).toEqual(attentionP2);
     const rankedByOffset = await queryDir.queryAgents({ query: "relay", limit: 2, offset: 1 });
     expect(rankedByOffset.totalCount).toBe(4);
     expect(rankedByOffset.hasMore).toBe(true);
-    expect(rankedByOffset.entries.map((entry) => entry.agent.id)).toEqual(["ag-idle-attention", "ag-inside-word"]);
+    expect(rankedByOffset.entries.map((entry) => entry.agent.id)).toEqual([
+      "ag-idle-attention",
+      "ag-inside-word",
+    ]);
   } finally {
     await rm(sortHome, { recursive: true, force: true });
   }
 });
+
+test("paged archive queries rank across batches without loading the full archive", async () => {
+  const base = await storage.get("visible");
+  if (!base) throw Error("fixture missing");
+  for (let i = 0; i < 265; i++)
+    await storage.upsert({
+      ...base,
+      id: "archive-" + String(i).padStart(3, "0"),
+      title: "Target " + i,
+      archivedAt: NOW,
+    });
+  const input = { includeArchived: true, archivedOnly: true };
+  for (const query of ["", "Target"]) {
+    const expected = await directory.queryAgents({ ...input, query });
+    const original = storage.listActive;
+    storage.listActive = async () => {
+      throw Error("unbounded read");
+    };
+    try {
+      const page = await directory.queryAgents({ ...input, query, limit: 9 });
+      expect(page.totalCount).toBe(265);
+      expect(page.entries).toEqual(expected.entries.slice(0, 9));
+      expect(page.nextCursor).toBeTruthy();
+      const next = await directory.queryAgents({
+        ...input,
+        query,
+        limit: 9,
+        cursor: page.nextCursor!,
+      });
+      expect(next.totalCount).toBe(265);
+      expect(next.entries).toEqual(expected.entries.slice(9, 18));
+      const last = await directory.queryAgents({ ...input, query, limit: 9, offset: 261 });
+      expect(last.entries).toEqual(expected.entries.slice(261));
+      expect(last.hasMore).toBe(false);
+    } finally {
+      storage.listActive = original;
+    }
+  }
+}, 20000);

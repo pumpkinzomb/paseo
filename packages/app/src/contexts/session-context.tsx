@@ -16,10 +16,6 @@ import {
 } from "@/default-assistant/coordinator-unread";
 import { useAppActivelyVisible, useAppVisible } from "@/hooks/use-app-visible";
 import { startPushNotifications } from "@/push-notifications";
-import {
-  createSetAgentInitializing,
-  refreshAgentInitializationTimeout,
-} from "@/hooks/use-agent-initialization";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { requestTimelineReplacement } from "@/timeline/timeline-replacement";
 import { type ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
@@ -46,12 +42,7 @@ import {
 } from "@/stores/session-store";
 import { sendOsNotification } from "@/utils/os-notifications";
 import { getIsAppVisible } from "@/utils/app-visibility";
-import {
-  getInitKey,
-  getInitDeferred,
-  createInitDeferred,
-  rejectInitDeferred,
-} from "@/utils/agent-initialization";
+import { rejectInitDeferredsForServer } from "@/utils/agent-initialization";
 import { derivePendingPermissionKey } from "@/utils/agent-snapshots";
 import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -300,12 +291,12 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   useEffect(() => {
     if (!isConnected) {
       flushAgentLastActivity();
+      rejectInitDeferredsForServer(serverId, new Error(t("workspace.terminal.hostDisconnected")));
       setInitializingAgents(serverId, new Map());
     }
-  }, [flushAgentLastActivity, serverId, isConnected, setInitializingAgents]);
+  }, [flushAgentLastActivity, serverId, isConnected, setInitializingAgents, t]);
 
   useEffect(() => {
-    const setAgentInitializing = createSetAgentInitializing(serverId, setInitializingAgents);
     const onStream = (message: SessionOutboundMessage) => {
       if (message.type !== "agent_stream") return;
       const { agentId, event, timestamp, seq, epoch } = message.payload;
@@ -370,39 +361,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           : undefined;
       },
       fetchPage: async (agentId, request, options) => {
-        const session = useSessionStore.getState().sessions[serverId];
-        const initKey = getInitKey(serverId, agentId);
-        const shouldInitialize = selectAgentTimelineState(session, agentId).status !== "synced";
-        if (shouldInitialize) {
-          if (!getInitDeferred(initKey)) {
-            const deferred = createInitDeferred(initKey, request.direction ?? "tail");
-            void deferred.promise.catch(() => undefined);
-          }
-          refreshAgentInitializationTimeout({
-            key: initKey,
-            agentId,
-            setAgentInitializing,
-          });
-          setAgentInitializing(agentId, true);
-        }
-        try {
-          const { page, outcome } = await getHostRuntimeStore().fetchAgentTimelinePage(
-            serverId,
-            agentId,
-            request,
-            options,
-          );
-          if (shouldInitialize && getInitDeferred(initKey)) {
-            refreshAgentInitializationTimeout({ key: initKey, agentId, setAgentInitializing });
-          }
-          return { hasNewer: page.hasNewer, endCursor: page.endCursor, outcome };
-        } catch (error) {
-          if (shouldInitialize) {
-            setAgentInitializing(agentId, false);
-            rejectInitDeferred(initKey, error instanceof Error ? error : new Error(String(error)));
-          }
-          throw error;
-        }
+        const { page, outcome } = await getHostRuntimeStore().fetchAgentTimelinePage(
+          serverId,
+          agentId,
+          request,
+          options,
+        );
+        return { hasNewer: page.hasNewer, endCursor: page.endCursor, outcome };
       },
       fetchLatestTail: async (agentId) => {
         await getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, planTimelineTailFetch());
@@ -428,7 +393,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       setViewedTimelineSync(serverId, null);
       sync.dispose();
     };
-  }, [client, serverId, setInitializingAgents, setViewedTimelineSync, voiceRuntime]);
+  }, [client, serverId, setViewedTimelineSync, voiceRuntime]);
 
   useEffect(() => {
     viewedTimelineSyncRef.current?.setConnected(isConnected);

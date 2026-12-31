@@ -105,7 +105,25 @@ const ManagedDependencyPreparationSchema = z.object({
 });
 export type ManagedDependencyPreparation = z.infer<typeof ManagedDependencyPreparationSchema>;
 
-const PersistedWorkspaceRecordSchema = z.object({
+// Persisted JSON records treat `null` and omission identically for optional and defaulted fields.
+function nullishOptional<TSchema extends z.ZodType>(schema: TSchema) {
+  return schema
+    .nullable()
+    .transform((value): z.output<TSchema> | undefined => value ?? undefined)
+    .optional();
+}
+
+function nullishDefault<TSchema extends z.ZodType>(
+  schema: TSchema,
+  fallback: () => z.output<TSchema>,
+) {
+  return schema
+    .nullable()
+    .optional()
+    .transform((value): z.output<TSchema> => value ?? fallback());
+}
+
+export const PersistedWorkspaceRecordSchema = z.object({
   managedDependencyPreparation: ManagedDependencyPreparationSchema.optional(),
   // Kept outside the preparation: the worker's sealed legacy context uses exact bytes.
   autonomousDependencyRecovery: z
@@ -136,7 +154,7 @@ const PersistedWorkspaceRecordSchema = z.object({
   taskCompletionReview: WorkspaceTaskCompletionReviewSchema.optional(),
   leadAssociation: WorkspaceLeadAssociationSchema.optional(),
   workspacePurpose: WorkspacePurposeSchema.optional(),
-  parentWorkspaceId: z.string().optional(),
+  parentWorkspaceId: nullishOptional(z.string()),
   creatorAgent: z.object({ serverId: z.string(), agentId: z.string() }).optional(),
   developmentSourceIds: z.array(z.string()).optional(),
   developmentSourceIdentities: z.record(z.string(), z.string()).optional(),
@@ -163,7 +181,7 @@ const PersistedWorkspaceRecordSchema = z.object({
     .nullable()
     .optional()
     .transform((value) => value ?? null),
-  head: z.string().optional(),
+  head: nullishOptional(z.string()),
   // Exact checkout/worktree root backing cwd. This differs from cwd when the
   // selected project is a subdirectory inside a repository. Persist it so
   // archive and recovery do not need the directory to still exist in order to
@@ -209,10 +227,10 @@ const PersistedWorkspaceRecordSchema = z.object({
     .nullable()
     .optional()
     .transform((value) => value ?? null),
-  isPaseoOwnedWorktree: z.boolean().default(false),
-  isPaseoOwnedDirectory: z.boolean().default(false),
+  isPaseoOwnedWorktree: nullishDefault(z.boolean(), () => false),
+  isPaseoOwnedDirectory: nullishDefault(z.boolean(), () => false),
   mainRepoRoot: z.string().nullable().default(null),
-  worktreeManagerPluginId: z.string().min(1).optional(),
+  worktreeManagerPluginId: nullishOptional(z.string().min(1)),
   createdAt: z.string(),
   updatedAt: z.string(),
   archivedAt: z.string().nullable(),
@@ -228,12 +246,12 @@ const PersistedWorkspaceRecordSchema = z.object({
     .nullable()
     .optional()
     .transform((value) => value ?? null),
-  labels: z.array(z.string()).optional(),
+  labels: nullishOptional(z.array(z.string())),
   // Plugin-owned data. Paseo stores it and never reads a key.
-  metadata: z.record(z.string(), z.custom<JsonValue>()).default({}),
-  untrustedSource: UntrustedWorkspaceSourceSchema.optional(),
+  metadata: nullishDefault(z.record(z.string(), z.custom<JsonValue>()), () => ({})),
+  untrustedSource: nullishOptional(UntrustedWorkspaceSourceSchema),
   // Public discovery visibility. Contents retain their ordinary lifecycle.
-  background: z.boolean().optional().default(false),
+  background: nullishDefault(z.boolean(), () => false),
 });
 
 export type PersistedProjectRecord = z.infer<typeof PersistedProjectRecordSchema>;

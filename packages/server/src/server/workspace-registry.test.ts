@@ -16,6 +16,7 @@ import { createTestLogger } from "../test-utils/test-logger.js";
 import { writeJsonFileAtomic } from "./atomic-file.js";
 import { WorkspaceRegistryStorageError } from "./workspace-registry-storage.js";
 import {
+  PersistedWorkspaceRecordSchema,
   canHostProjectLead,
   sessionDeletionScope,
   createPersistedProjectRecord,
@@ -1184,4 +1185,33 @@ describe("workspace registry v2 file", () => {
     expect(readJson(v2Path).map((record) => record.workspaceId)).toEqual(["wks_active"]);
     expect(readFileSync(v1Path, "utf8")).toBe(v1Before);
   });
+});
+
+test("edited workspace records accept null defaults without granting ownership", () => {
+  const raw = {
+    displayName: "example",
+    workspaceId: "w",
+    projectId: null,
+    cwd: "/tmp/example",
+    kind: "local_checkout",
+    createdAt: "2026-01-01",
+    updatedAt: "2026-01-01",
+    archivedAt: null,
+    head: null,
+    labels: null,
+    metadata: null,
+    background: null,
+    isPaseoOwnedDirectory: null,
+    isPaseoOwnedWorktree: null,
+    parentWorkspaceId: null,
+    worktreeManagerPluginId: null,
+    untrustedSource: null,
+  };
+  expect(PersistedWorkspaceRecordSchema.parse(raw)).toMatchObject({
+    metadata: {},
+    background: false,
+    isPaseoOwnedDirectory: false,
+    isPaseoOwnedWorktree: false,
+  });
+  expect(PersistedWorkspaceRecordSchema.safeParse({ ...raw, labels: 42 }).success).toBe(false);
 });

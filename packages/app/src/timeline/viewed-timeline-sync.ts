@@ -1,4 +1,8 @@
 import {
+  createAgentInitializationTracker,
+  createSetAgentInitializing,
+} from "@/utils/agent-initialization";
+import {
   planTimelineCatchUpAfter,
   planTimelineCatchUpPastApplied,
   planTimelineResumeFetch,
@@ -475,7 +479,9 @@ export interface ViewedTimelineSyncPorts {
   /** The chat stopped receiving every row, so a catch-up is owed before it is current again. */
   onCatchUpOwed(agentId: string): void;
   /** The owed catch-up reached current or failed. The chat can take the true turn status. */
-  onCatchUpSettled(agentId: string): void;
+  onCatchUpSettled(agentId: string, outcome?: "ready" | "error"): void;
+  onCatchUpCancelled?(agentId: string): void;
+  onCatchUpSuperseded?(agentId: string): void;
   reportError(error: unknown): void;
 }
 
@@ -604,13 +610,32 @@ export function createViewedTimelineOwner(input: {
   // chat is resident only while it is shown, as when it is open from History.
   const isResident = (agentId: string) => sync.isVisible(agentId) || !isArchived(agentId);
   const retirements = createRetirementHighWater();
+  const initialization = createAgentInitializationTracker({
+    serverId: input.serverId,
+    setAgentInitializing: createSetAgentInitializing(
+      input.serverId,
+      useSessionStore.getState().setInitializingAgents,
+    ),
+  });
   const sync = createViewedTimelineSync({
     ...input.ports,
     isArchived,
+    fetchPage: (agentId, request, options) =>
+      initialization.runFetch({
+        agentId,
+        direction: request.direction ?? "tail",
+        isDiscarded: (result) => result.outcome === "discarded",
+        fetch: () => input.ports.fetchPage(agentId, request, options),
+      }),
     fetchLatestTail: async (agentId) => {
       forcedTailReplacements.add(agentId);
       try {
-        await input.ports.fetchLatestTail(agentId);
+        await initialization.runFetch({
+          agentId,
+          direction: "tail",
+          terminal: true,
+          fetch: () => input.ports.fetchLatestTail(agentId),
+        });
       } finally {
         forcedTailReplacements.delete(agentId);
       }
@@ -636,7 +661,14 @@ export function createViewedTimelineOwner(input: {
     onCatchUpEnded: (agentId) =>
       useCreateFlowStore.getState().clearByAgent({ serverId: input.serverId, agentId }),
     onCatchUpOwed: (agentId) => input.replica.catchUpOwed(agentId),
-    onCatchUpSettled: (agentId) => input.replica.catchUpSettled(agentId),
+    onCatchUpSettled: (agentId, outcome) => {
+      input.replica.catchUpSettled(agentId);
+      if (outcome === "error") initialization.cancel(agentId, "Timeline catch-up failed");
+      else initialization.settle(agentId);
+    },
+    onCatchUpCancelled: (agentId) => initialization.cancel(agentId, "Timeline catch-up cancelled"),
+    onCatchUpSuperseded: (agentId) =>
+      initialization.cancel(agentId, "Timeline catch-up superseded", { clearFlag: false }),
   });
   const streamQueue = createSessionAgentStreamReducerQueue({
     serverId: input.serverId,
@@ -723,6 +755,7 @@ export function createViewedTimelineOwner(input: {
       stopObservingArchive();
       streamQueue.dispose({ flush: true });
       sync.dispose();
+      initialization.dispose("Timeline owner disposed");
     },
   };
 }
@@ -934,7 +967,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     let changed = false;
     for (const agentId of agentIds) {
       endOpenCatchUpQuiet(agentId);
-      ports.onCatchUpSettled(agentId);
+      ports.onCatchUpSettled(agentId, "error");
       if (manualRetries.delete(agentId)) changed = true;
       if (visibilityCatchUpPending.delete(agentId)) changed = true;
       if (visibilityCatchUpErrors.get(agentId) !== message) {
@@ -981,6 +1014,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   };
 
   const cancelCatchUp = (agentId: string) => {
+    ports.onCatchUpCancelled?.(agentId);
     catchUpGenerations.set(agentId, (catchUpGenerations.get(agentId) ?? 0) + 1);
     catchUps.delete(agentId);
     pendingCatchUps.delete(agentId);
@@ -1084,6 +1118,9 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     return hidden >= MAX_HIDDEN_CATCH_UPS;
   };
 
+  const supersedeRunning = (agentId: string, state: CatchUpState | undefined) => {
+    if (state?.status === "running") ports.onCatchUpSuperseded?.(agentId);
+  };
   const startCatchUp = (
     agentId: string,
     options: {
@@ -1120,6 +1157,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       if (request) pendingCatchUps.set(agentId, request);
       return;
     }
+    supersedeRunning(agentId, current);
     const generation = (catchUpGenerations.get(agentId) ?? 0) + 1;
     catchUpGenerations.set(agentId, generation);
     catchUps.set(agentId, { generation, status: "running", request: nextRequest });

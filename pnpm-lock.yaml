@@ -975,6 +975,9 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.4.0
         version: 2.4.0
+      '@noble/curves':
+        specifier: 2.4.0
+        version: 2.4.0
       '@opencode-ai/sdk':
         specifier: 1.14.46
         version: 1.14.46(patch_hash=17b1bfa6f17f099e1ca2612e28a88aea5fd97ed8f7c2c5df46fb58cd190962aa)

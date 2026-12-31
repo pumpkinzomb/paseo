@@ -498,6 +498,33 @@ export class AgentStorage {
     return Array.from(this.cache.values());
   }
 
+  /** Yield to daemon I/O between batches, even when a filter rejects every record. */
+  async *recordBatches(
+    options: { workspaceId?: string; includeArchived?: boolean; archivedOnly?: boolean } = {},
+  ): AsyncGenerator<StoredAgentRecord[]> {
+    await this.load();
+    let ids: Iterable<string> = options.includeArchived ? this.cache.keys() : this.activeIds;
+    if (options.workspaceId !== undefined) ids = this.idsByWorkspace.get(options.workspaceId) ?? [];
+    let batch: StoredAgentRecord[] = [];
+    let scanned = 0;
+    for (const id of ids) {
+      const record = this.cache.get(id);
+      if (
+        record &&
+        (options.includeArchived || !record.archivedAt) &&
+        (!options.archivedOnly || record.archivedAt)
+      )
+        batch.push(record);
+      if (++scanned === 128) {
+        if (batch.length) yield batch;
+        batch = [];
+        scanned = 0;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    }
+    if (batch.length) yield batch;
+  }
+
   async listActive(options?: { includeArchived?: boolean }): Promise<StoredAgentRecord[]> {
     await this.load();
     return Array.from(

@@ -187,6 +187,7 @@ interface SessionTestAccess {
   handleArchiveAgentRequest(agentId: string, requestId: string): Promise<unknown>;
   handleMessage(message: unknown, source?: object): Promise<unknown>;
   handleCreatePaseoWorktreeRequest(params: unknown): Promise<unknown>;
+  agentDirectory: AgentDirectory;
   listAgentPayloads(...args: unknown[]): Promise<unknown[]>;
   listFetchWorkspacesEntries(params: unknown): Promise<ListFetchResult>;
   listFetchAgentsEntries(params: unknown): Promise<ListFetchResult>;
@@ -234,7 +235,22 @@ interface ListFetchResult {
 type TestSession = SessionTestAccess;
 
 function asTestSession(session: Session | TestSession): TestSession {
-  return asSessionInternals<TestSession>(session);
+  const fixture = asSessionInternals<TestSession>(session);
+  // Fixtures replacing the projected snapshot list also feed the paged reader.
+  // Keep the real storage path for all other sessions.
+  const directory = fixture.agentDirectory;
+  if (directory && !Object.hasOwn(directory, "listBatches")) {
+    const read = directory.listBatches.bind(directory);
+    directory.listBatches = async function* (filter, workspaceId, archivedOnly) {
+      if (!Object.hasOwn(fixture, "listAgentPayloads")) {
+        yield* read(filter, workspaceId, archivedOnly);
+        return;
+      }
+      const rows = (await fixture.listAgentPayloads(filter)) as AgentSnapshotPayload[];
+      yield rows.filter((row) => !workspaceId || row.workspaceId === workspaceId);
+    };
+  }
+  return fixture;
 }
 
 type AgentUpdatesSubscriptionFilter = Parameters<

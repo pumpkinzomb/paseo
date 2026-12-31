@@ -1,3 +1,4 @@
+import { codexAccountKey, firstNonEmptyId } from "./account-key.js";
 import {
   opencodeStorePaths,
   piAuthPath,
@@ -108,17 +109,12 @@ export async function discover(
     const auth = await readAuth(input, lookup);
     if (auth) {
       const { key, label, verified } = accountIdentity(auth, input);
-      const nativeAccount =
-        verified &&
-        scope.kind === "session" &&
-        scope.provider === "codex" &&
-        input.route.store === "codex";
       present.push({
         key,
         label,
         harness: harnessLabel(input),
         provider: providerId(input.route.store),
-        input: nativeAccount ? { ...input, expectedAccountKey: key } : input,
+        input: verified ? { ...input, expectedAccountKey: key } : input,
       });
     }
   }
@@ -352,11 +348,7 @@ export async function fetchUsage(
   const checkIdentity = () => {
     if (input.expectedAccountKey) {
       const identity = accountIdentity(auth, input);
-      if (
-        input.route.store !== "codex" ||
-        !identity.verified ||
-        identity.key !== input.expectedAccountKey
-      )
+      if (!identity.verified || identity.key !== input.expectedAccountKey)
         throw new Error("Codex login changed; verify the agent's account again");
     }
   };
@@ -485,15 +477,26 @@ function accountIdentity(
     claimString(accessAuth?.["chatgpt_account_id"]),
     claimString(access?.["chatgpt_account_id"]),
     claimString(idAuth?.["chatgpt_account_id"]),
+    claimString(id?.["chatgpt_account_id"]),
   ].filter((value): value is string => !!value);
-  const key = candidates[0];
-  const verified = key !== undefined && candidates.every((candidate) => candidate === key);
-
-  const label =
-    claimString(claimObject(access, "https://api.openai.com/profile")?.["email"]) ??
-    claimString(access?.["email"]) ??
-    claimString(claimObject(id, "https://api.openai.com/profile")?.["email"]) ??
-    claimString(id?.["email"]);
+  const userId = firstNonEmptyId([
+    accessAuth?.["chatgpt_user_id"],
+    accessAuth?.["user_id"],
+    idAuth?.["chatgpt_user_id"],
+    idAuth?.["user_id"],
+    access?.["chatgpt_user_id"],
+    id?.["chatgpt_user_id"],
+    access?.["sub"],
+    id?.["sub"],
+  ]);
+  const key = codexAccountKey({ userId, accountId: candidates[0] });
+  const verified = key !== null && candidates.every((candidate) => candidate === candidates[0]);
+  const label = firstNonEmptyId([
+    claimObject(access, "https://api.openai.com/profile")?.["email"],
+    access?.["email"],
+    claimObject(id, "https://api.openai.com/profile")?.["email"],
+    id?.["email"],
+  ]);
   return {
     key: key ?? hashAccountKey(JSON.stringify(input.route)),
     verified,

@@ -381,6 +381,7 @@ function classifySessionTimelineSeq({
 }
 
 function deriveBootstrapTailTimelinePolicy({
+  currentCursor,
   direction,
   reset,
   epoch,
@@ -392,6 +393,7 @@ function deriveBootstrapTailTimelinePolicy({
   reset: boolean;
   epoch: string;
   endCursor: { seq: number } | null;
+  currentCursor: TimelineCursor | undefined;
   isInitializing: boolean;
   hasActiveInitDeferred: boolean;
 }): {
@@ -402,7 +404,9 @@ function deriveBootstrapTailTimelinePolicy({
     return { replace: true, catchUpCursor: null };
   }
 
-  const isBootstrapTailInit = direction === "tail" && isInitializing && hasActiveInitDeferred;
+  const isBootstrapTailInit =
+    direction === "tail" &&
+    (!currentCursor || (isInitializing && hasActiveInitDeferred && currentCursor.epoch !== epoch));
   if (!isBootstrapTailInit) {
     return { replace: false, catchUpCursor: null };
   }
@@ -563,6 +567,10 @@ function mergeTimelineWindow(args: {
   };
 }
 
+function completesInitialization(payload: ProcessTimelineResponseInput["payload"]) {
+  return payload.reset || (payload.direction !== "before" && !payload.hasNewer);
+}
+
 function shouldResolveTimelineInit({
   hasActiveInitDeferred,
   hasNewer,
@@ -584,10 +592,10 @@ function shouldResolveTimelineInit({
   if (reset) {
     return true;
   }
-  if (responseDirection === "after" && hasNewer) {
+  if (responseDirection === "before" || hasNewer) {
     return false;
   }
-  return responseDirection === initRequestDirection;
+  return responseDirection === "tail" || responseDirection === initRequestDirection;
 }
 
 function applyTimelineReplacePath(args: {
@@ -1543,6 +1551,7 @@ export function processTimelineResponse(
   // Derive bootstrap policy (replace vs incremental)
   // ------------------------------------------------------------------
   const bootstrapPolicy = deriveBootstrapTailTimelinePolicy({
+    currentCursor,
     direction: payload.direction,
     reset: payload.reset,
     epoch: payload.epoch,
@@ -1650,7 +1659,7 @@ export function processTimelineResponse(
     responseDirection: payload.direction,
     reset: payload.reset,
   });
-  const timelineResponseComplete = payload.direction !== "after" || !payload.hasNewer;
+  const timelineResponseComplete = completesInitialization(payload);
   const clearInitializing =
     (shouldResolveDeferredInit || (isInitializing && !hasActiveInitDeferred)) &&
     timelineResponseComplete;

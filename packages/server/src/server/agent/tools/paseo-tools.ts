@@ -154,11 +154,7 @@ import {
   AgentSnapshotPayloadSchema,
   WorkspaceScriptPayloadSchema,
 } from "../../messages.js";
-import {
-  buildStoredAgentPayload,
-  resolveAgentListActivityTime,
-  toAgentPayload,
-} from "../agent-projections.js";
+import { buildStoredAgentPayload, toAgentPayload } from "../agent-projections.js";
 import {
   AgentDiscoveryItemSchema,
   toAgentMcpListItem,
@@ -7391,24 +7387,19 @@ function createToolCatalog(
       const callerCwd =
         callerAgentId && !(await canManageSessions()) ? resolveCallerAgent()?.cwd : undefined;
       const cutoff = Date.now() - sinceHours * 60 * 60_000;
-      const result = await directory.queryAgents(
-        {
-          query: query?.trim() || undefined,
-          order: "attention",
-          workspaceId: workspaceId?.trim() || undefined,
-          cwd: cwd?.trim() || callerCwd,
-          statuses,
-          labels,
-          includeArchived,
-          includeBackground,
-          limit,
-          offset,
-        },
-        async (filter) =>
-          (await directory.list(filter)).filter(
-            (agent) => !agent.archivedAt || resolveAgentListActivityTime(agent) >= cutoff,
-          ),
-      );
+      const result = await directory.queryAgents({
+        query: query?.trim() || undefined,
+        order: "attention",
+        workspaceId: workspaceId?.trim() || undefined,
+        cwd: cwd?.trim() || callerCwd,
+        statuses,
+        labels,
+        includeArchived,
+        includeBackground,
+        limit,
+        offset,
+        archivedSince: cutoff,
+      });
 
       return {
         content: [],

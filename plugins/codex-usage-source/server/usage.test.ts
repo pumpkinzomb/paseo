@@ -476,6 +476,7 @@ test("discovers a Pi OAuth login independently of the CLI login", async () => {
     );
     expect(inputs.map((account) => account.input)).toContainEqual({
       route: { store: "pi", path: join(directory, ".pi", "agent", "auth.json") },
+      expectedAccountKey: "pi-account",
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -497,7 +498,8 @@ async function accountFor(input: CodexUsageInput) {
     },
   );
   const account = accounts.find(
-    (candidate) => JSON.stringify(candidate.input) === JSON.stringify(input),
+    (candidate) =>
+      JSON.stringify((candidate.input as CodexUsageInput).route) === JSON.stringify(input.route),
   );
   if (!account) throw new Error("Expected discovered login");
   return { key: account.key, ...(account.label ? { label: account.label } : {}) };
@@ -1070,7 +1072,10 @@ test("configured pi session scopes without a selected model discover tilde PI_CO
       expect.objectContaining({
         key: "pi-codex-acct",
         provider: "pi",
-        input: { route: { store: "pi", path: join(home, "pi-work", "auth.json") } },
+        input: {
+          route: { store: "pi", path: join(home, "pi-work", "auth.json") },
+          expectedAccountKey: "pi-codex-acct",
+        },
       }),
     ]);
     expect(
@@ -1082,4 +1087,22 @@ test("configured pi session scopes without a selected model discover tilde PI_CO
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test("separates Codex seats within a workspace and rejects a changed login before quota reads", async () => {
+  const token = (user: string) =>
+    "header." +
+    Buffer.from(
+      JSON.stringify({ "https://api.openai.com/auth": { chatgpt_user_id: user } }),
+    ).toString("base64url") +
+    ".signature";
+  await writeAuth(token("first"), "business");
+  expect((await accountFor(authInput(fixtureHome))).key).toBe("first.business");
+  await writeAuth(token("second"), "business");
+  expect((await accountFor(authInput(fixtureHome))).key).toBe("second.business");
+  await expect(
+    fetchUsage({ ...authInput(fixtureHome), expectedAccountKey: "first.business" }, async () => {
+      throw Error("unexpected network");
+    }),
+  ).rejects.toThrow("login changed");
 });

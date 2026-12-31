@@ -11050,29 +11050,26 @@ export class Session {
       cursorToken,
     } = input;
     try {
-      const result = await this.agentDirectory.queryAgents(
-        {
-          query: filter?.query,
-          order,
-          workspaceId: filter?.workspaceId,
-          cwd: filter?.cwd,
-          statuses: filter?.statuses,
-          labels: filter?.labels,
-          projectKeys: filter?.projectKeys,
-          requiresAttention: filter?.requiresAttention,
-          thinkingOptionId: filter?.thinkingOptionId,
-          includeArchived: filter?.includeArchived,
-          archivedOnly: filter?.archivedOnly,
-          excludeSubagents: filter?.excludeSubagents,
-          includeBackground: backgroundVisibility,
-          activePlacementsByWorkspaceId,
-          requireProjectPlacement: true,
-          includeProjectless,
-          limit,
-          cursor: cursorToken,
-        },
-        (listFilter) => this.listAgentPayloads(listFilter),
-      );
+      const result = await this.agentDirectory.queryAgents({
+        query: filter?.query,
+        order,
+        workspaceId: filter?.workspaceId,
+        cwd: filter?.cwd,
+        statuses: filter?.statuses,
+        labels: filter?.labels,
+        projectKeys: filter?.projectKeys,
+        requiresAttention: filter?.requiresAttention,
+        thinkingOptionId: filter?.thinkingOptionId,
+        includeArchived: filter?.includeArchived,
+        archivedOnly: filter?.archivedOnly,
+        excludeSubagents: filter?.excludeSubagents,
+        includeBackground: backgroundVisibility,
+        activePlacementsByWorkspaceId,
+        requireProjectPlacement: true,
+        includeProjectless,
+        limit,
+        cursor: cursorToken,
+      });
       return {
         entries: result.entries,
         pageInfo: {
@@ -11219,34 +11216,36 @@ export class Session {
     );
   }
 
-  private async loadSortedAgentCandidates(input: {
+  private async *loadSortedAgentCandidates(input: {
     request: AgentDirectoryRequestMessage;
     filter: AgentUpdatesFilter | undefined;
     backgroundVisibility: BackgroundVisibility;
     activePlacementsByWorkspaceId: Map<string, ProjectPlacementPayload | null> | null;
     sort: SortSpec<FetchAgentsRequestSort["key"]>[];
-  }): Promise<AgentSnapshotPayload[]> {
+  }): AsyncGenerator<AgentSnapshotPayload[]> {
     const { request, filter, backgroundVisibility, activePlacementsByWorkspaceId, sort } = input;
-    const workspaceIdFilter = filter?.workspaceId?.trim();
-    let agents = await this.listAgentPayloads({
-      workspaceIds: workspaceIdFilter ? [workspaceIdFilter] : undefined,
-      labels: filter?.labels,
-      includeArchived: filter?.includeArchived,
-      includeBackground: backgroundVisibility,
-      includeUnavailablePersisted: request.type === "fetch_agent_history_request",
-    });
-    if (workspaceIdFilter) {
-      agents = agents.filter((agent) => agent.workspaceId === workspaceIdFilter);
+    const workspaceId = filter?.workspaceId?.trim() || undefined;
+    for await (const batch of this.agentDirectory.listBatches(
+      {
+        workspaceIds: workspaceId ? [workspaceId] : undefined,
+        labels: filter?.labels,
+        includeArchived: filter?.includeArchived,
+        includeBackground: backgroundVisibility,
+        includeUnavailablePersisted: request.type === "fetch_agent_history_request",
+      },
+      workspaceId,
+      filter?.archivedOnly,
+    )) {
+      const agents = activePlacementsByWorkspaceId
+        ? batch.filter(
+            (agent) =>
+              !agent.archivedAt &&
+              agent.workspaceId != null &&
+              activePlacementsByWorkspaceId.has(agent.workspaceId),
+          )
+        : batch;
+      yield agents.sort((left, right) => this.agentsPager.compare(left, right, sort));
     }
-    if (activePlacementsByWorkspaceId) {
-      agents = agents.filter(
-        (agent) =>
-          !agent.archivedAt &&
-          agent.workspaceId != null &&
-          activePlacementsByWorkspaceId.has(agent.workspaceId),
-      );
-    }
-    return [...agents].sort((left, right) => this.agentsPager.compare(left, right, sort));
   }
 
   private async listSortedFetchAgentsEntries(input: {
@@ -11270,49 +11269,54 @@ export class Session {
       cursorToken,
     } = input;
     const decodedCursor = cursorToken ? this.decodeAgentCursor(cursorToken, sort) : null;
-    let candidates = await this.loadSortedAgentCandidates({
+    const batches = this.loadSortedAgentCandidates({
       request,
       filter,
       backgroundVisibility,
       activePlacementsByWorkspaceId,
       sort,
     });
-    const getPlacement = this.createAgentPlacementLookup(activePlacementsByWorkspaceId);
+    let totalCount = request.type === "fetch_agents_request" ? 0 : undefined;
+    const matchedEntries: FetchAgentsResponseEntry[] = [];
+    for await (let candidates of batches) {
+      const getPlacement = this.createAgentPlacementLookup(activePlacementsByWorkspaceId);
+      if (request.type === "fetch_agents_request") {
+        candidates = await this.filterSortedAgentCandidates({
+          candidates,
+          filter,
+          activePlacementsByWorkspaceId,
+          includeProjectless,
+          getPlacement,
+        });
+        totalCount = (totalCount ?? 0) + candidates.length;
+      } else if (!includeProjectless && !activePlacementsByWorkspaceId) {
+        candidates = await this.filterSortedAgentCandidates({
+          candidates,
+          filter,
+          activePlacementsByWorkspaceId,
+          includeProjectless,
+          getPlacement,
+        });
+      }
 
-    let totalCount: number | undefined;
-    if (request.type === "fetch_agents_request") {
-      candidates = await this.filterSortedAgentCandidates({
+      if (decodedCursor) {
+        candidates = candidates.filter(
+          (agent) => this.agentsPager.compareWithCursor(agent, decodedCursor, sort) > 0,
+        );
+      }
+
+      const matches = await this.collectFetchAgentsEntries({
         candidates,
-        filter,
-        activePlacementsByWorkspaceId,
-        includeProjectless,
+        limit,
         getPlacement,
-      });
-      totalCount = candidates.length;
-    } else if (!includeProjectless && !activePlacementsByWorkspaceId) {
-      candidates = await this.filterSortedAgentCandidates({
-        candidates,
         filter,
-        activePlacementsByWorkspaceId,
         includeProjectless,
-        getPlacement,
+        search: agentDirectorySearchQuery(request),
       });
+      matchedEntries.push(...matches);
+      matchedEntries.sort((a, b) => this.agentsPager.compare(a.agent, b.agent, sort));
+      matchedEntries.splice(limit + 1);
     }
-
-    if (decodedCursor) {
-      candidates = candidates.filter(
-        (agent) => this.agentsPager.compareWithCursor(agent, decodedCursor, sort) > 0,
-      );
-    }
-
-    const matchedEntries = await this.collectFetchAgentsEntries({
-      candidates,
-      limit,
-      getPlacement,
-      filter,
-      includeProjectless,
-      search: agentDirectorySearchQuery(request),
-    });
     const pagedEntries = matchedEntries.slice(0, limit);
     const hasMore = matchedEntries.length > limit;
     return {
