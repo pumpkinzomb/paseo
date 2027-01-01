@@ -10,6 +10,7 @@ import {
   managedReviewInputs,
   prepareManagedLocalRelease,
   prepareManagedProjectRelease,
+  missingElectronHelperFailure,
   retainInterruptedSigningAttempt,
   stageManagedReleaseArchive,
 } from "./prepare-managed-local-release.mjs";
@@ -1024,4 +1025,12 @@ test("managed release requires a pinned, executable Electron distribution inside
   await assert.rejects(verifyLocalElectronDist(root), /Pinned macOS Electron executable is missing or invalid/);
   await fs.writeFile(path.join(dist, "version"), "44.12.2\n");
   assert.deepEqual(await verifyLocalElectronDist(root), { version: "44.12.2", binary: executable });
+});
+
+test("recognizes only the terminal Electron helper lookup failure in the original smoke log", () => {
+  const fatal = "[0101/191227.140190:FATAL:electron/shell/app/electron_main_delegate_mac.mm:66] Unable to find helper app";
+  assert.ok(missingElectronHelperFailure(fatal + "\n"));
+  assert.ok(!missingElectronHelperFailure("Unable to find helper app"));
+  assert.ok(!missingElectronHelperFailure(fatal + "\nother output"));
+  assert.ok(!missingElectronHelperFailure(fatal.replace("FATAL", "INFO")));
 });

@@ -534,6 +534,10 @@ async function sealCurrentProducer(control, active, receipt) {
   await control.setActive(null);
 }
 
+export function missingElectronHelperFailure(text) {
+  return /^\[\d{4}\/\d{6}\.\d+:FATAL:electron\/shell\/app\/electron_main_delegate_mac\.mm:\d+\] Unable to find helper app$/.test(text.trim());
+}
+
 // A terminal original smoke failure is neither a signing failure nor a
 // verified release. Preserve the owned archive and retire only its active slot.
 export async function retainRejectedOriginalSmoke({ root, attemptId }) {
@@ -594,7 +598,9 @@ export async function retainRejectedOriginalSmoke({ root, attemptId }) {
     } finally { await file.close(); }
     const expected = "error: unknown option '--paseo-runtime-smoke=" + smokeDir + "'";
     let failureReason = "unhandled-runtime-smoke-option";
-    if (!text.split(/\r?\n/).includes(expected)) {
+    if (missingElectronHelperFailure(text)) {
+      failureReason = "missing-electron-helper";
+    } else if (!text.split(/\r?\n/).includes(expected)) {
       const startup = text.trim().split(/\r?\n/).flatMap((line) => {
         try { return [JSON.parse(line)]; } catch { return []; }
       }).filter((row) => row?.mode === "runtime-smoke");

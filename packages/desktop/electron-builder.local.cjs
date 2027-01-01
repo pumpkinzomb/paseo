@@ -42,7 +42,8 @@ module.exports = {
     // Finder and Spotlight use the localized display name installed by afterPack.
     extendInfo: {
       CFBundleDisplayName: identity.managedBundleName,
-      CFBundleName: identity.displayName,
+      // Electron resolves its Helper.app from the unlocalized bundle name.
+      CFBundleName: identity.managedBundleName,
       NekoProductName: identity.displayName,
       CFBundleDevelopmentRegion: "en",
       NSCalendarsFullAccessUsageDescription:

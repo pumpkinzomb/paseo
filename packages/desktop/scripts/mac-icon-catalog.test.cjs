@@ -79,7 +79,7 @@ test(
         await fs.readFile(path.join(contents, "Resources", FALLBACK_ICON)),
         fallback,
       );
-      assert.equal(read("CFBundleName"), "Neko Agent");
+      assert.equal(read("CFBundleName"), read("CFBundleExecutable"));
       assert.equal(read("NekoProductName"), "Neko Agent");
       assert.equal(read("CFBundleExecutable"), "Paseo");
       const spotlight = execFileSync(
