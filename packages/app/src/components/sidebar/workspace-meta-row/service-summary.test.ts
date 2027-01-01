@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
-import { selectWorkspaceServiceSummary, workspaceServiceLabelKey } from "./service-summary";
+import {
+  serviceRows,
+  selectWorkspaceServiceSummary,
+  workspaceServiceLabelKey,
+} from "./service-summary";
 
 type Script = SidebarWorkspaceEntry["scripts"][number];
 
@@ -45,7 +49,7 @@ describe("selectWorkspaceServiceSummary", () => {
         script({ scriptName: "web", health: "healthy" }),
         script({ scriptName: "api", health: "unhealthy" }),
       ]),
-    ).toEqual({ name: "api", health: "unhealthy" });
+    ).toEqual({ name: "api", health: "unhealthy", total: 2, errors: 1 });
   });
 
   it("takes the first running service when none is failing", () => {
@@ -54,7 +58,7 @@ describe("selectWorkspaceServiceSummary", () => {
         script({ scriptName: "web", health: "healthy" }),
         script({ scriptName: "api", health: null }),
       ]),
-    ).toEqual({ name: "web", health: "healthy" });
+    ).toEqual({ name: "web", health: "healthy", total: 2, errors: 0 });
   });
 
   it("skips a stopped service to reach a running one", () => {
@@ -79,4 +83,35 @@ describe("workspaceServiceLabelKey", () => {
       "workspace.status.serviceRunning",
     );
   });
+});
+
+it("keeps same-name services on both hosts and sorts errors first even outside the focused workspace", () => {
+  const entries = ["book", "mini"].map(
+    (workspaceKey, i) =>
+      ({
+        workspaceKey,
+        scripts: [
+          script({ health: i ? "unhealthy" : "healthy" }),
+          script({ type: "script" }),
+          script({ lifecycle: "stopped" }),
+        ],
+      }) as SidebarWorkspaceEntry,
+  );
+  expect(serviceRows(entries, null).map((r) => r.workspace.workspaceKey)).toEqual(["mini", "book"]);
+  expect(serviceRows(entries, "book").map((r) => r.workspace.workspaceKey)).toEqual(["book"]);
+  expect(serviceRows(entries, "deleted")).toEqual([]);
+});
+it("counts only running services and all failures", () => {
+  expect(
+    selectWorkspaceServiceSummary(
+      [
+        script({ health: "unhealthy" }),
+        script({ health: "unhealthy" }),
+        script({ health: "healthy" }),
+        script({ type: "script" }),
+        script({ lifecycle: "stopped" }),
+      ],
+      "book",
+    ),
+  ).toMatchObject({ workspaceKey: "book", total: 3, errors: 2 });
 });

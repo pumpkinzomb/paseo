@@ -170,3 +170,27 @@ it("keeps chat-only connections out of the single-window screenshot path", async
   expect(child.stdin.readableLength).toBe(0);
   await broker(owner, { action: "stop" });
 });
+
+it.each(["start", "desktop"] as const)(
+  "keeps recording scoped to the selected %s owner and returns the saved movie",
+  async (action) => {
+    const { broker, child } = fixture();
+    const owner = {};
+    const ready = broker(owner, { action }, "pin");
+    await new Promise((resolve) => setImmediate(resolve));
+    child.stdout.write('{"windowCapture":"ready"}\n');
+    await ready;
+    for (const cmd of ["record_start", "record_stop"] as const) {
+      await expect(broker({}, { action: cmd })).rejects.toThrow(/sharing/);
+      const request = broker(owner, { action: cmd });
+      expect(JSON.parse(child.stdin.read().toString())).toEqual({ action: cmd });
+      const response =
+        cmd === "record_start"
+          ? { recording: "started" }
+          : { recording: "saved", bytes: 1234, seconds: 1, path: "Window.mp4" };
+      child.stdout.write(JSON.stringify(response) + "\n");
+      expect(await request).toEqual(response);
+    }
+    await broker(owner, { action: "stop" });
+  },
+);

@@ -27,6 +27,7 @@ export interface WorkspaceScriptActions {
   resolveLocalLink: (script: WorkspaceScript) => WorkspaceScriptLinkTarget | null;
   isStartPending: boolean;
   isStopPending: boolean;
+  stopFailed?: boolean;
   supportsTunnels: boolean;
   tunnelProviders: readonly TunnelProviderInfo[];
   tunnelProvidersStatus: TunnelProvidersLoadStatus;
@@ -368,6 +369,7 @@ export function useWorkspaceScriptActions({
       resolveLocalLink,
       isStartPending: startScriptMutation.isPending,
       isStopPending: stopScriptMutation.isPending,
+      stopFailed: stopScriptMutation.isError,
       supportsTunnels,
       tunnelProviders,
       tunnelProvidersStatus,
@@ -389,6 +391,7 @@ export function useWorkspaceScriptActions({
       resolveLocalLink,
       startScriptMutation.isPending,
       stopScriptMutation.isPending,
+      stopScriptMutation.isError,
       supportsTunnels,
       tunnelProviders,
       tunnelProvidersStatus,

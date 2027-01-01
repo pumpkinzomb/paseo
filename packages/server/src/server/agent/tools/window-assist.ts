@@ -13,6 +13,8 @@ export const windowInput = z.strictObject({
     "open",
     "snapshot",
     "screenshot",
+    "record_start",
+    "record_stop",
     "point",
     "press",
     "fill",
@@ -62,6 +64,7 @@ async function launch(pin?: string, conversation = false, target?: string) {
 interface Session {
   owner: object;
   captureScope: "none" | "desktop" | "selected";
+  recording?: boolean;
   child?: ChildProcessWithoutNullStreams;
   reply?: (data?: string) => void;
   timeout?: NodeJS.Timeout;
@@ -82,7 +85,13 @@ export function windowBroker(open = launch, timeout: number | null = 30 * 60_000
     if (current !== session) return;
     current = undefined;
     clearTimeout(session.timeout);
-    session.child?.kill();
+    if (session.recording && session.child) {
+      const child = session.child;
+      child.stdin.end();
+      const deadline = setTimeout(() => child.kill(), 15000);
+      deadline.unref();
+      child.once("exit", () => clearTimeout(deadline));
+    } else session.child?.kill();
     session.reply?.();
   }
   return async (
@@ -121,8 +130,9 @@ export function windowBroker(open = launch, timeout: number | null = 30 * 60_000
     const session = current;
     if (!session || owner !== session.owner)
       throw Error("Start window sharing in this conversation first.");
-    if (action === "screenshot" && session.captureScope === "none")
-      throw Error("No window was shared for screenshots.");
+    const capture = ["screenshot", "record_start", "record_stop"].includes(action);
+    if (capture && session.captureScope === "none")
+      throw Error("No window was shared for screenshots or recording.");
     if (action === "stop" && !pause) {
       close(session);
       return { stopped: true };
@@ -130,7 +140,7 @@ export function windowBroker(open = launch, timeout: number | null = 30 * 60_000
     if (!session.child || session.reply) throw Error("Window helper busy");
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       // The first desktop screenshot may wait 60s for the macOS permission sheet.
-      const interactive = starting || action === "screenshot";
+      const interactive = starting || capture;
       const deadline = setTimeout(() => close(session), interactive ? 90000 : 8000);
       session.reply = (line) => {
         clearTimeout(deadline);
@@ -140,6 +150,8 @@ export function windowBroker(open = launch, timeout: number | null = 30 * 60_000
             throw Error("Window sharing ended. Verify any previous action before retrying.");
           const data = JSON.parse(line);
           if (data.error) throw Error(data.error);
+          if (action === "record_start" && data.recording === "started") session.recording = true;
+          if (action === "record_stop") session.recording = false;
           if (
             action === "start" &&
             timeout !== null &&

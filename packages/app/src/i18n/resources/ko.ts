@@ -1850,6 +1850,10 @@ export const ko: TranslationResources = {
     },
     workspace: {
       status: {
+        runningServices: "실행 중인 서비스",
+        allServiceWorkspaces: "전체 워크스페이스",
+        noRunningServices: "실행 중인 서비스가 없어요",
+        serviceErrors: "서비스 {{total}}개 · 오류 {{errors}}개",
         serviceRunning: "서비스 {{name}} 실행 중",
         serviceUnhealthy: "서비스 {{name}} 비정상",
         creating: "생성하는 중...",

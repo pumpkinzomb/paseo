@@ -1746,6 +1746,10 @@ export const ja: TranslationResources = {
     },
     workspace: {
       status: {
+        runningServices: "実行中のサービス",
+        allServiceWorkspaces: "すべてのワークスペース",
+        noRunningServices: "実行中のサービスはありません",
+        serviceErrors: "サービス {{total}} · エラー {{errors}}",
         serviceRunning: "サービス {{name}} 実行中",
         serviceUnhealthy: "サービス {{name}} 異常",
         creating: "作成中...",

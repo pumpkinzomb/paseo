@@ -1755,6 +1755,10 @@ export const fr: TranslationResources = {
     },
     workspace: {
       status: {
+        runningServices: "Services actifs",
+        allServiceWorkspaces: "Tous les espaces de travail",
+        noRunningServices: "Aucun service actif",
+        serviceErrors: "Services {{total}} · Erreurs {{errors}}",
         serviceRunning: "Service {{name}} en cours d’exécution",
         serviceUnhealthy: "Service {{name}} en échec",
         creating: "Création…",

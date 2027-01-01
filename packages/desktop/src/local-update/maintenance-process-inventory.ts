@@ -1,3 +1,24 @@
+// A process can exit while lsof is resolving a text image. Only accept a
+// complete new inventory with its live witness. Never ignore malformed rows.
+export async function stableTextInventory(
+  scan: () => Promise<string>,
+  witness: { pid: number; executable: string },
+  bundles: readonly string[],
+) {
+  for (let attempt = 0; ; attempt++) {
+    const output = await scan();
+    try {
+      return maintenanceTextConsumers(output, witness, bundles);
+    } catch (error) {
+      if (
+        attempt >= 2 ||
+        !(error instanceof Error) ||
+        error.message !== "Unknown maintenance text inventory record"
+      )
+        throw error;
+    }
+  }
+}
 /** lsof text-vnode inventory retains executable identity even when Node changes
  * process.title. Command-line substring checks alone miss supervisor/worker code. */
 export function maintenanceTextConsumers(

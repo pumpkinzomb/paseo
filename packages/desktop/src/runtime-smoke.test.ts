@@ -274,7 +274,10 @@ it("routes only exact maintenance operations and rejects inherited authority or 
     ).toThrow("refuses inherited");
 });
 
-import { maintenanceTextConsumers } from "./local-update/maintenance-process-inventory.js";
+import {
+  maintenanceTextConsumers,
+  stableTextInventory,
+} from "./local-update/maintenance-process-inventory.js";
 it("uses kernel text images to catch titled daemon consumers and rejects an incomplete inventory", () => {
   const inventory =
     "p10\nftxt\nn/private/candidate.app/Contents/MacOS/Paseo\np20\nftxt\nn/private/installed.app/Contents/MacOS/Paseo Helper\np30\nftxt\nn/usr/bin/observer\n";
@@ -449,4 +452,19 @@ it("routes explicit stranded review and separate exact operator tuples, not ordi
       {},
     ),
   ).toThrow();
+});
+
+it("rescans a transient unknown image without accepting an incomplete inventory", async () => {
+  const self = { pid: 1, executable: "/self" };
+  let calls = 0;
+  expect(
+    await stableTextInventory(
+      async () => (++calls === 1 ? "p1\nn?" : "p1\nn/self\np2\nn/app/bin"),
+      self,
+      ["/app"],
+    ),
+  ).toEqual([2]);
+  await expect(stableTextInventory(async () => "p1\nn/self\nn?", self, [])).rejects.toThrow(
+    "Unknown",
+  );
 });

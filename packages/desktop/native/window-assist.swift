@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import AppKit
 import ScreenCaptureKit
@@ -880,7 +881,7 @@ struct WindowGrid: View {
         }.buttonStyle(.plain)
           .keyboardShortcut(.defaultAction).disabled(model.selectedIndex == nil)
       }.controlSize(.large).padding(.top,14)
-      Text(model.control ? "선택한 창의 텍스트와 화면을 최대 \(shareMinutes)분간 공유하고 버튼 조작과 빈 입력란 작성을 허용해요." : "최대 \(shareMinutes)분간 선택한 창의 텍스트와 화면을 모델에 공유해요. 창을 조작할 수는 없어요.")
+      Text(model.control ? "선택한 창의 텍스트와 화면(사진·무음 녹화)을 최대 \(shareMinutes)분간 공유하고 버튼 조작과 빈 입력란 작성을 허용해요." : "최대 \(shareMinutes)분간 선택한 창의 텍스트와 화면(사진·무음 녹화)을 모델에 공유해요. 창을 조작할 수는 없어요.")
         .font(.system(size:12)).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
     }.padding(.horizontal,22).padding(.vertical,18)
       .background(scheme == .dark ? Color(red:0.094,green:0.106,blue:0.102) : Color.white)
@@ -1022,7 +1023,7 @@ if directDot {
 } else {
   let dialog = NSAlert()
   dialog.messageText = "Neko Agent · 창 한 개 공유"
-  dialog.informativeText = "선택한 창의 표시 문구가 모델에 전달됩니다. 최대 \(shareMinutes)분 동안 공유합니다."
+  dialog.informativeText = "선택한 창의 텍스트와 화면을 공유합니다. 사진과 무음 녹화가 가능합니다. 최대 \(shareMinutes)분 동안 공유합니다."
   dialog.addButton(withTitle: "취소")
   dialog.addButton(withTitle: "보기와 위치 안내")
   dialog.addButton(withTitle: "버튼 제어와 빈 입력란 작성 허용")
@@ -1116,6 +1117,7 @@ menu.addItem(.separator())
 let stop = menu.addItem(withTitle: stopTitle, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
 stop.target = app
 final class Revoke: NSObject {
+  @MainActor @objc func stopSharing() { Controls.finishAndExit() }
   @MainActor @objc func pause() {
     if authorized() { prefs.set(true, forKey: pausedKey) }
     NSApplication.shared.terminate(nil)
@@ -1125,6 +1127,7 @@ final class Revoke: NSObject {
   }
 }
 let revoker = Revoke()
+if !conversationOnly { stop.target = revoker; stop.action = #selector(Revoke.stopSharing) }
 if claudeApp || directDot {
   stop.target = revoker
   stop.action = #selector(Revoke.pause)
@@ -1387,8 +1390,27 @@ var refs = [String: Item]()
     return false
   }
   // AX references and ScreenCaptureKit IDs are different. Never guess by title alone.
+  static var movie: AnyObject?
+  static var ending = false
+  static func finishAndExit() {
+    guard !ending else { return }
+    ending = true
+    if #available(macOS 15.0, *), let current = movie as? WindowMovie {
+      Task { @MainActor in
+        _ = try? await current.finish()
+        exit(0)
+      }
+    } else { exit(0) }
+  }
+  @available(macOS 15.0, *)
+  static func finishMovie() async {
+    guard let current = movie as? WindowMovie else { send(["recording":"not_running"]); return }
+    defer { movie = nil }
+    do { send(try await current.finish()) }
+    catch { await current.discard(); send(["recording":"save_failed"]) }
+  }
   @available(macOS 14.0, *)
-  @MainActor static func captureSelected() async {
+  @MainActor static func captureSelected(record: Bool = false) async {
     func permitted() -> Bool {
       !conversationOnly && hasWindow && (globalControl ? authorized() : CommandLine.arguments.count == 1)
     }
@@ -1426,6 +1448,20 @@ var refs = [String: Item]()
       config.height = max(1,Int(frame.height * scale))
       config.showsCursor = false
       config.ignoreShadowsSingleWindow = true
+      if record {
+        guard #available(macOS 15.0, *) else { send(["recording":"requires_macos_15"]); return }
+        let recording = WindowMovie()
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies/Neko Agent",isDirectory:true)
+        do {
+          try await recording.begin(filter,config,directory:folder)
+          guard unchanged(), CGPreflightScreenCaptureAccess() else {
+            await recording.discard(); send(["recording":"window_changed"]); return
+          }
+          movie = recording
+          send(["recording":"started","width":config.width,"height":config.height])
+        } catch { await recording.discard(); send(["recording":"start_failed"]) }
+        return
+      }
       let image = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
       guard unchanged(), CGPreflightScreenCaptureAccess() else {
         send(["capture":"window_changed"]); return
@@ -1599,6 +1635,7 @@ var refs = [String: Item]()
     send(["address": address])
   }
   static func handle(_ line: String) {
+    if ending { return }
     guard let input = try? JSONDecoder().decode([String: String].self, from: Data(line.utf8)),
       let action = input["action"]
     else { end("Invalid request") }
@@ -1614,9 +1651,17 @@ var refs = [String: Item]()
     if directDuet && action == "windows" { end("Claude sidebar requires a separate connection.") }
     if claudeApp && action == "windows" { indexClaude(allowNavigation: input["catalog"] == "explicit"); return }
     if claudeApp && action == "select" { chooseClaude(input["ref"] ?? ""); return }
-    if action == "screenshot" {
+    if action == "record_stop" && !conversationOnly {
+      if #available(macOS 15.0, *) { Task { @MainActor in await finishMovie() } }
+      else { send(["recording":"requires_macos_15"]) }
+      return
+    }
+    if movie != nil && ["select","windows","open","record_start"].contains(action) {
+      send(["recording":"already_running"]); return
+    }
+    if action == "screenshot" || action == "record_start" {
       guard !conversationOnly else { send(["capture":"not_shared"]); return }
-      if #available(macOS 14.0, *) { Task { @MainActor in await captureSelected() } }
+      if #available(macOS 14.0, *) { Task { @MainActor in await captureSelected(record:action == "record_start") } }
       else { send(["capture":"requires_macos_14"]) }
       return
     }
@@ -1729,15 +1774,93 @@ Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
       return
     }
     if claudeApp && (prefs.bool(forKey: pausedKey) || attr(window, kAXRoleAttribute) == nil) { exit(0) }
-    if (globalControl || claudeApp) ? !authorized() : !valid() { exit(0) }
+    if (globalControl || claudeApp) ? !authorized() : !valid() { Controls.finishAndExit() }
   }
 }
 if !conversationOnly {
-  DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(shareMinutes * 60)) { exit(0) }
+  DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(shareMinutes * 60)) { Controls.finishAndExit() }
 }
 DispatchQueue.main.async { if directDuet { Controls.indexDuet() } else if claudeApp { Controls.indexClaude(allowNavigation: !resumeClaude) } else if globalControl { Controls.list() } else { Controls.snapshot() } }
 DispatchQueue.global().async {
   while let line = readLine() { DispatchQueue.main.sync { Controls.handle(line) } }
-  exit(0)
+  DispatchQueue.main.async { Controls.finishAndExit() }
 }
 app.run()
+
+// MARK: - Single-window movie
+@available(macOS 15.0, *)
+final class WindowMovie: NSObject, SCRecordingOutputDelegate {
+  private var stream: SCStream?
+  private var output: SCRecordingOutput?
+  private var file: URL?
+  private var started = false
+  private var finished = false
+  private var failed = false
+
+  func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
+    DispatchQueue.main.async { self.started = true }
+  }
+  func recordingOutputDidFinishRecording(_ recordingOutput: SCRecordingOutput) {
+    DispatchQueue.main.async { self.finished = true }
+  }
+  func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: Error) {
+    DispatchQueue.main.async { self.failed = true }
+  }
+
+  @MainActor func begin(_ filter: SCContentFilter, _ config: SCStreamConfiguration,
+                        directory: URL) async throws {
+    let fm = FileManager.default
+    let folder = directory.appendingPathComponent("Neko-" + UUID().uuidString, isDirectory:true)
+    try fm.createDirectory(at:folder, withIntermediateDirectories:true, attributes:[.posixPermissions:0o700])
+    let url = folder.appendingPathComponent("Window.mp4")
+    file = url
+    let options = SCRecordingOutputConfiguration()
+    options.outputURL = url
+    options.outputFileType = .mp4
+    options.videoCodecType = .h264
+    config.width = max(2,config.width / 2 * 2)
+    config.height = max(2,config.height / 2 * 2)
+    config.minimumFrameInterval = CMTime(value:1,timescale:30)
+    config.capturesAudio = false
+    config.captureMicrophone = false
+    config.showsCursor = true
+    let recorder = SCRecordingOutput(configuration:options,delegate:self)
+    let session = SCStream(filter:filter,configuration:config,delegate:nil)
+    try session.addRecordingOutput(recorder)
+    stream = session
+    output = recorder
+    try await session.startCapture()
+    for _ in 0..<100 where !started && !failed {
+      try await Task.sleep(nanoseconds:50_000_000)
+    }
+    guard started && !failed && !finished else { throw CocoaError(.fileWriteUnknown) }
+  }
+
+  @MainActor func finish() async throws -> [String:Any] {
+    guard let session = stream, let url = file else { throw CocoaError(.fileNoSuchFile) }
+    if !finished && !failed { try await session.stopCapture() }
+    for _ in 0..<200 where !finished && !failed {
+      try await Task.sleep(nanoseconds:50_000_000)
+    }
+    guard finished && !failed else { throw CocoaError(.fileWriteUnknown) }
+    let asset = AVURLAsset(url:url)
+    let duration = try await asset.load(.duration).seconds
+    guard duration.isFinite, duration > 0, try await !asset.loadTracks(withMediaType:.video).isEmpty,
+      let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, size > 0
+      else { throw CocoaError(.fileReadCorruptFile) }
+    output = nil
+    stream = nil
+    return ["recording":"saved","path":url.path,"bytes":size,"seconds":duration]
+  }
+
+  @MainActor func discard() async {
+    if !finished && !failed { try? await stream?.stopCapture() }
+    if let url = file {
+      try? FileManager.default.removeItem(at:url)
+      try? FileManager.default.removeItem(at:url.deletingLastPathComponent())
+    }
+    stream = nil
+    output = nil
+  }
+}
+// MARK: - End movie

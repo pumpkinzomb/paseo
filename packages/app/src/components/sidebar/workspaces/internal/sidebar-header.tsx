@@ -1,3 +1,6 @@
+import type { GestureResponderEvent } from "react-native";
+import Globe from "lucide-react-native/icons/globe";
+import { useServiceManager } from "../../service-context";
 import { useOpenNewWorkspace } from "@/components/sidebar/sidebar-nav-rows";
 import { SidebarGroupLink } from "@/components/sidebar/sidebar-group-link";
 import UserRoundPlus from "lucide-react-native/icons/user-round-plus";
@@ -122,8 +125,31 @@ function DisplayMenuAction() {
 function WorkspaceActions({ beforeNavigate }: { beforeNavigate?: () => void }) {
   const { t } = useTranslation();
   const open = useOpenNewWorkspace(beforeNavigate);
+  const services = useServiceManager();
+  const showServices = useCallback(
+    (e: GestureResponderEvent) => {
+      e.stopPropagation();
+      services(null);
+    },
+    [services],
+  );
   return (
     <View style={styles.workspaceActions}>
+      <Tooltip delayDuration={300}>
+        <TooltipTrigger asChild>
+          <PressHighlight
+            style={styles.displayMenuRailSlot}
+            accessibilityRole="button"
+            accessibilityLabel={t("workspace.status.runningServices")}
+            onPress={showServices}
+          >
+            <DensityIcon icon={Globe} size="sm" color="foregroundMuted" />
+          </PressHighlight>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          <Text style={styles.tooltipText}>{t("workspace.status.runningServices")}</Text>
+        </TooltipContent>
+      </Tooltip>
       <SidebarGroupNewWorkspaceButton
         visible
         inline

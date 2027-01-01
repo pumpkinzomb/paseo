@@ -1768,6 +1768,10 @@ export const ar: TranslationResources = {
     },
     workspace: {
       status: {
+        runningServices: "الخدمات النشطة",
+        allServiceWorkspaces: "جميع مساحات العمل",
+        noRunningServices: "لا توجد خدمات نشطة",
+        serviceErrors: "الخدمات {{total}} · الأخطاء {{errors}}",
         serviceRunning: "الخدمة {{name}} قيد التشغيل",
         serviceUnhealthy: "الخدمة {{name}} غير سليمة",
         creating: "جارٍ الإنشاء...",

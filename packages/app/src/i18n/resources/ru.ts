@@ -1763,6 +1763,10 @@ export const ru: TranslationResources = {
     },
     workspace: {
       status: {
+        runningServices: "Запущенные сервисы",
+        allServiceWorkspaces: "Все рабочие области",
+        noRunningServices: "Нет запущенных сервисов",
+        serviceErrors: "Сервисы {{total}} · Ошибки {{errors}}",
         serviceRunning: "Сервис {{name}} запущен",
         serviceUnhealthy: "Сервис {{name}} работает некорректно",
         creating: "Создание...",

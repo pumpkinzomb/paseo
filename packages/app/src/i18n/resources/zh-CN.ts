@@ -1835,6 +1835,10 @@ export const zhCN: TranslationResources = {
     },
     workspace: {
       status: {
+        runningServices: "运行中的服务",
+        allServiceWorkspaces: "所有工作区",
+        noRunningServices: "没有运行中的服务",
+        serviceErrors: "服务 {{total}} · 错误 {{errors}}",
         serviceRunning: "服务 {{name}} 运行中",
         serviceUnhealthy: "服务 {{name}} 异常",
         creating: "正在创建...",

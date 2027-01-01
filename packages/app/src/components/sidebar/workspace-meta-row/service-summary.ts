@@ -2,39 +2,46 @@ import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list"
 
 type WorkspaceScript = SidebarWorkspaceEntry["scripts"][number];
 
-/**
- * The one running service a row reports, by name.
- *
- * Services only. A workspace also runs plain commands — test watchers, build steps — and those
- * are not what the row is for: they start and finish on their own and say nothing about whether
- * the workspace is up. The name rather than the port because the name is what you called it, and
- * a row that reads "web" tells you more than one that reads ":3000".
- */
 export interface WorkspaceServiceSummary {
   name: string;
   health: WorkspaceScript["health"];
+  workspaceKey?: string;
+  total?: number;
+  errors?: number;
 }
 
-/**
- * A workspace can run several services and the row has space for one, so a failing one wins: a
- * healthy service is the unremarkable case and any of them will do to say "this is up", while an
- * unhealthy one is the only thing on the line you would act on.
- */
+export function runningServices(scripts: SidebarWorkspaceEntry["scripts"]) {
+  return scripts
+    .filter((s) => s.lifecycle === "running" && (s.type ?? "service") === "service")
+    .sort((a, b) => Number(b.health === "unhealthy") - Number(a.health === "unhealthy"));
+}
+
 export function selectWorkspaceServiceSummary(
   scripts: SidebarWorkspaceEntry["scripts"],
+  workspaceKey?: string,
 ): WorkspaceServiceSummary | null {
-  let firstHealthy: WorkspaceServiceSummary | null = null;
-  for (const script of scripts) {
-    if (script.lifecycle !== "running") continue;
-    if ((script.type ?? "service") !== "service") continue;
+  const services = runningServices(scripts);
+  const first = services[0];
+  if (!first) return null;
+  return {
+    name: first.scriptName,
+    health: first.health,
+    workspaceKey,
+    ...(services.length > 1
+      ? { total: services.length, errors: services.filter((s) => s.health === "unhealthy").length }
+      : {}),
+  };
+}
 
-    const summary: WorkspaceServiceSummary = { name: script.scriptName, health: script.health };
-    if (script.health === "unhealthy") {
-      return summary;
-    }
-    firstHealthy ??= summary;
-  }
-  return firstHealthy;
+export function serviceRows(entries: Iterable<SidebarWorkspaceEntry>, scope: string | null) {
+  return Array.from(entries)
+    .filter((w) => scope === null || w.workspaceKey === scope)
+    .flatMap((workspace) =>
+      runningServices(workspace.scripts).map((script) => ({ workspace, script })),
+    )
+    .sort(
+      (a, b) => Number(b.script.health === "unhealthy") - Number(a.script.health === "unhealthy"),
+    );
 }
 
 /**

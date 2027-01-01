@@ -70,7 +70,7 @@ import {
 import { beginMaintenanceGeneration, openMaintenanceGeneration } from "./maintenance-generation.js";
 import {
   maintenanceChromiumChildren,
-  maintenanceTextConsumers,
+  stableTextInventory,
   type MaintenanceChromiumProcess,
 } from "./maintenance-process-inventory.js";
 import { finalized32StrandedRecovery } from "./stranded-recovery-scope.js";
@@ -256,13 +256,15 @@ async function assertNoBundleConsumers(plan: InstalledMaintenancePlan) {
     timeout: 5000,
     maxBuffer: 4 * 1024 * 1024,
   });
-  const inventory = await exec(
-    "/usr/sbin/lsof",
-    ["-nP", "-a", "-u", String(process.getuid!()), "-d", "txt", "-Fpn"],
-    { timeout: 10000, maxBuffer: 8 * 1024 * 1024 },
-  );
-  const consumers = maintenanceTextConsumers(
-    inventory.stdout,
+  const consumers = await stableTextInventory(
+    async () =>
+      (
+        await exec(
+          "/usr/sbin/lsof",
+          ["-nP", "-a", "-u", String(process.getuid!()), "-d", "txt", "-Fpn"],
+          { timeout: 10000, maxBuffer: 8 * 1024 * 1024 },
+        )
+      ).stdout,
     { pid: process.pid, executable: process.execPath },
     [p.installed, p.backup, p.staged, p.candidate],
   );

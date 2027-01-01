@@ -89,6 +89,7 @@
 
 코디네이터가 [desktop_window](../packages/server/src/server/agent/tools/window-assist.ts)를 실행하면 데몬이 설치된 Mac의 [화면 도우미](../packages/desktop/native/window-assist.swift)를 사용한다.
 
+- macOS 15 이상에서 사용자가 녹화를 요청하면 선택한 창에서 `record_start`로 무음 녹화를 시작한다. `record_stop`을 호출한 뒤 `saved` 응답의 경로와 재생 시간을 확인한다. 파일은 해당 Mac의 동영상 폴더 아래 Neko Agent에 저장한다.
 - `desktop`으로 전체 Mac 제어를 시작한다. 손쉬운 사용 권한과 해당 코디네이터에 대한 현지 허용이 필요하다. 허용은 이 Mac과 최초 대화에 귀속된다. 메뉴 막대에서 중지하거나 설정 → Mac 제어에서 허용을 해제할 수 있다. 중지하면 현재 제어만 끝난다.
 - `windows`로 실행 중인 앱의 창을 확인한다. `open`은 번들 ID로 설치된 앱을 연다. 창 참조로 `select`한 뒤 `snapshot`으로 화면을 확인한다. `start`는 기존의 단일 창 선택 방식을 사용한다.
 - macOS 14 이상에서 `start` → `screenshot` 또는 `desktop` → `select` → `screenshot`으로 선택한 창의 이미지 한 장을 모델에 보낸다. 단일 창을 공유할 때 화면 기록 권한을 함께 요청하고 결과를 `windowCapture`로 알린다. 전체 Mac 제어로 다시 연결할 필요가 없다. 오디오와 전체 디스플레이는 캡처하지 않는다. 권한이 없거나 창을 구분하지 못하면 `snapshot`으로 계속한다.

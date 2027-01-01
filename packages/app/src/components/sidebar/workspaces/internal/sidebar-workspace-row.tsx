@@ -379,7 +379,7 @@ function SidebarWorkspaceRowInner({
   });
 
   const serviceSummary = showsServiceStatus
-    ? selectWorkspaceServiceSummary(workspace.scripts)
+    ? selectWorkspaceServiceSummary(workspace.scripts, workspace.workspaceKey)
     : null;
   const rowSelected = isSelectionMode ? isBulkSelected : selected;
   const accessibilityState = useMemo(

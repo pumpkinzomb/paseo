@@ -1,3 +1,4 @@
+import { ServiceProvider } from "../../service-manager";
 import {
   areSubSessionRootKeysEqual,
   nestSubSessions,
@@ -1015,7 +1016,7 @@ export function SidebarModelProvider({
         />
       ) : null}
       {shortcutOnlyActive ? <SidebarShortcutProducer stores={stores} /> : null}
-      {children}
+      <ServiceProvider>{children}</ServiceProvider>
     </SidebarModelStoresContext.Provider>
   );
 }

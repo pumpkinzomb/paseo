@@ -1,3 +1,6 @@
+import { useServiceManager } from "../service-context";
+import TriangleAlert from "lucide-react-native/icons/triangle-alert";
+const ServiceWarning = withUnistyles(TriangleAlert);
 import { sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
 
 import { PressHighlight as Pressable } from "@/components/ui/press-highlight";
@@ -340,17 +343,41 @@ const CHECK_STATE_ACCESSIBLE_KEYS = {
 function ServiceItem({ summary }: { summary: WorkspaceServiceSummary }) {
   const { t } = useTranslation();
   const unhealthy = summary.health === "unhealthy";
+  const open = useServiceManager();
+  const stopBubble = useCallback((e: GestureResponderEvent) => e.stopPropagation(), []);
+  const show = useCallback(
+    (e: GestureResponderEvent) => {
+      e.stopPropagation();
+      open(summary.workspaceKey ?? null);
+    },
+    [open, summary.workspaceKey],
+  );
+  const failed = unhealthy && summary.total;
+  const label = failed
+    ? t("workspace.status.serviceErrors", { total: summary.total, errors: summary.errors })
+    : summary.name;
+  const more = !failed && summary.total ? " +" + (summary.total - 1) : "";
   return (
-    <View
+    <Pressable
       style={styles.serviceItem}
-      accessibilityLabel={t(workspaceServiceLabelKey(summary), { name: summary.name })}
+      accessibilityRole="button"
+      accessibilityLabel={
+        failed ? label : t(workspaceServiceLabelKey(summary), { name: label + more })
+      }
+      onPressIn={stopBubble}
+      onPress={show}
       testID={unhealthy ? "workspace-service-unhealthy" : "workspace-service"}
     >
-      <ThemedGlobe size={META_ICON_SIZE} uniProps={unhealthy ? dangerMapping : successMapping} />
+      {unhealthy ? (
+        <ServiceWarning size={META_ICON_SIZE} uniProps={dangerMapping} />
+      ) : (
+        <ThemedGlobe size={META_ICON_SIZE} uniProps={successMapping} />
+      )}
       <Text style={unhealthy ? styles.serviceNameUnhealthy : styles.serviceName} numberOfLines={1}>
-        {summary.name}
+        {label}
       </Text>
-    </View>
+      {more ? <Text style={styles.serviceCount}>{more}</Text> : null}
+    </Pressable>
   );
 }
 
@@ -425,6 +452,11 @@ const styles = StyleSheet.create((theme) => {
       gap: 3,
       minWidth: 0,
       flexShrink: 1,
+    },
+    serviceCount: {
+      color: theme.colors.statusSuccess,
+      fontSize: theme.fontSize.sm,
+      lineHeight: metrics.metaLine,
     },
     serviceName: {
       color: theme.colors.statusSuccess,

@@ -1745,6 +1745,10 @@ export const ptBR: TranslationResources = {
     },
     workspace: {
       status: {
+        runningServices: "Serviços ativos",
+        allServiceWorkspaces: "Todos os espaços de trabalho",
+        noRunningServices: "Nenhum serviço ativo",
+        serviceErrors: "Serviços {{total}} · Erros {{errors}}",
         serviceRunning: "Serviço {{name}} em execução",
         serviceUnhealthy: "Serviço {{name}} com falha",
         creating: "Criando...",

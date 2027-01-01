@@ -1852,6 +1852,10 @@ export const en = {
     },
     workspace: {
       status: {
+        runningServices: "Running services",
+        allServiceWorkspaces: "All workspaces",
+        noRunningServices: "No running services",
+        serviceErrors: "Services {{total}} · Errors {{errors}}",
         serviceRunning: "Service {{name}} running",
         serviceUnhealthy: "Service {{name}} unhealthy",
         creating: "Creating...",
