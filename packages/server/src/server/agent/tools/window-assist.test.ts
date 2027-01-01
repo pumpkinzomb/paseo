@@ -19,7 +19,7 @@ it("binds one window to the requesting conversation and cancels outstanding work
   await new Promise((resolve) => setImmediate(resolve));
   child.stdout.write('{"controls":[]}\n');
   expect(await ready).toEqual({ controls: [] });
-  await expect(broker(owner, { action: "screenshot" })).rejects.toThrow(/Mac control/);
+  await expect(broker(owner, { action: "screenshot" })).rejects.toThrow(/No window was shared/);
   await expect(broker({}, { action: "snapshot" })).rejects.toThrow();
   await expect(broker(owner, { action: "start" })).rejects.toThrow();
   await expect(broker(owner, { action: "press" })).rejects.toThrow();
@@ -84,29 +84,34 @@ it("a persistent conversation survives elapsed days but a disconnect stops it", 
   }
 });
 
-it("captures only for the desktop owner and keeps AX available on denial", async () => {
-  const { child, broker } = fixture();
-  const owner = {};
-  const ready = broker(owner, { action: "desktop" }, "a".repeat(64));
-  await new Promise((resolve) => setImmediate(resolve));
-  child.stdout.write("{}\n");
-  await ready;
-  await expect(broker({}, { action: "screenshot" })).rejects.toThrow();
-  const denied = broker(owner, { action: "screenshot" });
-  child.stdout.write('{"capture":"permission_required"}\n');
-  expect(await denied).toEqual({ capture: "permission_required" });
-  const ax = broker(owner, { action: "snapshot" });
-  child.stdout.write('{"controls":[]}\n');
-  expect(await ax).toEqual({ controls: [] });
-  const frame = broker(owner, { action: "screenshot" });
-  child.stdout.write('{"jpeg":"/9j/2Q==","width":300,"height":120}\n');
-  expect(windowImageResult(await frame)).toEqual({
-    content: [{ type: "image", mimeType: "image/jpeg", data: "/9j/2Q==" }],
-    structuredContent: { width: 300, height: 120 },
-  });
-  expect(() => windowImageResult({ jpeg: "bad" })).toThrow();
-  await broker(owner, { action: "stop" });
-});
+it.each(["desktop", "start"] as const)(
+  "captures only for the %s owner and keeps AX available on denial",
+  async (action) => {
+    const { child, broker } = fixture();
+    const owner = {};
+    const ready = broker(owner, { action }, "a".repeat(64));
+    await new Promise((resolve) => setImmediate(resolve));
+    child.stdout.write(
+      JSON.stringify(action === "start" ? { windowCapture: "permission_required" } : {}) + "\n",
+    );
+    await ready;
+    await expect(broker({}, { action: "screenshot" })).rejects.toThrow();
+    const denied = broker(owner, { action: "screenshot" });
+    child.stdout.write('{"capture":"permission_required"}\n');
+    expect(await denied).toEqual({ capture: "permission_required" });
+    const ax = broker(owner, { action: "snapshot" });
+    child.stdout.write('{"controls":[]}\n');
+    expect(await ax).toEqual({ controls: [] });
+    const frame = broker(owner, { action: "screenshot" });
+    child.stdout.write('{"jpeg":"/9j/2Q==","width":300,"height":120}\n');
+    expect(windowImageResult(await frame)).toEqual({
+      content: [{ type: "image", mimeType: "image/jpeg", data: "/9j/2Q==" }],
+      structuredContent: { width: 300, height: 120 },
+    });
+    expect(() => windowImageResult({ jpeg: "bad" })).toThrow();
+    await broker(owner, { action: "stop" });
+  },
+);
 
 it("keeps a pending screenshot alive through system consent but cancels it on stop", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -129,4 +134,39 @@ it("keeps a pending screenshot alive through system consent but cancels it on st
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each(["start", "desktop"] as const)(
+  "grants 30 minutes after %s is ready, excluding picker time",
+  async (action) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { child, broker } = fixture();
+      const owner = {};
+      const ready = broker(owner, { action }, "a".repeat(64));
+      await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(45_000);
+      child.stdout.write("{}\n");
+      await ready;
+      await vi.advanceTimersByTimeAsync(30 * 60_000 - 1);
+      expect(child.kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(child.kill).toHaveBeenCalledOnce();
+      await expect(broker(owner, { action: "snapshot" })).rejects.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("keeps chat-only connections out of the single-window screenshot path", async () => {
+  const { child, broker } = fixture(null);
+  const owner = {};
+  const start = broker(owner, { action: "start" });
+  await new Promise((resolve) => setImmediate(resolve));
+  child.stdout.write('{"windowCapture":"ready"}\n');
+  await start;
+  await expect(broker(owner, { action: "screenshot" })).rejects.toThrow(/No window/);
+  expect(child.stdin.readableLength).toBe(0);
+  await broker(owner, { action: "stop" });
 });

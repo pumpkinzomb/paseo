@@ -579,6 +579,17 @@ struct WindowIdentity {
   let pid: pid_t
   let frame: CGRect
   let title: String
+  // Local thumbnails only. Chrome can append its profile name to one of the two titles.
+  // Never use the relaxed match for selecting a window or sharing it with an agent.
+  func previewMatch(in rows: [WindowIdentity?]) -> Int? {
+    if let exact = match(in:rows) { return exact }
+    let matches = rows.indices.filter { i in
+      guard let row = rows[i], row.pid == pid else { return false }
+      return abs(row.frame.minX-frame.minX) <= 1 && abs(row.frame.maxX-frame.maxX) <= 1
+        && abs(row.frame.minY-frame.minY) <= 1 && abs(row.frame.maxY-frame.maxY) <= 1
+    }
+    return matches.count == 1 ? matches[0] : nil
+  }
   func match(in rows: [WindowIdentity?]) -> Int? {
     let matches = rows.indices.filter { i in
       guard let row = rows[i], row.pid == pid, row.frame.integral == frame.integral else { return false }
@@ -629,6 +640,8 @@ final class DirectWindowPicker: NSObject, SCContentSharingPickerObserver {
 
 
 // MARK: - Single-window chooser
+let shareMinutes = 30
+
 struct WindowCard: Identifiable {
   let id = UUID()
   let appName: String
@@ -651,7 +664,40 @@ struct WindowCard: Identifiable {
   var request: NSApplication.ModalResponse?
   var generation = UUID()
   var loading: Task<Void,Never>?
-  var allowPreview = false
+  @Published var allowPreview = false
+  @Published var previewStatus = ""
+  @Published var requestedAccess = false
+
+  func updateAccess() {
+    guard #available(macOS 14.0, *) else { return }
+    let grant = CGPreflightScreenCaptureAccess()
+    guard grant != allowPreview else { return }
+    allowPreview = grant
+    reloadPreviews()
+  }
+  // A shared window grants images of this window only, never desktop control.
+  // Ask macOS once from the user's Share action, never from a remote tool retry.
+  func prepareSharedWindow(preflight: () -> Bool = CGPreflightScreenCaptureAccess,
+                           request: () -> Bool = CGRequestScreenCaptureAccess) {
+    guard #available(macOS 14.0, *), selectedIndex != nil else { return }
+    if preflight() { allowPreview = true; return }
+    guard !requestedAccess else { return }
+    requestedAccess = true
+    allowPreview = request()
+  }
+  func requestPreviews() {
+    if !requestedAccess {
+      requestedAccess = true
+      if CGRequestScreenCaptureAccess() {
+        allowPreview = true
+        reloadPreviews()
+        return
+      }
+    }
+    if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+      NSWorkspace.shared.open(url)
+    }
+  }
 
   func filter(_ name: String?) {
     selected = nil
@@ -680,12 +726,17 @@ struct WindowCard: Identifiable {
   }
   func reloadPreviews() {
     clearPreviews()
-    guard #available(macOS 14.0, *), allowPreview else { return }
+    previewStatus = ""
+    guard #available(macOS 14.0, *), allowPreview, !visible.isEmpty else { return }
+    previewStatus = "미리보기 불러오는 중…"
     let batch = generation
     let items = visible
     loading = Task { [weak self] in
       guard let content = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true),
-        !Task.isCancelled else { return }
+        !Task.isCancelled else {
+        if self?.generation == batch { self?.previewStatus = "화면 기록 권한을 확인한 뒤 새로고침해 주세요." }
+        return
+      }
       let windows = content.windows.filter { $0.isOnScreen && $0.windowLayer == 0 }
       let identities: [WindowIdentity?] = windows.map { win in
         guard let pid = win.owningApplication?.processID else { return nil }
@@ -694,7 +745,7 @@ struct WindowCard: Identifiable {
       // One small, local still per window. Never send preview pixels over the broker.
       for item in items {
         if Task.isCancelled { return }
-        guard let identity = item.identity, let index = identity.match(in:identities) else { continue }
+        guard let identity = item.identity, let index = identity.previewMatch(in:identities) else { continue }
         let target = windows[index]
         let config = SCStreamConfiguration()
         let scale = min(448 / max(1,target.frame.width),252 / max(1,target.frame.height))
@@ -707,6 +758,8 @@ struct WindowCard: Identifiable {
           !Task.isCancelled else { continue }
         self?.accept(NSImage(cgImage:cg,size:.zero),for:item.id,from:batch)
       }
+      guard let self, self.generation == batch else { return }
+      self.previewStatus = self.images.isEmpty ? "미리보기를 불러오지 못했어요. 새로고침해 주세요." : ""
     }
   }
 }
@@ -783,7 +836,12 @@ struct WindowGrid: View {
         Text("창 \(model.visible.count)개").foregroundStyle(.secondary)
         Spacer()
         if !model.notice.isEmpty { Text(model.notice).foregroundStyle(.secondary).lineLimit(2) }
-        else if !model.allowPreview && model.images.isEmpty && !model.visible.isEmpty { Text("미리보기 없이도 창을 선택할 수 있어요.").foregroundStyle(.secondary) }
+        else if #available(macOS 14.0, *), !model.allowPreview && model.images.isEmpty {
+          Text("공유할 때 화면 기록 권한을 요청해요.").foregroundStyle(.secondary)
+          Button(model.requestedAccess ? "설정 열기" : "미리보기 허용") { model.requestPreviews() }
+        } else if !model.previewStatus.isEmpty {
+          Text(model.previewStatus).foregroundStyle(.secondary)
+        }
       }.font(.system(size:12)).padding(.bottom,14)
       Divider()
       ScrollViewReader { proxy in
@@ -822,7 +880,7 @@ struct WindowGrid: View {
         }.buttonStyle(.plain)
           .keyboardShortcut(.defaultAction).disabled(model.selectedIndex == nil)
       }.controlSize(.large).padding(.top,14)
-      Text(model.control ? "최대 5분 동안 선택한 창의 텍스트 확인과 버튼 조작, 빈 입력란 작성이 가능해요." : "최대 5분 동안 선택한 창의 텍스트만 모델에 전달돼요.")
+      Text(model.control ? "선택한 창의 텍스트와 화면을 최대 \(shareMinutes)분간 공유하고 버튼 조작과 빈 입력란 작성을 허용해요." : "최대 \(shareMinutes)분간 선택한 창의 텍스트와 화면을 모델에 공유해요. 창을 조작할 수는 없어요.")
         .font(.system(size:12)).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
     }.padding(.horizontal,22).padding(.vertical,18)
       .background(scheme == .dark ? Color(red:0.094,green:0.106,blue:0.102) : Color.white)
@@ -873,7 +931,6 @@ struct WindowGrid: View {
     panel.titleVisibility = .hidden
     panel.titlebarAppearsTransparent = true
     panel.isMovableByWindowBackground = true
-    panel.sharingType = .none
     panel.center()
     refresh()
     defer { model.clearPreviews(); panel.orderOut(nil) }
@@ -882,7 +939,10 @@ struct WindowGrid: View {
       panel.contentView = NSHostingView(rootView:WindowGrid(model:model).frame(width:746,height:574))
       NSApp.activate(ignoringOtherApps:true)
       panel.makeKeyAndOrderFront(nil)
+      var wasActive = panel.isKeyWindow
       while model.request == nil {
+        if panel.isKeyWindow && !wasActive { model.updateAccess() }
+        wasActive = panel.isKeyWindow
         if let event = NSApp.nextEvent(matching:.any,until:Date(timeIntervalSinceNow:0.05),inMode:.default,dequeue:true) {
           NSApp.sendEvent(event)
         }
@@ -897,6 +957,7 @@ struct WindowGrid: View {
       }
       guard model.request == .OK, let index = model.selectedIndex else { end("창 공유 취소") }
       let row = rows[index]
+      model.prepareSharedWindow()
       if windowList().contains(where:{CFEqual($0.0,row.0) && $0.1 == row.1}) {
         return (row.0,row.1,model.control)
       }
@@ -961,7 +1022,7 @@ if directDot {
 } else {
   let dialog = NSAlert()
   dialog.messageText = "Neko Agent · 창 한 개 공유"
-  dialog.informativeText = "선택한 창의 표시 문구가 모델에 전달됩니다. 최대 5분 동안 공유합니다."
+  dialog.informativeText = "선택한 창의 표시 문구가 모델에 전달됩니다. 최대 \(shareMinutes)분 동안 공유합니다."
   dialog.addButton(withTitle: "취소")
   dialog.addButton(withTitle: "보기와 위치 안내")
   dialog.addButton(withTitle: "버튼 제어와 빈 입력란 작성 허용")
@@ -1084,6 +1145,10 @@ ring.contentView?.wantsLayer = true
 ring.contentView?.layer?.borderWidth = 3
 ring.contentView?.layer?.borderColor = NSColor.systemOrange.cgColor
 var hide: Timer?
+func windowCaptureStatus() -> String {
+  guard #available(macOS 14.0, *) else { return "requires_macos_14" }
+  return CGPreflightScreenCaptureAccess() ? "ready" : "permission_required"
+}
 func bounds(_ node: AXUIElement) -> CGRect? {
   guard let p = attr(node, kAXPositionAttribute), let s = attr(node, kAXSizeAttribute),
     CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID()
@@ -1276,11 +1341,13 @@ var refs = [String: Item]()
     guard valid() else { end("대화가 변경되었습니다.") }
     let background = snapshotMinimized && canOperateChat() &&
       (draft != nil || list.filter { $0["canFill"] as? Bool == true }.count == 1)
-    send([
+    var result: [String:Any] = [
       "title": snapshotTitle, "controls": list, "controlAllowed": canPress && (!conversationOnly || canOperateChat()) && (!snapshotMinimized || background),
       "minimized":snapshotMinimized,"backgroundInput":background,
       "address": boundChat ?? "",
-    ])
+    ]
+    if !conversationOnly { result["windowCapture"] = windowCaptureStatus() }
+    send(result)
   }
   static var draft: (AXUIElement, String)?
   static var available = [String: (AXUIElement, String)]()
@@ -1322,7 +1389,10 @@ var refs = [String: Item]()
   // AX references and ScreenCaptureKit IDs are different. Never guess by title alone.
   @available(macOS 14.0, *)
   @MainActor static func captureSelected() async {
-    guard globalControl, authorized(), hasWindow, valid(), AXIsProcessTrusted(),
+    func permitted() -> Bool {
+      !conversationOnly && hasWindow && (globalControl ? authorized() : CommandLine.arguments.count == 1)
+    }
+    guard permitted(), valid(), AXIsProcessTrusted(),
       snapshotTitle == string(window, kAXTitleAttribute),
       let frame = bounds(window), frame.width > 0, frame.height > 0,
       let title = attr(window, kAXTitleAttribute) as? String, !title.isEmpty
@@ -1331,10 +1401,10 @@ var refs = [String: Item]()
     var pid: pid_t = 0
     guard AXUIElementGetPid(selected, &pid) == .success else { send(["capture":"select_window"]); return }
     func unchanged() -> Bool {
-      authorized() && AXIsProcessTrusted() && hasWindow && valid() && CFEqual(selected,window)
+      permitted() && AXIsProcessTrusted() && valid() && CFEqual(selected,window)
         && bounds(selected) == frame && attr(selected,kAXTitleAttribute) as? String == title
     }
-    let granted = await waitForScreenAccess(unchanged)
+    let granted = globalControl ? await waitForScreenAccess(unchanged) : CGPreflightScreenCaptureAccess()
     guard unchanged() else { send(["capture":"window_changed"]); return }
     guard granted else {
       send(["capture":"permission_required","settings":"paseo://settings/mac-control"])
@@ -1545,7 +1615,7 @@ var refs = [String: Item]()
     if claudeApp && action == "windows" { indexClaude(allowNavigation: input["catalog"] == "explicit"); return }
     if claudeApp && action == "select" { chooseClaude(input["ref"] ?? ""); return }
     if action == "screenshot" {
-      guard globalControl else { send(["capture":"desktop_required"]); return }
+      guard !conversationOnly else { send(["capture":"not_shared"]); return }
       if #available(macOS 14.0, *) { Task { @MainActor in await captureSelected() } }
       else { send(["capture":"requires_macos_14"]) }
       return
@@ -1663,7 +1733,7 @@ Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
   }
 }
 if !conversationOnly {
-  DispatchQueue.global().asyncAfter(deadline: .now() + 300) { exit(0) }
+  DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(shareMinutes * 60)) { exit(0) }
 }
 DispatchQueue.main.async { if directDuet { Controls.indexDuet() } else if claudeApp { Controls.indexClaude(allowNavigation: !resumeClaude) } else if globalControl { Controls.list() } else { Controls.snapshot() } }
 DispatchQueue.global().async {

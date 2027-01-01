@@ -298,6 +298,9 @@ let changed = WindowIdentity(pid:10,frame:monitor,title:"Inbox")
 precondition(wanted.match(in:[nil,other,moved,blank]) == 3)
 precondition(wanted.match(in:[wanted,blank]) == nil)
 precondition(wanted.match(in:[changed,other,moved]) == nil)
+precondition(wanted.previewMatch(in:[changed,other,moved]) == 0)
+precondition(wanted.previewMatch(in:[other,moved]) == nil)
+precondition(wanted.previewMatch(in:[changed,changed]) == nil)
 precondition(wanted.match(in:[other,wanted]) == 1)
 precondition(missingFrames([main,monitor],[main]) == [monitor])
 precondition(missingFrames([monitor,monitor],[monitor]) == [monitor])
@@ -316,6 +319,9 @@ it.skipIf(process.platform !== "darwin")(
   () => {
     const dir = new URL("../../native/", import.meta.url);
     const source = readFileSync(new URL("window-assist.swift", dir), "utf8");
+    expect(source).not.toContain("panel.sharingType = .none");
+    expect(source).toContain("let shareMinutes = 30");
+    expect(source).toContain(".seconds(shareMinutes * 60)");
     const template = readFileSync(new URL("tests/window-picker.swift.in", dir), "utf8");
     const identity = source.slice(
       source.indexOf("struct WindowIdentity"),

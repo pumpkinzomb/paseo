@@ -61,7 +61,7 @@ async function launch(pin?: string, conversation = false, target?: string) {
 }
 interface Session {
   owner: object;
-  desktop: boolean;
+  captureScope: "none" | "desktop" | "selected";
   child?: ChildProcessWithoutNullStreams;
   reply?: (data?: string) => void;
   timeout?: NodeJS.Timeout;
@@ -76,7 +76,7 @@ function catalogRequest(duetOnly: boolean, explicit?: boolean) {
   if (duetOnly) return { action: "duet" };
   return explicit ? { action: "windows", catalog: "explicit" } : { action: "windows" };
 }
-export function windowBroker(open = launch, timeout: number | null = 300000) {
+export function windowBroker(open = launch, timeout: number | null = 30 * 60_000) {
   let current: Session | undefined;
   function close(session: Session) {
     if (current !== session) return;
@@ -100,7 +100,7 @@ export function windowBroker(open = launch, timeout: number | null = 300000) {
     if (action === "desktop" && !pin) throw Error("Missing active coordinator");
     if (starting) {
       if (current) throw Error("A window is already shared. Stop it first.");
-      const session: Session = { owner, desktop: action === "desktop" };
+      const session: Session = { owner, captureScope: action === "desktop" ? "desktop" : "none" };
       current = session;
       try {
         const child = await open(action === "desktop" ? pin : undefined);
@@ -112,10 +112,6 @@ export function windowBroker(open = launch, timeout: number | null = 300000) {
           throw Error("Sharing cancelled");
         }
         session.child = child;
-        if (timeout !== null) {
-          session.timeout = setTimeout(() => close(session), timeout);
-          session.timeout.unref();
-        }
         createInterface({ input: child.stdout }).on("line", (line) => session.reply?.(line));
       } catch (error) {
         close(session);
@@ -125,8 +121,8 @@ export function windowBroker(open = launch, timeout: number | null = 300000) {
     const session = current;
     if (!session || owner !== session.owner)
       throw Error("Start window sharing in this conversation first.");
-    if (action === "screenshot" && !session.desktop)
-      throw Error("Screenshots require Mac control.");
+    if (action === "screenshot" && session.captureScope === "none")
+      throw Error("No window was shared for screenshots.");
     if (action === "stop" && !pause) {
       close(session);
       return { stopped: true };
@@ -144,6 +140,20 @@ export function windowBroker(open = launch, timeout: number | null = 300000) {
             throw Error("Window sharing ended. Verify any previous action before retrying.");
           const data = JSON.parse(line);
           if (data.error) throw Error(data.error);
+          if (
+            action === "start" &&
+            timeout !== null &&
+            (data.windowCapture === "ready" ||
+              data.windowCapture === "permission_required" ||
+              data.windowCapture === "requires_macos_14")
+          ) {
+            session.captureScope = "selected";
+          }
+          // The permission picker has its own deadline. Start the grant after selection.
+          if (starting && timeout !== null) {
+            session.timeout = setTimeout(() => close(session), timeout);
+            session.timeout.unref();
+          }
           resolve(data);
           if (pause) close(session);
         } catch (error) {
