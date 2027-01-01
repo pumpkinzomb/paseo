@@ -11,6 +11,7 @@ import {
   prepareManagedLocalRelease,
   prepareManagedProjectRelease,
   missingElectronHelperFailure,
+  staleBundleNameHarness,
   retainInterruptedSigningAttempt,
   stageManagedReleaseArchive,
 } from "./prepare-managed-local-release.mjs";
@@ -1033,4 +1034,18 @@ test("recognizes only the terminal Electron helper lookup failure in the origina
   assert.ok(!missingElectronHelperFailure("Unable to find helper app"));
   assert.ok(!missingElectronHelperFailure(fatal + "\nother output"));
   assert.ok(!missingElectronHelperFailure(fatal.replace("FATAL", "INFO")));
+});
+
+test("a stale bundle-name assertion can only retire the failed attempt", () => {
+  const log = [2,3,4].map(n => [
+    "not ok " + n + " - worker",
+    "expected: 'Paseo.app'",
+    "actual: 'Neko Agent.app'",
+    "code: 'ERR_ASSERTION'",
+    "signedAppPaths (test)",
+  ].join("\n")).join("\n") + "\n# tests 4\n# fail 3\n# skipped 0";
+  assert.ok(staleBundleNameHarness(log));
+  assert.ok(!staleBundleNameHarness(log.replace("Paseo.app","other.app")));
+  assert.ok(!staleBundleNameHarness(log.replace("ERR_ASSERTION","ENOENT")));
+  assert.ok(!staleBundleNameHarness(log+"\nnot ok 5 - other failure"));
 });

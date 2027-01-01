@@ -534,6 +534,17 @@ async function sealCurrentProducer(control, active, receipt) {
   await control.setActive(null);
 }
 
+export function staleBundleNameHarness(text) {
+  const failures = text.split(/^not ok /m);
+  return failures.length === 4 && text.includes("# tests 4\n") && text.includes("# fail 3\n") &&
+    failures.slice(1).every((failure, i) =>
+      failure.startsWith(String(i + 2) + " - ") &&
+      failure.includes("expected: 'Paseo.app'") &&
+      failure.includes("actual: 'Neko Agent.app'") &&
+      failure.includes("signedAppPaths (") &&
+      failure.includes("code: 'ERR_ASSERTION'"));
+}
+
 export function missingElectronHelperFailure(text) {
   return /^\[\d{4}\/\d{6}\.\d+:FATAL:electron\/shell\/app\/electron_main_delegate_mac\.mm:\d+\] Unable to find helper app$/.test(text.trim());
 }
@@ -617,11 +628,17 @@ export async function retainRejectedOriginalSmoke({ root, attemptId }) {
       try {
         const stat = await worker.stat();
         if (!stat.isFile() || stat.uid !== process.getuid() || stat.nlink !== 1 ||
-            (stat.mode & 0o777) !== 0o600 || stat.size > 8192 ||
-            (await worker.readFile("utf8")).trim() !== ("Could not find '" + workerTest + "'"))
-          throw Error("Exact missing verification harness failure was not proven");
+            (stat.mode & 0o777) !== 0o600 || stat.size > 8192)
+          throw Error("Unexpected verification harness log");
+        const failure = (await worker.readFile("utf8")).trim();
+        if (staleBundleNameHarness(failure)) {
+          failureReason = "stale-packaged-bundle-name";
+        } else if (failure === ("Could not find '" + workerTest + "'")) {
+          failureReason = "missing-packaged-dependency-test-harness";
+        } else {
+          throw Error("Exact verification harness failure was not proven");
+        }
       } finally { await worker.close(); }
-      failureReason = "missing-packaged-dependency-test-harness";
     }
     const bundle = await verifyLocalBundle(scope.original, request);
     const zip = await readReleaseArchiveProof(scope.zip);

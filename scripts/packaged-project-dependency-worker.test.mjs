@@ -1,5 +1,6 @@
 // Opt-in packaged Electron Helper test. Only the isolated dependency worker runs;
 // neither the actual application nor any daemon/sessions are opened.
+import identity from "../packages/desktop/src/product-identity.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { execFileSync, fork } from "node:child_process";
 import { realpathSync } from "node:fs";
@@ -54,12 +55,13 @@ function signedAppPaths() {
   );
   assert.equal(path.resolve(app), app);
   assert.equal(realpathSync(app), app);
-  assert.equal(path.basename(app), "Paseo.app");
+  const name = identity.displayName;
+  assert.equal(path.basename(app), name + ".app");
   const contents = path.join(app, "Contents");
   const resources = path.join(contents, "Resources");
   const archive = path.join(resources, "app.asar");
   assert.equal(realpathSync(archive), archive);
-  const helper = path.join(contents, "Frameworks/Paseo Helper.app/Contents/MacOS/Paseo Helper");
+  const helper = path.join(contents, `Frameworks/${name} Helper.app/Contents/MacOS/${name} Helper`);
   assert.equal(realpathSync(helper), helper);
   const worker =
     mode === "source"
