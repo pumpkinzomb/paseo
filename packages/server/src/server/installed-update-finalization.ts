@@ -791,8 +791,12 @@ export function isReassignedReleasedMaintenancePid(
   // Never interpret a truncated name or the recorded app path (which may
   // contain spaces) as a different executable.
   const firstWord = commandLine.match(/^\/[^\s]+/)?.[0];
+  const executableName = path.basename(executor.executable);
   if (
     !firstWord ||
+    commandLine.endsWith("/" + executableName) ||
+    commandLine.includes("/" + executableName + " ") ||
+    executableName.startsWith(path.basename(firstWord) + " ") ||
     commandLine === executor.executable ||
     commandLine.startsWith(executor.executable + " ") ||
     executor.executable.startsWith(firstWord + " ")

@@ -1631,6 +1631,8 @@ test("released macOS maintenance owner does not block on a later process reusing
     live("Mon Nov 23 05:43:00 2026", osProcess),
     live(later, owner.executable + " --paseo-installed-maintenance=apply"),
     live(later, "/replaced/Candidate.app/Contents/MacOS/Neko Agent"),
+    live(later, "/replaced path/Candidate.app/Contents/MacOS/Neko Agent --flag"),
+    live(later, "/replaced/Candidate.app/Contents/MacOS/Neko"),
     live(later, "/private/Build"),
     live(later, "replayd"),
     live(later, osProcess, owner.pid + 1),
