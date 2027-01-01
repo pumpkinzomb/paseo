@@ -305,6 +305,9 @@ export interface PaseoToolHostDependencies {
     callerWorkspaceId?: string;
   }) => Promise<PersistedWorkspaceRecord>;
 
+  organizeOwnMemory?: (
+    agentId: string,
+  ) => ReturnType<import("../owner-memory.js").OwnerMemory["organize"]>;
   resolveMemorySynthesis?: (agentId: string, input: Decision) => Promise<{ saved: boolean }>;
   projectRetrospectives?: () => ProjectRetrospectives;
   agentCallerBound?: boolean;
@@ -7145,6 +7148,32 @@ function createToolCatalog(
     );
   }
 
+  builtinNames.add("organize_own_memory");
+  const organize = options.organizeOwnMemory;
+  if (scope === "agent" && access.bound && callerAgentId && organize) {
+    registerTool(
+      "organize_own_memory",
+      {
+        title: "Organize this conversation's memory",
+        description:
+          "For an active lead or coordinator. When this room has missing or stale memory links, review its admitted history, consolidate supported evidence and refresh local suggestions. No ticket needed. Preserves manual notes and links. Returns counts only. No other room can be specified. Missing targets are not invented. Do not poll or call every turn.",
+        inputSchema: z.object({}).strict(),
+        outputSchema: {
+          status: z.enum(["organized", "disabled", "unavailable"]),
+          notes: z.number().optional(),
+          direct: z.number().optional(),
+          suggested: z.number().optional(),
+          isolated: z.number().optional(),
+          missing: z.number().optional(),
+          semantic: z.boolean().optional(),
+        },
+      },
+      async () => ({
+        content: [],
+        structuredContent: ensureValidJson(await organize(callerAgentId)),
+      }),
+    );
+  }
   builtinNames.add("consolidate_own_memory");
   const resolveSynthesis = options.resolveMemorySynthesis;
   if (scope === "agent" && access.bound && callerAgentId && resolveSynthesis) {

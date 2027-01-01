@@ -36,7 +36,11 @@ import {
 import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { ensureAgentLoaded, loadAgentHistory } from "./agent/agent-loading.js";
 import { writeUploadedImage } from "./file-upload/index.js";
-import { reviewReferences, recoverLeadHistory } from "./agent/linked-memory.js";
+import {
+  conversationNotebook,
+  reviewReferences,
+  recoverLeadHistory,
+} from "./agent/linked-memory.js";
 import { defaultAssistantSelection } from "./default-assistant/index.js";
 import {
   inspectDelegatedWorkspaceFiles,
@@ -47,7 +51,7 @@ import { applyProjectFileAction } from "./agent/tools/delegated-workspace-edit.j
 import { permitsWorkspaceWrite } from "./agent/project-worker-delegation.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { ProjectLeadReports } from "./agent/project-lead-reports.js";
-import { isPersonalMemoryLead, OwnerMemory } from "./agent/owner-memory.js";
+import { OwnerMemory } from "./agent/owner-memory.js";
 import { ProactiveSuggestions } from "./agent/proactive-suggestions.js";
 import { ProjectRetrospectives } from "./agent/project-retrospectives.js";
 import { ProjectRetrospectiveStore } from "./agent/project-retrospective-store.js";
@@ -874,6 +878,31 @@ export class VoiceAssistantWebSocketServer {
   readonly remoteOutcomePublisher: RemoteWorkspaceTaskOutcomes;
   remoteWorkspaceTaskOutcomes?: RemoteWorkspaceTaskOutcomeJournal;
   private readonly ownerMemory: OwnerMemory;
+  async organizeOwnMemory(agentId: string) {
+    const selection = defaultAssistantSelection(this.agentManager, this.paseoHome);
+    const current = () => {
+      const agent = this.agentManager.getAgent(agentId);
+      return (
+        this.connectionLifecycle === "accepting" &&
+        this.agentManager.hasInFlightRun(agentId) &&
+        !!agent &&
+        !agent.owner &&
+        managementRecord(agent)
+      );
+    };
+    const unavailable = { status: "unavailable" as const };
+    if (!current()) return unavailable;
+    const notebook = await conversationNotebook(
+      this.paseoHome,
+      this.ownerMemory,
+      this.agentStorage,
+      selection,
+      agentId,
+    );
+    if (!notebook) return unavailable;
+    const { store, ids } = notebook;
+    return selection.withActiveMessageSegment(agentId, () => store.organize(agentId, ids, current));
+  }
   resolveMemorySynthesis(
     agentId: string,
     input: import("./agent/memory-consolidation.js").Decision,
@@ -1384,11 +1413,12 @@ export class VoiceAssistantWebSocketServer {
       projects: this.projectRegistry,
       manager: agentManager,
       logger: this.logger,
-      reviewPersonalMemory: () =>
-        this.ownerMemory.consolidateCandidates(
-          "retrospective",
-          () => this.connectionLifecycle === "accepting",
-        ),
+      reviewPersonalMemory: async () => {
+        const active = () => this.connectionLifecycle === "accepting";
+        const count = await this.ownerMemory.consolidateCandidates("retrospective", active);
+        await this.ownerMemory.refreshNetwork(active);
+        return count;
+      },
     });
     if (this.connectionLifecycle === "accepting") {
       this.startMemoryCompactionReview();
@@ -1984,17 +2014,18 @@ export class VoiceAssistantWebSocketServer {
           );
         };
         if (active())
-          void defaultAssistantSelection(this.agentManager, this.paseoHome)
-            .inspectConversationAgentIds(change.agentId)
-            .then(async (ids) => {
-              const anchor = ids[0] ?? change.agentId;
-              const root = await this.agentStorage.get(anchor);
-              const shared =
-                root?.labels["neko.coordinator"] === "true" &&
-                isPersonalMemoryLead(this.paseoHome, root) &&
-                isPersonalMemoryLead(this.paseoHome, this.agentManager.getAgent(change.agentId));
-              const store = shared ? this.ownerMemory : this.ownerMemory.forConversation(anchor);
-              return store.consolidateCandidates("compaction", active, change.agentId);
+          void conversationNotebook(
+            this.paseoHome,
+            this.ownerMemory,
+            this.agentStorage,
+            defaultAssistantSelection(this.agentManager, this.paseoHome),
+            change.agentId,
+          )
+            .then(async (notebook) => {
+              if (!notebook || !active()) return;
+              const { store } = notebook;
+              await store.consolidateCandidates("compaction", active, change.agentId);
+              return store.refreshNetwork(active);
             })
             .catch(() => this.logger.warn("Could not review personal memory after compaction"));
       },

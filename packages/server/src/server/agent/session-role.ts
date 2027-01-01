@@ -90,6 +90,7 @@ export const toolPolicies = {
   capture_terminal: "scoped",
   send_terminal_keys: "scoped",
   get_own_context_status: "scoped",
+  organize_own_memory: "scoped",
   consolidate_own_memory: "scoped",
   restart_mcp: "scoped",
   checkpoint_own_context: "scoped",

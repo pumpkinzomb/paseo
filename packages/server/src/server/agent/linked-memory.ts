@@ -1,7 +1,7 @@
 import { isLegacyMemoryTopic } from "@getpaseo/protocol/memory-quality";
 import { managementRecord } from "./session-role.js";
 import type { MemoryLookup, MemoryResults, OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
-import type { OwnerMemory } from "./owner-memory.js";
+import { isPersonalMemoryLead, type OwnerMemory } from "./owner-memory.js";
 import type { AgentStorage } from "./agent-storage.js";
 import type { DefaultAssistantSelection } from "../default-assistant/index.js";
 import { containsCredential, credentialLabel } from "./memory-facts.js";
@@ -226,4 +226,25 @@ export async function searchLocal(
   return ctx.current() && (await ctx.memory.read()).enabled
     ? { hits, unavailable: [], more: start + limit < matches.length }
     : empty;
+}
+
+// Resolve one logical notebook across provider changes for reads, maintenance and compaction.
+export async function conversationNotebook(
+  home: string,
+  memory: OwnerMemory,
+  storage: Pick<AgentStorage, "get">,
+  selection: Pick<DefaultAssistantSelection, "inspectConversationAgentIds">,
+  agentId: string,
+) {
+  const agent = await storage.get(agentId);
+  if (!agent || !eligible(agent)) return;
+  const ids = await selection.inspectConversationAgentIds(agentId);
+  const anchor = ids[0];
+  if (!anchor || !ids.includes(agentId)) return;
+  const root = anchor === agentId ? agent : await storage.get(anchor);
+  const shared =
+    root?.labels["neko.coordinator"] === "true" &&
+    isPersonalMemoryLead(home, root) &&
+    isPersonalMemoryLead(home, agent);
+  return { agent, ids, shared, store: shared ? memory : memory.forConversation(anchor) };
 }

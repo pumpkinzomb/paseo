@@ -20,6 +20,7 @@ import {
   initialRecovery,
   verifiedSignals,
 } from "./memory-recovery.js";
+import { networkSummary, semanticNeighbors, type Neighbors } from "./memory-network.js";
 import { explicitTargets, notebookInsights, historyReview } from "./memory-insights.js";
 import {
   ConversationConsolidator,
@@ -39,7 +40,7 @@ import {
   canRevise,
   type Inference,
 } from "./memory-synthesis.js";
-import type { Similarities } from "./memory-vectors.js";
+import { boundedRecall, type Similarities } from "./memory-vectors.js";
 import { rankMemory } from "./memory-recall.js";
 import type { LocalMemoryCatalog } from "./local-memory-catalog.js";
 import { personalFact, containsCredential, credentialLabel } from "./memory-facts.js";
@@ -587,11 +588,70 @@ export class OwnerMemory {
       "aging"
     );
   }
+  private network?: { revision: number; links: Neighbors };
+  private indexing?: { revision: number; work: Promise<void> };
+  async refreshNetwork(active: () => boolean) {
+    if (!active() || this.closed || !this.catalog) return;
+    const snapshot = await this.currentSnapshot();
+    if (
+      !snapshot.enabled ||
+      snapshot.entries.length < 2 ||
+      this.network?.revision === snapshot.revision
+    )
+      return;
+    if (this.indexing) {
+      const previous = this.indexing;
+      await previous.work;
+      if (previous.revision !== snapshot.revision) await this.refreshNetwork(active);
+      return;
+    }
+    const work = this.buildNetwork(snapshot, active)
+      .catch(() => {
+        /* Lexical and explicit edges remain usable without the local model. */
+      })
+      .finally(() => {
+        this.indexing = undefined;
+      });
+    this.indexing = { revision: snapshot.revision, work };
+    return work;
+  }
+  private async buildNetwork(snapshot: OwnerMemorySnapshot, active: () => boolean) {
+    const vectors = await this.catalog?.notebookVectors(snapshot);
+    if (
+      !vectors ||
+      this.closed ||
+      !active() ||
+      (await this.currentSnapshot()).revision !== snapshot.revision
+    )
+      return;
+    this.network = {
+      revision: snapshot.revision,
+      links: semanticNeighbors(snapshot.entries, vectors),
+    };
+  }
+
+  async organize(agentId: string, ids: string[], active: () => boolean) {
+    const allowed = () => !this.closed && active();
+    if (!allowed() || !ids.includes(agentId)) return { status: "unavailable" as const };
+    if (!(await this.currentSnapshot()).enabled) return { status: "disabled" as const };
+    await this.recoverHistory(ids, allowed);
+    await this.consolidateCandidates("conversation", allowed, agentId);
+    await this.consolidateLocally(agentId, allowed, ids);
+    await this.refreshNetwork(allowed);
+    const snapshot = await this.currentSnapshot();
+    if (!allowed() || !snapshot.enabled) return { status: "unavailable" as const };
+    return {
+      status: "organized" as const,
+      semantic: this.network?.revision === snapshot.revision,
+      ...networkSummary(snapshot.entries, this.insights(snapshot)),
+    };
+  }
   private insights(snapshot: OwnerMemorySnapshot, showHistory = false) {
     return notebookInsights(
       snapshot.entries,
       (entry) => this.catalog?.inference(entry),
       this.now(),
+      this.network?.revision === snapshot.revision ? this.network.links : undefined,
     ).map((info, i) => {
       const previous =
         showHistory && info.evidence
@@ -745,6 +805,11 @@ export class OwnerMemory {
   ) {
     const snapshot = await this.read();
     const after = await this.recoveryBoundary(snapshot);
+    if (snapshot.enabled)
+      await boundedRecall(
+        this.refreshNetwork(() => !this.closed),
+        250,
+      );
     if (snapshot.enabled && !this.candidateState) await this.withCandidates(async () => undefined);
     const review =
       reviewHistory && snapshot.enabled && this.catalog
@@ -902,6 +967,16 @@ export class OwnerMemory {
       return { snapshot: structuredClone(snapshot), insights: undefined };
     const similarities = await this.catalog.recallPersonal(query, snapshot);
     const latest = await this.read();
+    if (
+      similarities &&
+      latest.revision === snapshot.revision &&
+      this.network?.revision !== latest.revision
+    ) {
+      this.network = {
+        revision: latest.revision,
+        links: semanticNeighbors(latest.entries, similarities.vectors),
+      };
+    }
     return {
       snapshot: latest,
       insights: this.insights(latest),

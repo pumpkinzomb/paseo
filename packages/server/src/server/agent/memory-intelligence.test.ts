@@ -1753,3 +1753,69 @@ test("a short improvement request after compaction recalls constraints at the en
   const other = "응 그럼 자막 위치를 수정해줘";
   expect((await store.recallTurn({ ...input, query: other }))?.query).toBe(other);
 });
+
+test("organizes only the active notebook, preserves authored links and invalidates edited vectors", async () => {
+  const embed = vi.fn(async (texts: string[]) =>
+    texts.map((text) => {
+      const vector = new Float32Array(384);
+      const index = text.includes("winter") ? 2 : 0;
+      vector[text.includes("piano") ? 1 : index] = 1;
+      return vector;
+    }),
+  );
+  const { memory, restart, accept } = await fixture({ embed });
+  const store = memory.forConversation("a");
+  const save = (key: string, text: string) => store.apply({ kind: "save", key, text }, accept);
+  await memory
+    .forConversation("b")
+    .apply({ kind: "save", key: "Elsewhere", text: "This stays private" }, accept);
+  await save("Palette", "Prefer deep ocean colors");
+  await save("Mood", "Choose calming blue shades");
+  await save("Music", "Practice piano before dinner");
+  const before = await store.read();
+  expect(await store.organize("b", ["a"], accept)).toEqual({ status: "unavailable" });
+  expect(await store.organize("a", ["a"], accept)).toMatchObject({
+    status: "organized",
+    semantic: true,
+    notes: 3,
+    suggested: 1,
+    isolated: 1,
+    direct: 0,
+    missing: 0,
+  });
+  expect((await store.read()).entries).toEqual(before.entries);
+  embed.mockClear();
+  const auto = await restart().forConversation("a").context(["a"]);
+  expect(auto.insights?.find((i) => i.key === "Palette")?.related).toContain("Mood");
+  expect(embed).not.toHaveBeenCalled();
+  await save("Mood", "Explore winter trails [[Music]] [[Unwritten]]");
+  expect(await store.organize("a", ["a"], accept)).toMatchObject({
+    semantic: true,
+    suggested: 0,
+    direct: 1,
+    missing: 1,
+    isolated: 1,
+  });
+  expect(embed.mock.calls.flat(2)).toHaveLength(1);
+  await store.apply({ kind: "toggle", enabled: false }, accept);
+  expect(await store.organize("a", ["a"], accept)).toEqual({ status: "disabled" });
+});
+
+test("large notebooks bound each semantic neighborhood and exclude unrelated vectors", async () => {
+  const { semanticNeighbors } = await import("./memory-network.js");
+  const { memory, accept } = await fixture();
+  await memory.apply({ kind: "save", key: "Sample", text: "Keep this manual choice" }, accept);
+  const [sample] = (await memory.read()).entries;
+  const notes = Array.from({ length: 130 }, (_, i) => ({ ...sample, key: String(i) }));
+  const vectors = notes.map((_, i) => {
+    const v = new Float32Array(384);
+    v[i % 2] = 1;
+    return v;
+  });
+  const links = semanticNeighbors(notes, vectors);
+  expect(links.size).toBe(130);
+  for (const [key, targets] of links) {
+    expect(targets).toHaveLength(3);
+    expect(targets.every((t) => t !== key && Number(t) % 2 === Number(key) % 2)).toBe(true);
+  }
+});

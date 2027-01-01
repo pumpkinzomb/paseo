@@ -509,17 +509,29 @@ export class LocalMemoryCatalog {
   }
 
   recallPersonal(query: string, snapshot: OwnerMemorySnapshot) {
-    return this.recall(
+    return this.recall(null, query, this.personalInputs(snapshot));
+  }
+
+  async notebookVectors(snapshot: OwnerMemorySnapshot) {
+    if (!this.model) return;
+    const result = await similarity(
+      this.db,
+      this.model,
       null,
-      query,
-      snapshot.entries.map((entry) => ({
-        locator: this.locator(entry.key),
-        text: entry.text,
-        expectedFingerprint: digest(entry),
-        title: entry.key,
-        updated: Date.parse(entry.updatedAt),
-      })),
+      null,
+      this.personalInputs(snapshot),
+      this.scope,
     );
+    return result?.vectors;
+  }
+  private personalInputs(snapshot: OwnerMemorySnapshot) {
+    return snapshot.entries.map((entry) => ({
+      locator: this.locator(entry.key),
+      text: entry.text,
+      expectedFingerprint: digest(entry),
+      title: entry.key,
+      updated: Date.parse(entry.updatedAt),
+    }));
   }
   async recall(project: string | null, query: string, items: VectorInput[]) {
     if (!this.model) return;

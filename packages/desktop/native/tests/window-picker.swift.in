@@ -1,0 +1,65 @@
+import AppKit
+import SwiftUI
+import ScreenCaptureKit
+// COMPONENT
+
+let application = NSApplication.shared
+application.setActivationPolicy(.prohibited)
+MainActor.assumeIsolated {
+  let state = WindowSelection()
+  let names = ["Google Chrome","Google Chrome","Finder","메모","Safari","캘린더"]
+  let titles = ["Studio · 최종 영상 검토","Studio · 최종 영상 검토","촬영 자료","회의록 · 다음 주 촬영 일정과 미리 준비할 내용","디자인 레퍼런스","1월"]
+  let bundles = ["com.google.Chrome","com.google.Chrome","com.apple.finder","com.apple.Notes","com.apple.Safari","com.apple.iCal"]
+  for i in names.indices {
+    let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundles[i]).map{NSWorkspace.shared.icon(forFile:$0.path)}
+    state.cards.append(WindowCard(appName:names[i],title:titles[i],subtitle:names[i]+" · 화면 \(i%2+1) · 1400×795",icon:icon,identity:nil,detail:titles[i]))
+  }
+  state.finish(.OK)
+  precondition(state.request == nil)
+  state.select(state.cards[1].id)
+  state.control = true
+  let old = state.generation
+  state.filter("Finder")
+  precondition(state.visible.count == 1 && state.selectedIndex == nil && !state.control)
+  state.accept(NSImage(size:NSSize(width:10,height:10)),for:state.cards[0].id,from:old)
+  precondition(state.images.isEmpty)
+  state.filter(nil)
+  state.select(state.cards[1].id)
+  state.finish(.OK)
+  precondition(state.request == .OK && state.selectedIndex == 1)
+  state.request = nil
+  state.finish(.cancel)
+  precondition(state.request == .cancel)
+  if let dir = ProcessInfo.processInfo.environment["NEKO_PICKER_FIXTURE"] {
+    for i in [0,1,2,4,5] {
+      let image = NSImage(size:NSSize(width:400,height:225))
+      image.lockFocus()
+      (i%2 == 0 ? NSColor(white:0.92,alpha:1) : NSColor(white:0.13,alpha:1)).setFill()
+      NSRect(x:0,y:0,width:400,height:225).fill()
+      NSColor.systemGray.withAlphaComponent(0.25).setFill()
+      NSRect(x:0,y:201,width:400,height:24).fill()
+      NSRect(x:0,y:0,width:65,height:201).fill()
+      for j in 0..<6 {
+        NSRect(x:9,y:170-j*23,width:45,height:6).fill()
+      }
+      for j in 0..<6 {
+        [NSColor.systemIndigo,.systemGreen,.systemOrange,.systemTeal,.systemPink,.systemBlue][(j+i)%6].withAlphaComponent(0.55).setFill()
+        NSBezierPath(roundedRect:NSRect(x:80+(j%3)*104,y:20+(j/3)*86,width:94,height:76),xRadius:5,yRadius:5).fill()
+      }
+      image.unlockFocus()
+      state.images[state.cards[i].id] = image
+    }
+    for theme in ["dark","light"] {
+      let host = NSHostingView(rootView:WindowGrid(model:state).frame(width:746,height:574).environment(\.colorScheme,theme=="dark" ? .dark : .light))
+      let window = NSWindow(contentRect:NSRect(x:0,y:0,width:746,height:574),styleMask:.borderless,backing:.buffered,defer:false)
+      window.appearance = NSAppearance(named:theme=="dark" ? .darkAqua : .aqua)
+      window.contentView = host
+      host.layoutSubtreeIfNeeded()
+      RunLoop.current.run(until:Date(timeIntervalSinceNow:0.2))
+      let rep = host.bitmapImageRepForCachingDisplay(in:host.bounds)!
+      host.cacheDisplay(in:host.bounds,to:rep)
+      try! rep.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:dir+"/"+theme+".png"))
+    }
+  }
+  print("ok")
+}

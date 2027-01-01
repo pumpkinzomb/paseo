@@ -1,6 +1,6 @@
 import { paseoCheckpointCeiling, COMPACTION_KEY } from "./agent/context-compaction-policy.js";
 import { managementRecord, sessionRole } from "./agent/session-role.js";
-import { recallTerms, searchLocal } from "./agent/linked-memory.js";
+import { conversationNotebook, recallTerms, searchLocal } from "./agent/linked-memory.js";
 import { linkedSearch } from "./connected-hosts/memory-search.js";
 import { manageExternalAgents } from "./agent/external/registry.js";
 import { reviewedProjectGit } from "./agent/tools/project-git-review.js";
@@ -15975,23 +15975,17 @@ export class Session {
 
   private async conversationMemory(agentId: string, source?: object) {
     if (!this.ownerMemory || !this.nativeMemoryOwner(source)) return;
-    const agent = await this.agentStorage.get(agentId);
-    if (!agent || agent.owner || agent.internal || agent.background || agent.archivedAt) return;
-    const personal = isPersonalMemoryLead(this.paseoHome, agent);
-    if (!managementRecord(agent)) return;
-    const ids = await defaultAssistantSelection(
-      this.agentManager,
+    const notebook = await conversationNotebook(
       this.paseoHome,
-    ).inspectConversationAgentIds(agentId);
-    const anchor = ids[0] ?? agentId;
-    const root = anchor === agentId ? agent : await this.agentStorage.get(anchor);
-    const shared =
-      personal &&
-      root?.labels["neko.coordinator"] === "true" &&
-      isPersonalMemoryLead(this.paseoHome, root);
-    if (!this.nativeMemoryOwner(source)) return;
+      this.ownerMemory,
+      this.agentStorage,
+      defaultAssistantSelection(this.agentManager, this.paseoHome),
+      agentId,
+    );
+    if (!notebook || !this.nativeMemoryOwner(source)) return;
+    const { agent, store, ids, shared } = notebook;
     return {
-      store: shared ? this.ownerMemory : this.ownerMemory.forConversation(anchor),
+      store,
       ids,
       shared,
       checkpoint: agent.leadContextCheckpoint,
@@ -16782,6 +16776,7 @@ export class Session {
                 await memory.consolidateCandidates("conversation", active, destinationAgentId);
               await memory.recoverHistory(scoped.ids, active);
               await memory.consolidateLocally(destinationAgentId, active, scoped.ids);
+              await memory.refreshNetwork(active);
               return 0;
             })
             .catch(() => this.sessionLogger.warn("Could not capture a personal preference"));

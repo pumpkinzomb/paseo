@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it, expect } from "vitest";
 
 it.skipIf(process.platform !== "darwin")(
@@ -269,4 +271,84 @@ print("ok")
       "ok",
     );
   },
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "distinguishes profiles and external displays and never guesses an ambiguous shared window",
+  () => {
+    const swift = readFileSync(
+      new URL("../../native/window-assist.swift", import.meta.url),
+      "utf8",
+    );
+    const input =
+      "import CoreGraphics\nimport Foundation\n" +
+      swift.slice(swift.indexOf("func windowLabel("), swift.indexOf("func visibleFrames(")) +
+      swift.slice(
+        swift.indexOf("struct WindowIdentity"),
+        swift.indexOf("@available(macOS 15.2, *)\nfinal class DirectWindowPicker"),
+      ) +
+      `
+let monitor = CGRect(x:-1440,y:50,width:1400,height:795)
+let main = CGRect(x:0,y:50,width:1400,height:795)
+let wanted = WindowIdentity(pid:10,frame:monitor,title:"Studio")
+let other = WindowIdentity(pid:11,frame:monitor,title:"Studio")
+let moved = WindowIdentity(pid:10,frame:main,title:"Studio")
+let blank = WindowIdentity(pid:10,frame:monitor,title:"")
+let changed = WindowIdentity(pid:10,frame:monitor,title:"Inbox")
+precondition(wanted.match(in:[nil,other,moved,blank]) == 3)
+precondition(wanted.match(in:[wanted,blank]) == nil)
+precondition(wanted.match(in:[changed,other,moved]) == nil)
+precondition(wanted.match(in:[other,wanted]) == 1)
+precondition(missingFrames([main,monitor],[main]) == [monitor])
+precondition(missingFrames([monitor,monitor],[monitor]) == [monitor])
+precondition(windowLabel("Chrome","",10,monitor).contains("1400×795 @ -1440,50"))
+precondition(windowLabel("Chrome","Studio",10,monitor) != windowLabel("Chrome","Studio",11,monitor))
+print("ok")
+`;
+    expect(execFileSync("swift", ["-"], { input, encoding: "utf8", timeout: 20000 }).trim()).toBe(
+      "ok",
+    );
+  },
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "renders the single-window chooser with synthetic previews and clears stale choices and images",
+  () => {
+    const dir = new URL("../../native/", import.meta.url);
+    const source = readFileSync(new URL("window-assist.swift", dir), "utf8");
+    const template = readFileSync(new URL("tests/window-picker.swift.in", dir), "utf8");
+    const identity = source.slice(
+      source.indexOf("struct WindowIdentity"),
+      source.indexOf("@available(macOS 15.2, *)\nfinal class DirectWindowPicker"),
+    );
+    const component = source.slice(
+      source.indexOf("// MARK: - Single-window chooser"),
+      source.indexOf("@MainActor final class WindowChooser"),
+    );
+    const folder = mkdtempSync(join(tmpdir(), "neko-picker-"));
+    try {
+      const input = join(folder, "preview.swift");
+      const executable = join(folder, "preview");
+      writeFileSync(
+        input,
+        template.replace("// COMPONENT", () => identity + component),
+      );
+      execFileSync("swiftc", [input, "-o", executable], { timeout: 45000 });
+      expect(
+        execFileSync(executable, [], {
+          env: { ...process.env, NEKO_PICKER_FIXTURE: folder },
+          timeout: 15000,
+          encoding: "utf8",
+        }).trim(),
+      ).toBe("ok");
+      for (const theme of ["light", "dark"]) {
+        const png = readFileSync(join(folder, theme + ".png"));
+        expect(png.readUInt32BE(16)).toBeGreaterThanOrEqual(746);
+        expect(png.readUInt32BE(20)).toBeGreaterThanOrEqual(574);
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  },
+  65000,
 );

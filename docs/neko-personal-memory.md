@@ -117,3 +117,9 @@ The daemon derives temporary working context from up to 64 recent requests, with
 Private JSON stays authoritative. Legacy single-file notebooks are read without mutation. On the first change above 64 notes the daemon writes immutable, checksummed pages of up to 64 entries and publishes their manifest at the original path by atomic rename. Later edits replace only the affected page. Deleting a note does not shift unrelated pages. Pausing a paged notebook updates only the manifest. Staged pages are cleaned on normal failure and retired pages after commit. The first paged commit after restart also sweeps unreferenced page files older than a day. Back up the whole notebook directory together. A paged notebook requires a reader supporting this format.
 
 The SQLite catalog reconciles the complete index at load and updates only the changed locator on a normal write. Full reads, graph inspection and transport still scale with notebook size. Candidate evidence lives in a separate file.
+
+### Automatic notebook links
+
+Normal conversation maintenance, compaction and notebook reads refresh suggestions using cached local embeddings. Explicit wiki links remain authoritative. Without a local model, shared evidence and keywords still work. A matching vector suggests a relation and never establishes agreement or authorizes merging or deleting notes.
+
+An active lead or coordinator can call `organize_own_memory` with no arguments when a notebook looks incomplete. The daemon resolves the current conversation across provider changes, reviews eligible history and reports note, direct link, suggested link, isolated note and missing target counts. The semantic flag indicates whether a vector graph was available for this revision. This operation does not require a synthesis ticket or a prompt on every turn.

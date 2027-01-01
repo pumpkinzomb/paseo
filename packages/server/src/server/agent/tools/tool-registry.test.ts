@@ -313,6 +313,11 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
         workspaceProvisioning: {} as PaseoToolHostDependencies["workspaceProvisioning"],
         projectRetrospectives: vi.fn(),
         projectLeadReports: vi.fn(),
+        organizeOwnMemory: vi.fn(async () => ({
+          status: "organized" as const,
+          notes: 2,
+          suggested: 1,
+        })),
         resolveMemorySynthesis: vi.fn(),
         ensureTaskDependencies: vi.fn(),
         declareTaskCompletion: vi.fn(),
@@ -950,6 +955,11 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
       workspaceProvisioning: {} as PaseoToolHostDependencies["workspaceProvisioning"],
       projectRetrospectives: vi.fn(),
       projectLeadReports: vi.fn(),
+      organizeOwnMemory: vi.fn(async () => ({
+        status: "organized" as const,
+        notes: 2,
+        suggested: 1,
+      })),
       resolveMemorySynthesis: vi.fn(),
     });
     const manager = deps.agentManager;
@@ -981,6 +991,12 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
       await server.connect(b);
       await client.connect(a);
       const expected = Object.keys(BUILTIN_TOOL_METADATA).sort();
+      const invalid = await client.callTool({
+        name: "organize_own_memory",
+        arguments: { agentId: "other" },
+      });
+      expect(invalid.isError).toBe(true);
+      expect(deps.organizeOwnMemory).not.toHaveBeenCalled();
       const externalList = await client.callTool({ name: "restart_mcp", arguments: {} });
       expect(externalList.structuredContent).toEqual({ status: "listed", servers: ["studio"] });
       const refreshed = await client.callTool({
@@ -1000,6 +1016,13 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
       };
       for (const coordinator of ["true", "false"]) {
         actor.labels["neko.coordinator"] = coordinator;
+        const summary = await client.callTool({ name: "organize_own_memory", arguments: {} });
+        expect(summary.structuredContent).toMatchObject({
+          status: "organized",
+          notes: 2,
+          suggested: 1,
+        });
+        expect(deps.organizeOwnMemory).toHaveBeenLastCalledWith(actor.id);
         const listed = (await client.listTools()).tools;
         expect(
           listed

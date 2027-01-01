@@ -36,18 +36,22 @@ function terms(text: string) {
       .map((x) => memoryConcept(x) ?? x),
   );
 }
-export function explicitTargets(text: string, resolve: ReturnType<typeof memoryLinkResolver>) {
+export function linkNames(text: string) {
   return new Set(
     Array.from(text.matchAll(/\[\[([^[\]#|\n]+)(?:#[^[\]|\n]*)?(?:\|[^[\]\n]*)?\]\]/gu), (m) =>
-      resolve(m[1]!),
+      m[1]!.trim(),
     ),
   );
 }
 
+export function explicitTargets(text: string, resolve: ReturnType<typeof memoryLinkResolver>) {
+  return new Set([...linkNames(text)].map((name) => resolve(name)));
+}
 export function notebookInsights(
   entries: Note[],
   evidence: (note: Note) => Inference | undefined,
   now: number,
+  semantic?: import("./memory-network.js").Neighbors,
 ): NonNullable<Context["insights"]> {
   const resolve = memoryLinkResolver(entries.map((entry) => entry.key));
   const data = entries.map((note) => {
@@ -87,10 +91,17 @@ export function notebookInsights(
     for (const term of item.anchors) append(termsIndex, term, i);
     for (const ref of item.refs) append(sourcesIndex, ref, i);
   }
+  function addSemantic(weights: Map<number, number>, title: string) {
+    for (const key of semantic?.get(title) ?? []) {
+      const j = headings.get(key);
+      if (j !== undefined && !data[j].legacy) weights.set(j, 4);
+    }
+  }
   return data.map(({ note, refs, last, independent, anchors, heading, legacy }, i) => {
     const weights = new Map<number, number>();
     const titles = new Set<number>();
     if (!legacy) {
+      addSemantic(weights, note.key);
       for (const id of refs) for (const j of sourcesIndex.get(id) ?? []) weights.set(j, 5);
       for (const term of anchors) {
         const neighbors = termsIndex.get(term) ?? [];

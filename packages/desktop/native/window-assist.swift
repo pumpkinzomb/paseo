@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 import ScreenCaptureKit
 import ApplicationServices
@@ -477,8 +478,68 @@ if !trusted || needsGrant {
     end("Open Neko Agent settings to finish Mac control setup")
   }
 }
+// WindowServer is a discovery hint only. Only a real AX window can be selected.
+func windowLabel(_ app: String, _ title: String, _ pid: pid_t, _ frame: CGRect?) -> String {
+  var label = "\(app) · \(pid)"
+  if let rect = frame?.integral {
+    label += " · \(Int(rect.width))×\(Int(rect.height)) @ \(Int(rect.minX)),\(Int(rect.minY))"
+  }
+  return title.isEmpty ? label : label + " — " + title
+}
+func missingFrames(_ visible: [CGRect], _ known: [CGRect]) -> [CGRect] {
+  var remaining = visible.map { $0.integral }
+  for rect in known {
+    if let index = remaining.firstIndex(of: rect.integral) { remaining.remove(at:index) }
+  }
+  return remaining
+}
+func visibleFrames() -> [pid_t:[CGRect]] {
+  var result = [pid_t:[CGRect]]()
+  let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID)
+  for row in rows as? [[String:Any]] ?? [] {
+    guard row[kCGWindowLayer as String] as? Int == 0,
+      let pid = row[kCGWindowOwnerPID as String] as? pid_t,
+      let raw = row[kCGWindowBounds as String] as? NSDictionary,
+      let rect = CGRect(dictionaryRepresentation:raw), rect.width > 0, rect.height > 0 else { continue }
+    result[pid,default:[]].append(rect)
+  }
+  return result
+}
+func desktopWindows(_ target: AXUIElement, _ pid: pid_t, _ visible: [CGRect], _ deadline: TimeInterval) -> [AXUIElement] {
+  var windows = [AXUIElement]()
+  func include(_ win: AXUIElement) {
+    var owner: pid_t = 0
+    guard AXUIElementGetPid(win,&owner) == .success, owner == pid,
+      !windows.contains(where:{CFEqual($0,win)}), !minimized(win) else { return }
+    windows.append(win)
+  }
+  func scan() {
+    for win in attr(target,kAXWindowsAttribute) as? [AXUIElement] ?? [] { include(win) }
+  }
+  scan()
+  guard !visible.isEmpty, !missingFrames(visible,windows.compactMap(bounds)).isEmpty,
+    ProcessInfo.processInfo.systemUptime < deadline else { return windows }
+  AXUIElementSetMessagingTimeout(target,0.65)
+  scan()
+  AXUIElementSetMessagingTimeout(target,0.2)
+  for rect in missingFrames(visible,windows.compactMap(bounds)) {
+    if ProcessInfo.processInfo.systemUptime >= deadline { break }
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(target,Float(rect.midX),Float(rect.midY),&hit) == .success,
+      let node = hit else { continue }
+    if string(node,kAXRoleAttribute) == kAXWindowRole {
+      if bounds(node)?.integral == rect { include(node) }
+    } else if let raw = attr(node,kAXWindowAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() {
+      let win = raw as! AXUIElement
+      if bounds(win)?.integral == rect { include(win) }
+    }
+  }
+  return windows
+}
 func windowList() -> [(AXUIElement, String)] {
   var result: [(AXUIElement, String)] = []
+  let visible = conversationOnly ? [:] : visibleFrames()
+  let deadline = ProcessInfo.processInfo.systemUptime + 4
   for program in NSWorkspace.shared.runningApplications
   where program.activationPolicy == .regular
     && program.processIdentifier != ProcessInfo.processInfo.processIdentifier
@@ -497,14 +558,354 @@ func windowList() -> [(AXUIElement, String)] {
         _ = AXUIElementSetAttributeValue(target, "AXManualAccessibility" as CFString, kCFBooleanTrue)
       }
     }
-    for win in attr(target, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
+    let pid = program.processIdentifier
+    let windows = conversationOnly ? (attr(target,kAXWindowsAttribute) as? [AXUIElement] ?? [])
+      : desktopWindows(target,pid,visible[pid] ?? [],deadline)
+    for win in windows {
       let title = string(win, kAXTitleAttribute)
-      if !conversationOnly && attr(win, kAXMinimizedAttribute) as? Bool == true { continue }
-      result.append((win, "\(program.localizedName ?? "") — \(title)"))
+      let name = program.localizedName ?? ""
+      let label = conversationOnly ? "\(name) — \(title)" : windowLabel(name,title,pid,bounds(win))
+      result.append((win,label))
     }
   }
   return result
 }
+func windowOwner(_ win: AXUIElement) -> pid_t? {
+  var pid: pid_t = 0
+  return AXUIElementGetPid(win,&pid) == .success ? pid : nil
+}
+
+struct WindowIdentity {
+  let pid: pid_t
+  let frame: CGRect
+  let title: String
+  func match(in rows: [WindowIdentity?]) -> Int? {
+    let matches = rows.indices.filter { i in
+      guard let row = rows[i], row.pid == pid, row.frame.integral == frame.integral else { return false }
+      return title.isEmpty || row.title.isEmpty || row.title == title
+    }
+    return matches.count == 1 ? matches[0] : nil
+  }
+}
+
+@available(macOS 15.2, *)
+final class DirectWindowPicker: NSObject, SCContentSharingPickerObserver {
+  private var finished = false
+  private var picked: WindowIdentity?
+  func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
+    DispatchQueue.main.async { self.finished = true }
+  }
+  func contentSharingPickerStartDidFailWithError(_ error: Error) {
+    DispatchQueue.main.async { self.finished = true }
+  }
+  func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
+    DispatchQueue.main.async {
+      let windows = filter.includedWindows
+      if windows.count == 1, let win = windows.first, let pid = win.owningApplication?.processID {
+        self.picked = WindowIdentity(pid:pid,frame:win.frame,title:win.title ?? "")
+      }
+      self.finished = true
+    }
+  }
+  @MainActor func choose() -> WindowIdentity? {
+    let picker = SCContentSharingPicker.shared
+    var config = SCContentSharingPickerConfiguration()
+    config.allowedPickerModes = [.singleWindow]
+    config.allowsChangingSelectedContent = false
+    picker.defaultConfiguration = config
+    picker.add(self)
+    picker.isActive = true
+    defer { picker.remove(self); picker.isActive = false }
+    picker.present(using: .window)
+    while !finished {
+      if let event = NSApp.nextEvent(matching:.any,until:Date(timeIntervalSinceNow:0.05),inMode:.default,dequeue:true) {
+        NSApp.sendEvent(event)
+      }
+    }
+    return picked
+  }
+}
+
+
+
+// MARK: - Single-window chooser
+struct WindowCard: Identifiable {
+  let id = UUID()
+  let appName: String
+  let title: String
+  let subtitle: String
+  let icon: NSImage?
+  let identity: WindowIdentity?
+  let detail: String
+}
+
+@MainActor final class WindowSelection: ObservableObject {
+  @Published var cards = [WindowCard]()
+  @Published var group: String? = nil
+  @Published var selected: UUID?
+  @Published var control = false
+  @Published var notice = ""
+  @Published var images = [UUID:NSImage]()
+  var visible: [WindowCard] { cards.filter { group == nil || $0.appName == group } }
+  var selectedIndex: Int? { cards.firstIndex { $0.id == selected && (group == nil || group == $0.appName) } }
+  var request: NSApplication.ModalResponse?
+  var generation = UUID()
+  var loading: Task<Void,Never>?
+  var allowPreview = false
+
+  func filter(_ name: String?) {
+    selected = nil
+    control = false
+    group = name
+    notice = ""
+    reloadPreviews()
+  }
+  func select(_ id: UUID) {
+    if selected != id { control = false }
+    selected = id
+    notice = ""
+  }
+  func finish(_ action: NSApplication.ModalResponse) {
+    if action == .OK && selectedIndex == nil { return }
+    request = action
+  }
+  func clearPreviews() {
+    loading?.cancel()
+    generation = UUID()
+    images.removeAll()
+  }
+  func accept(_ image:NSImage, for id:UUID, from batch:UUID) {
+    guard generation == batch else { return }
+    images[id] = image
+  }
+  func reloadPreviews() {
+    clearPreviews()
+    guard #available(macOS 14.0, *), allowPreview else { return }
+    let batch = generation
+    let items = visible
+    loading = Task { [weak self] in
+      guard let content = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true),
+        !Task.isCancelled else { return }
+      let windows = content.windows.filter { $0.isOnScreen && $0.windowLayer == 0 }
+      let identities: [WindowIdentity?] = windows.map { win in
+        guard let pid = win.owningApplication?.processID else { return nil }
+        return WindowIdentity(pid:pid,frame:win.frame,title:win.title ?? "")
+      }
+      // One small, local still per window. Never send preview pixels over the broker.
+      for item in items {
+        if Task.isCancelled { return }
+        guard let identity = item.identity, let index = identity.match(in:identities) else { continue }
+        let target = windows[index]
+        let config = SCStreamConfiguration()
+        let scale = min(448 / max(1,target.frame.width),252 / max(1,target.frame.height))
+        config.width = max(1,Int(target.frame.width * scale))
+        config.height = max(1,Int(target.frame.height * scale))
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        let filter = SCContentFilter(desktopIndependentWindow:target)
+        guard let cg = try? await SCScreenshotManager.captureImage(contentFilter:filter, configuration:config),
+          !Task.isCancelled else { continue }
+        self?.accept(NSImage(cgImage:cg,size:.zero),for:item.id,from:batch)
+      }
+    }
+  }
+}
+
+struct WindowTile: View {
+  let card: WindowCard
+  let preview: NSImage?
+  let chosen: Bool
+  let accent: Color
+  @State private var hovered = false
+  var body: some View {
+    VStack(alignment:.leading,spacing:9) {
+      RoundedRectangle(cornerRadius:10)
+        .fill(Color.primary.opacity(hovered ? 0.105 : 0.055))
+        .aspectRatio(16/9,contentMode:.fit)
+        .overlay {
+          if let preview {
+            Image(nsImage:preview).resizable().scaledToFit()
+          } else if let icon = card.icon {
+            Image(nsImage:icon).resizable().scaledToFit().frame(width:46,height:46)
+          } else { Image(systemName:"macwindow").font(.largeTitle).foregroundStyle(.secondary) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius:10))
+        .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(chosen ? accent : Color.primary.opacity(0.08),lineWidth:chosen ? 2 : 1))
+        .overlay(alignment:.topTrailing) {
+          if chosen {
+            Image(systemName:"checkmark.circle.fill").font(.system(size:20)).symbolRenderingMode(.palette)
+              .foregroundStyle(Color.white,Color(red:0.125,green:0.455,blue:0.29)).background(Circle().fill(accent)).padding(8)
+          }
+        }
+      HStack(alignment:.top,spacing:7) {
+        if let icon = card.icon {
+          Image(nsImage:icon).resizable().scaledToFit().frame(width:17,height:17)
+        }
+        VStack(alignment:.leading,spacing:3) {
+          Text(card.title).font(.system(size:13,weight:.medium)).truncationMode(.middle)
+          Text(card.subtitle).font(.system(size:11)).foregroundStyle(Color.primary.opacity(0.68))
+        }.lineLimit(1)
+        Spacer(minLength:0)
+      }.padding(.horizontal,2)
+    }.contentShape(Rectangle()).onHover { hovered = $0 }
+    .help(card.detail)
+  }
+}
+
+struct WindowGrid: View {
+  @ObservedObject var model: WindowSelection
+  @Environment(\.colorScheme) private var scheme
+  var accent: Color { scheme == .dark ? Color(red:0.486,green:0.796,blue:0.627) : green }
+  var green: Color { Color(red:0.125,green:0.455,blue:0.29) }
+  var body: some View {
+    VStack(spacing:0) {
+      HStack(spacing:12) {
+        Text("공유할 창 선택").font(.system(size:18,weight:.semibold))
+        Spacer()
+        if #available(macOS 15.2, *) {
+          Button { model.finish(.continue) } label: { Label("화면에서 선택",systemImage:"cursorarrow.click") }
+        }
+        Button { model.finish(.stop) } label: { Image(systemName:"arrow.clockwise") }
+          .help("새로고침").accessibilityLabel("새로고침").keyboardShortcut("r")
+      }.padding(.bottom,16)
+      HStack {
+        Menu {
+          Button("모든 앱") { model.filter(nil) }
+          Divider()
+          ForEach(Set(model.cards.map(\.appName)).sorted(),id:\.self) { name in
+            Button { model.filter(name) } label: {
+              if let icon = model.cards.first(where:{$0.appName == name})?.icon {
+                Label { Text(name) } icon: { Image(nsImage:icon).resizable().frame(width:16,height:16) }
+              } else { Text(name) }
+            }
+          }
+        } label: { Text(model.group ?? "모든 앱").lineLimit(1) }.frame(maxWidth:210,alignment:.leading).fixedSize(horizontal:true,vertical:false)
+        Text("창 \(model.visible.count)개").foregroundStyle(.secondary)
+        Spacer()
+        if !model.notice.isEmpty { Text(model.notice).foregroundStyle(.secondary).lineLimit(2) }
+        else if !model.allowPreview && model.images.isEmpty && !model.visible.isEmpty { Text("미리보기 없이도 창을 선택할 수 있어요.").foregroundStyle(.secondary) }
+      }.font(.system(size:12)).padding(.bottom,14)
+      Divider()
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:14),count:3),spacing:18) {
+            ForEach(model.visible) { card in
+              Button { model.select(card.id) } label: {
+                WindowTile(card:card,preview:model.images[card.id],chosen:model.selected == card.id,accent:accent)
+              }.buttonStyle(.plain).id(card.id)
+                .accessibilityLabel(card.title + ", " + card.subtitle)
+                .accessibilityAddTraits(model.selected == card.id ? .isSelected : [])
+            }
+          }.padding(.vertical,14).padding(.horizontal,2)
+        }.onAppear { if let id = model.selected { proxy.scrollTo(id,anchor:.center) } }
+        .overlay { if model.visible.isEmpty { Text("선택할 창이 없어요. 창을 열고 새로고침해 주세요.").foregroundStyle(.secondary) } }
+      }
+      Divider()
+      HStack(spacing:12) {
+        HStack(spacing:0) {
+          ForEach([false,true],id:\.self) { mode in
+            Button { model.control = mode } label: {
+              Text(mode ? "제어 허용" : "보기만")
+                .font(.system(size:12,weight:.medium))
+                .foregroundStyle(mode == model.control ? Color.primary : Color.secondary)
+                .frame(width:78,height:26)
+                .background(Capsule().fill(mode == model.control ? Color.primary.opacity(0.13) : Color.clear))
+            }.buttonStyle(.plain).accessibilityAddTraits(mode == model.control ? .isSelected : [])
+          }
+        }.padding(3).background(Capsule().fill(Color.primary.opacity(0.06)))
+          .disabled(model.selected == nil)
+        Spacer()
+        Button("취소") { model.finish(.cancel) }.keyboardShortcut(.cancelAction)
+        Button { model.finish(.OK) } label: {
+          Text("공유").font(.system(size:13,weight:.semibold)).foregroundStyle(.white)
+            .frame(width:76,height:30).background(Capsule().fill(green)).opacity(model.selectedIndex == nil ? 0.4 : 1)
+        }.buttonStyle(.plain)
+          .keyboardShortcut(.defaultAction).disabled(model.selectedIndex == nil)
+      }.controlSize(.large).padding(.top,14)
+      Text(model.control ? "최대 5분 동안 선택한 창의 텍스트 확인과 버튼 조작, 빈 입력란 작성이 가능해요." : "최대 5분 동안 선택한 창의 텍스트만 모델에 전달돼요.")
+        .font(.system(size:12)).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
+    }.padding(.horizontal,22).padding(.vertical,18)
+      .background(scheme == .dark ? Color(red:0.094,green:0.106,blue:0.102) : Color.white)
+  }
+}
+
+@MainActor final class WindowChooser {
+  let model = WindowSelection()
+  var rows: [(AXUIElement,String)] = []
+  func refresh(_ identity: WindowIdentity? = nil) {
+    rows = windowList()
+    let displays = NSScreen.screens.map { screen -> CGRect in
+      let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+      return CGDisplayBounds(number?.uint32Value ?? CGMainDisplayID())
+    }
+    model.cards = rows.map { row in
+      let pid = windowOwner(row.0) ?? 0
+      let program = NSRunningApplication(processIdentifier:pid)
+      let name = program?.localizedName ?? "앱"
+      let title = attr(row.0,kAXTitleAttribute) as? String ?? ""
+      let frame = bounds(row.0)?.integral
+      var parts = [name]
+      if let rect = frame {
+        if displays.count > 1, let i = displays.firstIndex(where:{$0.contains(CGPoint(x:rect.midX,y:rect.midY))}) { parts.append("화면 \(i+1)") }
+        parts.append("\(Int(rect.width))×\(Int(rect.height))")
+      }
+      let icon = program?.icon?.copy() as? NSImage
+      icon?.size = NSSize(width:48,height:48)
+      return WindowCard(appName:name,title:title.isEmpty ? name : title,subtitle:parts.joined(separator:" · "),icon:icon,
+        identity:frame.map { WindowIdentity(pid:pid,frame:$0,title:title) },detail:row.1)
+    }
+    if #available(macOS 14.0, *) { model.allowPreview = CGPreflightScreenCaptureAccess() }
+    if let identity {
+      if let i = identity.match(in:model.cards.map(\.identity)) {
+        model.filter(model.cards[i].appName)
+        model.select(model.cards[i].id)
+      } else {
+        model.filter(nil)
+        model.notice = "창을 구분할 수 없어요. 목록에서 다시 선택해 주세요."
+      }
+    } else {
+      model.filter(model.cards.contains(where:{$0.appName == model.group}) ? model.group : nil)
+    }
+  }
+  func run() -> (AXUIElement,String,Bool) {
+    let panel = NSWindow(contentRect:NSRect(x:0,y:0,width:746,height:574),styleMask:[.titled,.fullSizeContentView],backing:.buffered,defer:false)
+    panel.title = "공유할 창 선택"
+    panel.titleVisibility = .hidden
+    panel.titlebarAppearsTransparent = true
+    panel.isMovableByWindowBackground = true
+    panel.sharingType = .none
+    panel.center()
+    refresh()
+    defer { model.clearPreviews(); panel.orderOut(nil) }
+    while true {
+      model.request = nil
+      panel.contentView = NSHostingView(rootView:WindowGrid(model:model).frame(width:746,height:574))
+      NSApp.activate(ignoringOtherApps:true)
+      panel.makeKeyAndOrderFront(nil)
+      while model.request == nil {
+        if let event = NSApp.nextEvent(matching:.any,until:Date(timeIntervalSinceNow:0.05),inMode:.default,dequeue:true) {
+          NSApp.sendEvent(event)
+        }
+        NSApp.updateWindows()
+      }
+      if model.request == .stop { refresh(); continue }
+      if #available(macOS 15.2, *), model.request == .continue {
+        panel.orderOut(nil)
+        model.clearPreviews()
+        refresh(DirectWindowPicker().choose())
+        continue
+      }
+      guard model.request == .OK, let index = model.selectedIndex else { end("창 공유 취소") }
+      let row = rows[index]
+      if windowList().contains(where:{CFEqual($0.0,row.0) && $0.1 == row.1}) {
+        return (row.0,row.1,model.control)
+      }
+      refresh()
+      model.notice = "창이 변경됐어요. 다시 선택해 주세요."
+    }
+  }
+}
+
 let canPress: Bool
 var window: AXUIElement
 let menuLanguage = Locale.preferredLanguages.first?.split(separator:"-").first.map(String.init) ?? "en"
@@ -564,70 +965,78 @@ if directDot {
   dialog.addButton(withTitle: "취소")
   dialog.addButton(withTitle: "보기와 위치 안내")
   dialog.addButton(withTitle: "버튼 제어와 빈 입력란 작성 허용")
-  let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 340, height: 26))
-  picker.addItem(withTitle: "창을 선택하세요")
-  let target = conversationOnly ? CommandLine.arguments.dropFirst(2).first : nil
-  func matchingWindows() -> [(AXUIElement, String)] {
-    windowList().filter { row in
-      guard conversationOnly else { return true }
-      guard let doc = chatAddress(row.0) else { return false }
-      switch target {
-      case "dot": return dotAddress(doc) != nil
-      case "duet": return doc == duetHome || doc.hasPrefix("https://claude.ai/duet")
-      case "chatgpt": return doc.hasPrefix("https://chatgpt.com/c/")
-      case "claude": return doc.hasPrefix("https://claude.ai/chat/")
-      default: return target == nil
+  if !conversationOnly {
+    let choice = MainActor.assumeIsolated { WindowChooser().run() }
+    window = choice.0
+    windowName = choice.1
+    canPress = choice.2
+    hasWindow = true
+  } else {
+    let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 340, height: 26))
+    picker.addItem(withTitle: "창을 선택하세요")
+    let target = conversationOnly ? CommandLine.arguments.dropFirst(2).first : nil
+    func matchingWindows() -> [(AXUIElement, String)] {
+      windowList().filter { row in
+        guard conversationOnly else { return true }
+        guard let doc = chatAddress(row.0) else { return false }
+        switch target {
+        case "dot": return dotAddress(doc) != nil
+        case "duet": return doc == duetHome || doc.hasPrefix("https://claude.ai/duet")
+        case "chatgpt": return doc.hasPrefix("https://chatgpt.com/c/")
+        case "claude": return doc.hasPrefix("https://claude.ai/chat/")
+        default: return target == nil
+        }
       }
     }
-  }
-  var choices = matchingWindows()
-  if let name = target, choices.isEmpty {
-    let id = ["dot", "chatgpt"].contains(name) ? "com.openai.codex" : "com.anthropic.claudefordesktop"
-    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
-      Bundle(url: url)?.bundleIdentifier == id else { end("요청한 앱이 설치되어 있지 않습니다.") }
-    if !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty {
-      let windows = windowList().filter { row in
-        var pid: pid_t = 0
-        return AXUIElementGetPid(row.0, &pid) == .success && NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == id
+    var choices = matchingWindows()
+    if let name = target, choices.isEmpty {
+      let id = ["dot", "chatgpt"].contains(name) ? "com.openai.codex" : "com.anthropic.claudefordesktop"
+      guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
+        Bundle(url: url)?.bundleIdentifier == id else { end("요청한 앱이 설치되어 있지 않습니다.") }
+      if !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty {
+        let windows = windowList().filter { row in
+          var pid: pid_t = 0
+          return AXUIElementGetPid(row.0, &pid) == .success && NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == id
+        }
+        if windows.isEmpty { end("native_window_missing: 실행 중인 앱에 접근 가능한 창이 없습니다.") }
+        if name == "dot", windows.contains(where: { webDocument($0.0).flatMap { URL(string:$0) }?.lastPathComponent == "index.html" }) {
+          end("dot_app_shell: ChatGPT가 앱 공통 주소만 제공합니다. 개인 Dot 대화를 식별할 수 없습니다. 같은 연결을 반복하지 마세요.")
+        }
+        end("native_chat_unidentified: 요청한 대화 주소를 확인할 수 없습니다.")
       }
-      if windows.isEmpty { end("native_window_missing: 실행 중인 앱에 접근 가능한 창이 없습니다.") }
-      if name == "dot", windows.contains(where: { webDocument($0.0).flatMap { URL(string:$0) }?.lastPathComponent == "index.html" }) {
-        end("dot_app_shell: ChatGPT가 앱 공통 주소만 제공합니다. 개인 Dot 대화를 식별할 수 없습니다. 같은 연결을 반복하지 마세요.")
+      let options = NSWorkspace.OpenConfiguration()
+      options.activates = false
+      options.hides = true
+      NSWorkspace.shared.openApplication(at: url, configuration: options, completionHandler:nil)
+      let deadline = Date().addingTimeInterval(12)
+      while choices.isEmpty && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        choices = matchingWindows()
       }
-      end("native_chat_unidentified: 요청한 대화 주소를 확인할 수 없습니다.")
     }
-    let options = NSWorkspace.OpenConfiguration()
-    options.activates = false
-    options.hides = true
-    NSWorkspace.shared.openApplication(at: url, configuration: options, completionHandler:nil)
-    let deadline = Date().addingTimeInterval(12)
-    while choices.isEmpty && Date() < deadline {
-      RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-      choices = matchingWindows()
+    let originals = choices.map { conversationOnly ? chatAddress($0.0) : nil }
+    if conversationOnly {
+      guard !choices.isEmpty else { end("앱이 대화의 고유 주소를 제공하지 않습니다. 연결되지 않았습니다.") }
+      dialog.messageText = "Neko Agent · 대화 한 개 연결"
+      dialog.informativeText =
+        "선택한 대화에서만 화면 문구를 읽고, 입력을 허용하면 메시지도 보낼 수 있습니다. 시간 제한 없이 연결되며 대화가 바뀌거나 중지를 누르면 종료됩니다."
     }
+    for (i, row) in choices.enumerated() { picker.addItem(withTitle: "\(i+1). \(row.1)") }
+    dialog.accessoryView = picker
+    app.activate(ignoringOtherApps: true)
+    let answer = dialog.runModal()
+    let offset = picker.indexOfSelectedItem - 1
+    guard choices.indices.contains(offset),
+      answer == .alertSecondButtonReturn || answer == .alertThirdButtonReturn
+    else { end("창 공유 취소") }
+    guard !conversationOnly || originals[offset] == chatAddress(choices[offset].0) else {
+      end("선택 중 대화가 변경되었습니다.")
+    }
+    canPress = answer == .alertThirdButtonReturn
+    window = choices[offset].0
+    windowName = choices[offset].1
+    hasWindow = true
   }
-  let originals = choices.map { conversationOnly ? chatAddress($0.0) : nil }
-  if conversationOnly {
-    guard !choices.isEmpty else { end("앱이 대화의 고유 주소를 제공하지 않습니다. 연결되지 않았습니다.") }
-    dialog.messageText = "Neko Agent · 대화 한 개 연결"
-    dialog.informativeText =
-      "선택한 대화에서만 화면 문구를 읽고, 입력을 허용하면 메시지도 보낼 수 있습니다. 시간 제한 없이 연결되며 대화가 바뀌거나 중지를 누르면 종료됩니다."
-  }
-  for (i, row) in choices.enumerated() { picker.addItem(withTitle: "\(i+1). \(row.1)") }
-  dialog.accessoryView = picker
-  app.activate(ignoringOtherApps: true)
-  let answer = dialog.runModal()
-  let offset = picker.indexOfSelectedItem - 1
-  guard choices.indices.contains(offset),
-    answer == .alertSecondButtonReturn || answer == .alertThirdButtonReturn
-  else { end("창 공유 취소") }
-  guard !conversationOnly || originals[offset] == chatAddress(choices[offset].0) else {
-    end("선택 중 대화가 변경되었습니다.")
-  }
-  canPress = answer == .alertThirdButtonReturn
-  window = choices[offset].0
-  windowName = choices[offset].1
-  hasWindow = true
 }
 var boundChat = conversationOnly ? chatAddress(window) : nil
 if directDuet && boundChat != duetHome { end("Duet conversation changed") }
