@@ -285,6 +285,7 @@ function InstalledMenuHeader({
   clientDecision,
   pendingAction,
   hasListingLinks,
+  onToggleEnabled,
   onReload,
   onOpenLogs,
   onToggleRequired,
@@ -296,6 +297,7 @@ function InstalledMenuHeader({
   clientDecision: PluginExecutionDecision | null;
   pendingAction?: PluginAction;
   hasListingLinks: boolean;
+  onToggleEnabled(): void;
   onReload(): void;
   onOpenLogs(): void;
   onToggleRequired(): void;
@@ -305,6 +307,19 @@ function InstalledMenuHeader({
   const isRequired = plugin.required === true;
   return (
     <>
+      <DropdownMenuItem
+        leading={powerIcon}
+        onSelect={onToggleEnabled}
+        disabled={pendingAction !== undefined}
+        status={pendingAction === "disable" || pendingAction === "enable" ? "pending" : "idle"}
+        pendingLabel={t(
+          plugin.enabled
+            ? "settings.plugins.actions.disabling"
+            : "settings.plugins.actions.enabling",
+        )}
+      >
+        {t(plugin.enabled ? "settings.plugins.actions.disable" : "settings.plugins.actions.enable")}
+      </DropdownMenuItem>
       <DropdownMenuItem
         leading={reloadIcon}
         onSelect={onReload}
@@ -399,6 +414,9 @@ function usePluginClientExecutionToggle(serverId: string, plugin?: PluginListIte
 }
 
 /** One plugin's actions menu on its page (works for both installed plugins and directory listings). */
+function isPluginEnabled(plugin?: PluginListItem) {
+  return plugin?.enabled === true;
+}
 export function PluginActionsMenu({
   serverId,
   plugin,
@@ -424,6 +442,11 @@ export function PluginActionsMenu({
   const { decision: clientDecision, toggle: toggleClientExecution } =
     usePluginClientExecutionToggle(serverId, plugin);
   const [logsOpen, setLogsOpen] = useState(false);
+  const enabled = isPluginEnabled(plugin);
+  const toggleEnabled = useCallback(
+    () => onAction?.(enabled ? "disable" : "enable"),
+    [onAction, enabled],
+  );
   const reload = useCallback(() => onAction?.("reload"), [onAction]);
   const remove = useCallback(() => onAction?.("remove"), [onAction]);
   const toggleRequired = useCallback(
@@ -458,6 +481,7 @@ export function PluginActionsMenu({
               clientDecision={clientDecision}
               pendingAction={pendingAction}
               hasListingLinks={hasListingLinks}
+              onToggleEnabled={toggleEnabled}
               onReload={reload}
               onOpenLogs={openLogs}
               onToggleRequired={toggleRequired}

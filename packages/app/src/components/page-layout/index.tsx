@@ -22,6 +22,7 @@ const PageScrollView =
 
 interface PageLayoutProps {
   title?: string;
+  titleIcon?: ReactNode;
   /** Short page description shown below the title on desktop and above the body on compact. */
   description?: string;
   /** Compact back button. Defaults to navigating back. */
@@ -43,6 +44,7 @@ interface PageLayoutProps {
  */
 export function PageLayout({
   title,
+  titleIcon,
   description,
   onBack,
   testID,
@@ -60,6 +62,7 @@ export function PageLayout({
   if (showTitle) {
     pageHeader = (
       <PageTitle
+        icon={titleIcon}
         title={title}
         description={description}
         actions={actions}

@@ -1,6 +1,7 @@
 import {
   AgentModeUnavailableError,
   AgentTurnBusyError,
+  AgentTurnStartTimeoutError,
   AgentTurnChangedError,
 } from "../agent-prompt.js";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -4611,4 +4612,92 @@ test("clearRecipient still announces in-memory removals without stale replay whe
   expect(delivery.hasPending("agent-a")).toBe(false);
   expect(dispatched).toEqual([]);
   await delivery.close();
+});
+
+test("a cold recipient loads after admission and a late provider start settles exactly once", async () => {
+  const clock = createClock();
+  const prepareRecipient = vi.fn(async () => {});
+  let start!: () => void;
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  const dispatch = vi.fn(async () => ({ disposition: "turn_started" as const, started }));
+  const onError = vi.fn();
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    dispatch,
+    onError,
+    awaitStart: async () => {
+      throw new AgentTurnStartTimeoutError("late");
+    },
+  });
+  onTestFinished(() => delivery.close());
+  const receipt = await delivery.enqueue({
+    recipientId: "a",
+    messageId: "slow",
+    text: "hello",
+    prepareRecipient,
+  });
+  expect(prepareRecipient).not.toHaveBeenCalled();
+  clock.advance(5000);
+  await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+  expect(prepareRecipient).toHaveBeenCalledTimes(1);
+  clock.advance(5000);
+  start();
+  expect(await receipt.dispatched).toBe("turn_started");
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});
+
+test("direct inputs survive a shutdown during cold load without replay and clear after a fast failure", async () => {
+  const store = createMemoryAgentMessageQueueStore();
+  const dispatch = vi.fn(async () => "steered" as const);
+  const delivery = createAgentMessageDelivery({ store, dispatch });
+  const input = { recipientId: "cold", messageId: "first", text: "hello" };
+  await expect(
+    delivery.prepareColdInput!(input, async () => {
+      throw new Error("load failed");
+    }),
+  ).rejects.toThrow("load failed");
+  expect(await store.listAll()).toHaveLength(0);
+  await delivery.prepareColdInput!(input, async () => {
+    expect(await store.listAll()).toHaveLength(1);
+  });
+  expect(await store.listAll()).toHaveLength(0);
+  await expect(
+    delivery.prepareColdInput!(input, async () => {
+      await delivery.close();
+    }),
+  ).rejects.toThrow("closed");
+  const restored = createAgentMessageDelivery({ store, dispatch });
+  onTestFinished(() => restored.close());
+  await restored.start();
+  expect(await store.listAll()).toMatchObject([{ id: "first", held: true, text: "hello" }]);
+  expect(dispatch).not.toHaveBeenCalled();
+});
+test("a late provider rejection hands the original row back held without a second submission", async () => {
+  const store = createMemoryAgentMessageQueueStore();
+  let reject!: (e: Error) => void;
+  const started = new Promise<void>((_, fail) => {
+    reject = fail;
+  });
+  const dispatch = vi.fn(async () => ({ disposition: "turn_started" as const, started }));
+  const onError = vi.fn();
+  const delivery = createAgentMessageDelivery({
+    store,
+    dispatch,
+    onError,
+    awaitStart: async () => {
+      throw new AgentTurnStartTimeoutError("late");
+    },
+  });
+  onTestFinished(() => delivery.close());
+  const receipt = await delivery.enqueue({ recipientId: "cold", messageId: "late", text: "hello" });
+  void receipt.dispatched.catch(() => undefined);
+  await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+  reject(new Error("refused"));
+  await vi.waitFor(async () =>
+    expect(await store.listAll()).toMatchObject([{ state: "queued", held: true }]),
+  );
+  expect(dispatch).toHaveBeenCalledTimes(1);
 });

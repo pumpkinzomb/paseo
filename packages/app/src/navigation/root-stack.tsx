@@ -23,9 +23,6 @@ const ROOT_STACK_SCREEN_OWNED_APPEARANCE = ["settings/[section]"] as const;
 
 export const PROTECTED_ROOT_SCREENS = [
   "welcome",
-  "settings/index",
-  "settings/[section]",
-  "settings/hosts/index",
   "new",
   "open-project",
   "sessions",
@@ -33,6 +30,9 @@ export const PROTECTED_ROOT_SCREENS = [
 ] as const;
 
 export const UNPROTECTED_ROOT_SCREENS = [
+  "settings/index",
+  "settings/[section]",
+  "settings/hosts/index",
   "h/[serverId]",
   "settings/device-hosts/[serverId]",
   "settings/hosts/[serverId]/index",

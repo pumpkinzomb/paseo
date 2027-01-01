@@ -24,13 +24,14 @@ import {
   useIsMobilePanelActive,
   useSettledMobilePanel,
 } from "./settled-panel";
-import { AppState, Keyboard } from "react-native";
+import { AppState, Keyboard, Platform } from "react-native";
 import type { GestureType } from "react-native-gesture-handler";
 import {
   cancelAnimation,
   Easing,
   useAnimatedReaction,
   useSharedValue,
+  withSpring,
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
@@ -157,10 +158,19 @@ export function MobilePanelsProvider({ children }: { children: ReactNode }) {
         return;
       }
       const target = transition.animationTarget;
-      position.value = withTiming(getMobilePanelAnchor(target), {
-        duration: ANIMATION_DURATION,
-        easing: ANIMATION_EASING,
-      });
+      position.value =
+        Platform.OS === "android"
+          ? withSpring(getMobilePanelAnchor(target), {
+              stiffness: 555,
+              damping: 40,
+              mass: 1,
+              velocity: 0,
+              overshootClamping: true,
+            })
+          : withTiming(getMobilePanelAnchor(target), {
+              duration: ANIMATION_DURATION,
+              easing: ANIMATION_EASING,
+            });
     },
     [position],
   );

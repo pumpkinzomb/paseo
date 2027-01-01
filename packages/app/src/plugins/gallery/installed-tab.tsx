@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useCallback, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
+import { ActivityIndicator, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { PluginListItem, PluginUpdatePreview } from "@getpaseo/protocol/messages";
 import { formatPluginInstallation } from "@getpaseo/protocol/plugin-source-reference";
@@ -10,7 +10,8 @@ import type { PluginListing } from "@getpaseo/protocol/plugin-registry";
 import { SettingsCard, SettingsSection } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { Switch } from "@/components/ui/switch";
+import { PluginActionsMenu } from "./menus";
+import type { PluginAction } from "./actions";
 import { useToast } from "@/contexts/toast-api-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { usePluginEvaluationError } from "@/plugins/registry";
@@ -158,8 +159,8 @@ function InstalledRow({
   serverId: string;
   plugin: PluginListItem;
   listing?: PluginListing;
-  pending: boolean;
-  onToggle(plugin: PluginListItem, enabled: boolean): void;
+  pending: PluginAction | undefined;
+  onToggle(plugin: PluginListItem, action: PluginAction): void;
   onPrepareOpen(listingId: string | undefined): void;
 }) {
   const { t, i18n } = useTranslation();
@@ -176,9 +177,21 @@ function InstalledRow({
     () => onPrepareOpen(installedListingId(plugin)),
     [onPrepareOpen, plugin],
   );
-  const toggle = useCallback((enabled: boolean) => onToggle(plugin, enabled), [onToggle, plugin]);
+  const toggle = useCallback(
+    (action: PluginAction) => onToggle(plugin, action),
+    [onToggle, plugin],
+  );
   const badge = useMemo(() => {
     const badges: ReactNode[] = [];
+    if (!plugin.enabled)
+      badges.push(
+        <StatusBadge
+          key="disabled"
+          label={t("settings.plugins.status.disabled")}
+          variant="muted"
+          size="xs"
+        />,
+      );
     if (plugin.required) {
       badges.push(
         <StatusBadge
@@ -209,7 +222,7 @@ function InstalledRow({
       );
     }
     return badges.length > 0 ? badges : null;
-  }, [clientBlocked, failed, plugin.required, t]);
+  }, [clientBlocked, failed, plugin.enabled, plugin.required, t]);
   return (
     <PluginRow
       name={name}
@@ -224,13 +237,13 @@ function InstalledRow({
       accessibilityLabel={name}
       testID={`plugin-row-${plugin.id}`}
     >
-      <Switch
-        value={plugin.enabled}
-        onValueChange={toggle}
-        disabled={pending}
-        accessibilityLabel={`${name}: ${t(
-          plugin.enabled ? "settings.plugins.actions.disable" : "settings.plugins.actions.enable",
-        )}`}
+      {pending ? <ActivityIndicator size="small" /> : null}
+      <PluginActionsMenu
+        serverId={serverId}
+        plugin={plugin}
+        listing={listing}
+        pendingAction={pending}
+        onAction={toggle}
       />
     </PluginRow>
   );
@@ -266,8 +279,7 @@ export function InstalledTab({
   const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]));
   const pendingUpdates = (updates.data ?? []).filter((preview) => byId.has(preview.id));
   const toggle = useCallback(
-    (plugin: PluginListItem, enabled: boolean) =>
-      void actions.run(enabled ? "enable" : "disable", plugin),
+    (plugin: PluginListItem, action: PluginAction) => void actions.run(action, plugin),
     [actions],
   );
   const updateAll = useCallback(() => update(pendingUpdates), [pendingUpdates, update]);
@@ -316,7 +328,9 @@ export function InstalledTab({
                 serverId={serverId}
                 plugin={plugin}
                 listing={listingOf(plugin)}
-                pending={actions.pending?.pluginId === plugin.id}
+                pending={
+                  actions.pending?.pluginId === plugin.id ? actions.pending.action : undefined
+                }
                 onToggle={toggle}
                 onPrepareOpen={prefetchListing}
               />

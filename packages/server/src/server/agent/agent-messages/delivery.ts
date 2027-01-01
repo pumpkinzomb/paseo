@@ -1,6 +1,8 @@
 import {
   AgentModeUnavailableError,
   AgentTurnBusyError,
+  AgentTurnStartTimeoutError,
+  AgentTurnStartRejectedError,
   AgentTurnChangedError,
   type PromptDispatchDisposition,
   type PromptDispatchResult,
@@ -55,6 +57,7 @@ interface Message {
   /** The sender's identity for retries of `messageId`. Another value under that id conflicts. */
   fingerprint?: string;
   recoveredBinding?: RecoveredQueueBinding;
+  prepareRecipient?: () => Promise<void>;
   beforeDispatch?: () => void;
   validateBeforeDispatch?: () => Promise<void>;
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
@@ -98,6 +101,7 @@ interface Admitted extends QueuedContent {
   receipt: AgentMessageReceipt;
   resolve(disposition: PromptDispatchDisposition): void;
   reject(error: unknown): void;
+  prepareRecipient?: () => Promise<void>;
   beforeDispatch?: () => void;
   validateBeforeDispatch?: () => Promise<void>;
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
@@ -227,7 +231,7 @@ interface Dependencies {
     onAccepted: () => boolean | void | Promise<boolean | void>,
   ): Promise<boolean>;
   /** Hand a batch to the recipient. Resolves once the provider admitted it. */
-  dispatch(request: DispatchRequest): Promise<PromptDispatchDisposition>;
+  dispatch(request: DispatchRequest): Promise<PromptDispatchDisposition | PromptDispatchResult>;
   /** Bound the wait for the provider to admit a direct prompt. Unbounded when absent. */
   awaitStart?(recipientId: string, started: Promise<void>): Promise<void>;
   onError(error: unknown, context: ErrorContext): void;
@@ -248,6 +252,8 @@ export class AgentMessageWithdrawnError extends DOMException {
 }
 
 export interface AgentMessageDelivery {
+  /** Keep a cold direct send recoverable while history loads, without exposing it twice. */
+  prepareColdInput?(input: Message, load: () => Promise<void>): Promise<void>;
   /**
    * Restore the queues saved before the daemon stopped. Call before finish subscriptions,
    * change request watches and clients can ask about a recipient.
@@ -881,6 +887,52 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   }
 
   /** Return `"retry"` to loop with remaining messages, or `"done"` once handled. */
+  async function confirmQueuedStart(
+    recipientId: string,
+    started: Promise<void>,
+    messages: Admitted[],
+  ): Promise<boolean> {
+    try {
+      await (dependencies.awaitStart?.(recipientId, started) ?? started);
+      return true;
+    } catch (error) {
+      if (error instanceof AgentTurnStartTimeoutError) {
+        void trackLateStart(error, started, recipientId, messages);
+        return false;
+      }
+      if (!(error instanceof Error) || error.name === "AbortError") throw error;
+      throw new AgentTurnStartRejectedError(error.message, { cause: error });
+    }
+  }
+
+  // The deadline releases the recipient lane, but the provider still owns this batch.
+  // Keep it dispatching so reopening the queue cannot submit it a second time.
+  async function trackLateStart(
+    error: AgentTurnStartTimeoutError,
+    start: Promise<void>,
+    recipientId: string,
+    messages: Admitted[],
+  ): Promise<void> {
+    const inbox = inboxes.get(recipientId);
+    if (closed || !inbox || messages.every(isWithdrawn)) return;
+    hold(recipientId, inbox);
+    report(error, recipientId, idsOf(messages));
+    let started = false;
+    try {
+      await start;
+      started = true;
+    } catch {
+      // A refused start follows the existing held queue policy.
+    }
+    if (closed) return;
+    run(recipientId, async () => {
+      if (closed || inboxes.get(recipientId) !== inbox) return;
+      const remaining = messages.filter((message) => !isWithdrawn(message));
+      if (started) await complete(recipientId, remaining, "turn_started");
+      else await handBack(recipientId, remaining);
+    });
+  }
+
   async function handleDispatchError(input: {
     error: unknown;
     recipientId: string;
@@ -983,6 +1035,43 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     }
     return true;
   }
+  async function prepareBatch(
+    recipientId: string,
+    messages: Admitted[],
+    stopped: () => boolean,
+  ): Promise<boolean> {
+    const prepareRecipient = messages.find((message) => message.prepareRecipient)?.prepareRecipient;
+    if (prepareRecipient) await prepareRecipient();
+    for (const message of messages) {
+      if (stopped() || closed || messages.some(isWithdrawn)) {
+        await handBack(recipientId, messages);
+        return false;
+      }
+      if (message.requiresDispatchGuard && !(await validateDispatch(recipientId, message)))
+        return false;
+      message.beforeDispatch?.();
+    }
+    if (stopped() || closed || messages.some(isWithdrawn)) {
+      await handBack(recipientId, messages);
+      return false;
+    }
+    return true;
+  }
+  async function dispatchBatch(
+    request: DispatchRequest,
+    recipientId: string,
+    messages: Admitted[],
+  ): Promise<boolean> {
+    const result = await dependencies.dispatch(request);
+    if (
+      typeof result !== "string" &&
+      result.disposition === "turn_started" &&
+      !(await confirmQueuedStart(recipientId, result.started, messages))
+    )
+      return false;
+    await complete(recipientId, messages, typeof result === "string" ? result : result.disposition);
+    return true;
+  }
   async function deliver(
     recipientId: string,
     batch: Admitted[],
@@ -1007,15 +1096,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       }
       const request = requestFor(recipientId, dispatching, stopped, options);
       try {
-        for (const message of messages) {
-          if (message.requiresDispatchGuard && !(await validateDispatch(recipientId, message)))
-            return;
-          message.beforeDispatch?.();
-        }
-        if (stopped() || closed || messages.some(isWithdrawn))
-          return handBack(recipientId, messages);
-        const disposition = await dependencies.dispatch(request);
-        await complete(recipientId, messages, disposition);
+        if (!(await prepareBatch(recipientId, messages, stopped))) return;
+        if (!(await dispatchBatch(request, recipientId, messages))) return;
         options.onDispatched?.(idsOf(messages));
         return;
       } catch (error) {
@@ -1580,6 +1662,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       { urgency: activeTurnBehavior === "queue" ? null : activeTurnBehavior, held: false },
       receiptFor(recipientId, activeTurnBehavior, source),
     );
+    item.prepareRecipient = message.prepareRecipient;
     item.beforeDispatch = message.beforeDispatch;
     item.validateBeforeDispatch = message.validateBeforeDispatch;
     item.onDispatch = message.onDispatch;
@@ -1660,6 +1743,41 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           restoreGuard,
         );
       }
+    },
+    async prepareColdInput(input, load) {
+      if (closed) throw new Error("Agent message queue closed");
+      const recipientId = input.recipientId;
+      const id = input.messageId ?? randomUUID();
+      requireNonUncertain(recipientId, id);
+      const result = await store.enqueue({
+        recipientId,
+        id,
+        text: input.text,
+        attachments: [...(input.attachments ?? [])],
+        sessionMode: input.sessionMode,
+        source: null,
+        unarchive: true,
+        clearPendingPermissions: true,
+        urgency: null,
+        held: true,
+        fingerprint: input.fingerprint,
+        enqueuedAt: new Date().toISOString(),
+      });
+      if (result.status === "duplicate") throw new Error("agent_request_still_queued");
+      if (result.status === "conflict") throw new Error("agent_request_key_conflict");
+      if (result.status === "full")
+        throw new Error(`Agent ${recipientId} already has ${result.limit} queued messages`);
+      try {
+        await load();
+      } catch (error) {
+        if (!closed) await store.withdraw(recipientId, id);
+        throw error;
+      }
+      // Shutdown leaves the held record for recovery, never an automatic replay.
+      if (closed) throw new Error("Agent message queue closed");
+      const removed = await store.withdraw(recipientId, id);
+      if (removed.status !== "withdrawn")
+        throw new Error("Direct input was withdrawn while loading");
     },
     enqueue(message) {
       return enqueueMessage(message);

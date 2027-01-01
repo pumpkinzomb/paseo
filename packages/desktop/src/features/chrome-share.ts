@@ -1,3 +1,4 @@
+import { tabRecorderScript } from "./chrome-tab-recorder.js";
 import { pickerThemeCss } from "./chrome-picker-theme.js";
 import { chromeControl } from "./chrome-control.js";
 import { randomBytes } from "node:crypto";
@@ -16,6 +17,23 @@ function picker(
 ) {
   const t = (ko: string, en: string) => (korean ? ko : en);
   const copy = {
+    record: t("녹화 시작", "Start recording"),
+    movie: t("탭 동영상", "Tab video"),
+    finish: t("녹화 중지", "Stop recording"),
+    recording: t(
+      "녹화 중 · 저장이 끝날 때까지 이 페이지를 열어 두세요.",
+      "Recording · Keep this page open until saving finishes.",
+    ),
+    saving: t("동영상을 저장하고 있어요.", "Saving video…"),
+    saved: t("저장 완료", "Saved"),
+    unsupported: t(
+      "이 브라우저에서는 탭을 저장할 수 없어요. 네코에서 창 녹화를 사용하세요.",
+      "Tab recording is unavailable here. Use window recording in Neko.",
+    ),
+    saveFailed: t(
+      "저장하지 못했어요. 저장 위치와 여유 공간을 확인하세요.",
+      "Could not save. Check the destination and available space.",
+    ),
     ready: t("연결 전", "Not connected"),
     pending: t("승인 대기", "Awaiting approval"),
     choosing: t("탭 선택 중", "Choosing a tab"),
@@ -45,8 +63,8 @@ function picker(
       "Nothing was shared. Try choosing one Chrome tab again.",
     ),
     missing: t(
-      "확장이 응답하지 않아요. 설치 안내를 확인한 뒤 제어 준비를 다시 누르세요.",
-      "The extension didn’t respond. Check the setup guide, then try Set up control again.",
+      "제어하려면 Neko Agent 확장을 설치하거나 켜 주세요. 녹화만 할 때는 확장 없이 ‘탭 선택’을 누르세요.",
+      "Install or enable the Neko Agent extension for control. To record without it, choose a tab in View only.",
     ),
     live: t(
       "이 페이지를 열어 두세요. 공유 중지를 누르거나 이 페이지를 닫으면 종료돼요.",
@@ -108,13 +126,18 @@ li+li{margin-top:6px}
 <section id="options">
 <div class="row" id="viewRow">
 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
-<div><strong>${copy.view}</strong><p id="viewInfo">${t("화면만 볼 수 있어요. 선택한 탭에서 다른 사이트로 이동해도 공유가 계속돼요.", "Agents can only see the screen. Sharing continues if you visit another site in that tab.")}</p></div>
+<div><strong>${copy.view}</strong><p id="viewInfo">${t("확장 없이 탭을 공유하고 녹화할 수 있어요. 다른 사이트로 이동해도 공유가 계속돼요.", "Share and record a tab without the extension. Sharing continues across sites.")}</p></div>
 <button id="view" aria-describedby="viewInfo status" disabled>${t("탭 선택", "Choose tab")}</button>
 </div>
 <div class="row" id="controlRow">
 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 3L21 10L14 13L11 21Z M14 13L21 20"/></svg>
 <div><strong>${copy.control}</strong><p id="controlInfo">${t("화면을 보고 클릭하거나 입력할 수 있어요. 같은 사이트 안에서만 제어할 수 있어요. 주소 앞부분(https://, 도메인, 포트)이 바뀌면 제어가 끝나요.", "Agents can see, click and type. Control stays on this site only. Changing the address prefix (https://), domain or port ends control.")}</p></div>
 <button id="control" aria-describedby="controlInfo status" hidden>${copy.connect}</button>
+</div>
+<div class="row" id="recordRow" hidden>
+<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>
+<div><strong>${copy.movie}</strong><p id="recordInfo" role="status">${t("공유한 탭만 소리 없이 녹화해요. 저장할 위치를 선택하세요.", "Record only this shared tab without audio. Choose where to save it.")}</p></div>
+<button id="recordButton" aria-describedby="recordInfo" disabled>${copy.record}</button>
 </div>
 </section>
 <footer>${t("사이트 열기는 제어 준비만 시작해요. 확장과 Neko 패널의 코드가 같을 때만 승인하세요. ‘공유 중지’를 누르거나 이 페이지를 닫으면 종료돼요.", "Opening the site only prepares the connection. For control, confirm the extension code matches the Neko panel before approving. Stop sharing or close this page to end.")}</footer>
@@ -130,6 +153,7 @@ const btn=document.querySelector("#view"),msg=document.querySelector("#status"),
 const post=(path,body,origin,frameId)=>fetch(path,{method:"POST",headers:{"X-Neko-Share":token,...(frameId?{"X-Neko-Frame":frameId}:{}),...(origin?{"X-Neko-Site":origin}:{})},body,cache:"no-store",signal:AbortSignal.timeout(8000)}).then(r=>{if(!r.ok)throw Error();return r});
 let track,ended=false;
 const copy=${JSON.stringify(copy)};
+${tabRecorderScript}
 const state=document.querySelector("#state");
 function status(title,description=""){
  state.textContent=title;
@@ -137,6 +161,7 @@ function status(title,description=""){
  msg.textContent=description;
 }
 function showSession(connected,origin){
+ document.querySelector("#options").hidden=false;
  site.hidden=true;
  const intro=document.querySelector("#intro");
  intro.hidden=!connected;
@@ -157,7 +182,7 @@ const calls=new Map(),reconnect=crypto.randomUUID();
 let restoring=false;
 function restorePort(){
  if(ended||restoring)return;
- restoring=true;
+ restoring=true;recordingReady(false);
  status(copy.paused,copy.live);
  for(const resolve of calls.values())resolve({error:true});
  post("/pause").catch(()=>{});
@@ -202,7 +227,7 @@ control.onclick=()=>{
    const failure=chrome.runtime.lastError;
    if(port!==active)return;
    if(ready&&track?.readyState==="live")return restorePort();
-   if(ready)stop();else missing(failure&&expectedSite?copy.missing:update);
+   if(ready)stop();else missing(failure?copy.missing:update);
  });
  port.onMessage.addListener(async data=>{
  try{
@@ -230,6 +255,7 @@ control.onclick=()=>{
 };
 function missing(reason=copy.missing){
  if(ended)return;
+ if(reason!==busy)document.querySelector("details").open=true;
  const previous=port;port=null;clearInterval(keepAlive);
  try{previous?.disconnect()}catch{}
  btn.disabled=false;control.disabled=false;control.textContent=copy.connect;document.querySelector("footer").hidden=false;status(copy.ready,reason);
@@ -237,7 +263,10 @@ function missing(reason=copy.missing){
 
 function stop(){
  if(ended)return;
- ended=true;clearInterval(keepAlive);track?.stop();try{port?.disconnect()}catch{}control.disabled=true;btn.disabled=true;site.hidden=true;document.querySelector("#options").hidden=true;
+ ended=true;recordingReady(false);
+ document.querySelector("#controlRow").hidden=true;
+ document.querySelector("#viewRow").hidden=true;
+ clearInterval(keepAlive);track?.stop();try{port?.disconnect()}catch{}control.disabled=true;btn.disabled=true;site.hidden=true;document.querySelector("#options").hidden=recordRow.hidden;
  for(const el of document.querySelectorAll("#intro,footer,details"))el.hidden=true;
  status(copy.ended,copy.endedHint);
  post("/stop").catch(()=>{});
@@ -271,6 +300,7 @@ post("/start").then(r=>r.text()).then(root=>{
  if(!root)msg.textContent=${JSON.stringify(korean ? "Google 로그인 후 원하는 사이트에서 Neko Agent 확장을 누르세요." : "After Google sign-in, open the site you want and click the Neko Agent extension.")};
  }
  btn.disabled=false;
+ if(!window.chrome?.runtime?.connect)missing();
  if(root && ${launchSite}) control.click();
 }).catch(stop);
 btn.onclick=async()=>{
@@ -286,12 +316,14 @@ async function display(stream,connected,origin){
  track=stream.getVideoTracks()[0];
  if(ended||!connected&&track.getSettings().displaySurface!=="browser"){track.stop();track=null;throw Error()}
  track.onended=stop;
+ track.onmute=()=>recordingReady(false);
  const video=document.createElement("video");video.muted=true;video.srcObject=stream;await video.play();
  if(ended)return;
  const canvas=document.createElement("canvas"),ctx=canvas.getContext("2d");
  control.hidden=true;btn.disabled=false;btn.textContent=copy.stop;showSession(connected,origin);
  let pausedAt=0,activeUntil=0,previous="",lastFull=0,failures=0;
  async function pause(){
+   recordingReady(false);
    previous="";
    if(!pausedAt){status(copy.paused,copy.live);await post("/pause");pausedAt=Date.now()}
    if(Date.now()-pausedAt>60000)throw Error();
@@ -323,6 +355,9 @@ async function display(stream,connected,origin){
  const same=previous===signature && Date.now()-lastFull<4000;
  if(ended)break;
  const response=await post(same?"/same":"/frame",same?undefined:frame,undefined,before?.frameId);
+ if(!ended&&!restoring&&!track.muted&&!canRecord&&recordRow){
+   offerRecording();
+ }
  if(!same)lastFull=Date.now();
  previous=signature;
  failures=0;

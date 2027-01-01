@@ -13,7 +13,11 @@ import type { DaemonTarget } from "../../utils/daemon-target.js";
 import { addJsonAndDaemonHostOptions, withGlobalOptions } from "../../utils/command-options.js";
 import { formatPairingInstructions } from "../../output/pairing.js";
 import { parseConnectionOfferFromUrl } from "@getpaseo/protocol/connection-offer";
-import { serializeRelayConnectionUri } from "@getpaseo/protocol/daemon-endpoints";
+import {
+  parseHostPort,
+  serializeConnectionUri,
+  serializeRelayConnectionUri,
+} from "@getpaseo/protocol/daemon-endpoints";
 
 interface PairOptions {
   daemonTarget: DaemonTarget;
@@ -30,7 +34,32 @@ export interface PairCommandOutput {
   success(message: string): void;
 }
 
+/** Prefer a bound LAN address. Neither loopback nor wildcard listeners identify a remote host. */
+export function directPairingUri(status: {
+  listen: string | null;
+  extraListeners?: readonly { state: string; address: string }[];
+  tailscale?: { state: string; address: string | null } | null;
+}): string | undefined {
+  const tail = status.tailscale?.state === "on" ? status.tailscale.address : null;
+  const addresses = [
+    status.listen,
+    ...(status.extraListeners ?? []).filter((l) => l.state === "listening").map((l) => l.address),
+  ];
+  for (const value of [...addresses.filter((v) => v !== tail), tail]) {
+    if (!value || /[\s/,@?#\\]/.test(value)) continue;
+    try {
+      const parts = parseHostPort(value);
+      if (/^(?:localhost\.?|127\..*|0\.0\.0\.0|::1?|::ffff:127\..*)$/i.test(parts.host)) continue;
+      if (!parts.isIpv6 && parts.host.includes(":")) continue;
+      return serializeConnectionUri({ ...parts, useTls: false });
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
 export interface PairingOffer {
+  directUri?: string;
   relayEnabled: boolean;
   url: string | null;
   qr: string | null;
@@ -131,7 +160,11 @@ async function resolveDaemonPairingOffer(
         );
       }
     }
+    const status = await client
+      .getDaemonStatus({ timeout: PAIRING_DAEMON_RPC_TIMEOUT_MS, includeProviders: false })
+      .catch(() => null);
     return {
+      ...(status ? { directUri: directPairingUri(status) } : {}),
       relayEnabled: offer.relayEnabled,
       url: offer.url || null,
       qr: offer.qr ?? null,
@@ -182,7 +215,16 @@ function outputPairingResult(
   options: PairOptions,
   output: PairCommandOutput,
 ): void {
+  if (pairing.directUri && !options.json)
+    output.writeStdout("Direct connection: " + pairing.directUri + "\n");
   if (!pairing.relayEnabled || !pairing.url) {
+    if (pairing.directUri) {
+      if (options.json)
+        output.writeStdout(
+          JSON.stringify({ relayEnabled: false, directUri: pairing.directUri }) + "\n",
+        );
+      return;
+    }
     if (options.json) {
       output.writeStderr(
         `${JSON.stringify({
@@ -205,7 +247,13 @@ function outputPairingResult(
   if (options.json) {
     output.writeStdout(
       `${JSON.stringify(
-        { relayEnabled: pairing.relayEnabled, url: pairing.url, qr: pairing.qr, connectionUri },
+        {
+          relayEnabled: pairing.relayEnabled,
+          url: pairing.url,
+          qr: pairing.qr,
+          connectionUri,
+          directUri: pairing.directUri,
+        },
         null,
         2,
       )}\n`,

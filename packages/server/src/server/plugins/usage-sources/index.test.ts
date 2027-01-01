@@ -3954,3 +3954,13 @@ test("Claude expiry retries in one minute then resumes the normal quota TTL", as
   expect(await status()).toBe("available");
   expect(calls).toBe(2);
 });
+
+test("a stored dormant agent has usage without loading a provider", async () => {
+  const registry = new UsageSourceRegistry(Date.now, 300_000, undefined, {
+    hasAgent: () => false,
+    usageSession: () => null,
+    hasStoredAgent: async (id) => id === "stored",
+  });
+  expect(await registry.listReports({ agentId: "stored" })).toEqual([]);
+  await expect(registry.listReports({ agentId: "missing" })).rejects.toThrow("Unknown agent");
+});

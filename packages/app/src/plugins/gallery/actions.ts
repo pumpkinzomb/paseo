@@ -37,13 +37,26 @@ export function usePluginActions(serverId: string) {
     async (action: PluginAction, plugin: PluginListItem): Promise<boolean> => {
       if (!client) return false;
       const name = pluginDisplayName(plugin);
+      if (
+        action === "disable" &&
+        plugin.required &&
+        !(await confirmDialog({
+          title: t("settings.plugins.disableRequiredTitle", { name }),
+          message: t("settings.plugins.disableRequiredMessage", { name }),
+          confirmLabel: t("settings.plugins.actions.disable"),
+          destructive: true,
+        }))
+      )
+        return false;
       if (action === "remove") {
         const confirmed = await confirmDialog({
           title: t("settings.plugins.removeConfirmTitle", { name }),
           // A plugin installed from a source has its download deleted; a local folder is kept.
-          message: plugin.installation
-            ? t("settings.plugins.removeConfirmMessage")
-            : t("settings.plugins.removeConfirmLocalMessage"),
+          message:
+            (plugin.installation
+              ? t("settings.plugins.removeConfirmMessage")
+              : t("settings.plugins.removeConfirmLocalMessage")) +
+            (plugin.required ? "\n\n" + t("settings.plugins.removeRequiredNote", { name }) : ""),
           confirmLabel: t("settings.plugins.actions.remove"),
           destructive: true,
         });

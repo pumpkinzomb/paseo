@@ -268,6 +268,7 @@ function resolveCenterChrome(input: {
   });
   const wideHeaderInnerHeight = BAR_HEIGHT[wideSizing];
   const usesCompactTitlebarHeight =
+    (input.canDockSidebars && wideSizing === "touch") ||
     input.viewport.topBand !== null ||
     (input.canDockSidebars && input.intent.hasTopLeftWindowControls && !input.intent.focusMode);
 

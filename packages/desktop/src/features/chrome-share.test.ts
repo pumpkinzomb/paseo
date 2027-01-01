@@ -520,6 +520,10 @@ it("sends only changed pixels and recovers a dropped transfer with a fresh frame
       stop: vi.fn(),
       copy: { stop: "Stop sharing" },
       showSession: vi.fn(),
+      recordingReady: vi.fn(),
+      restoring: false,
+      canRecord: false,
+      recordRow: null,
       status: vi.fn(),
       ended: false,
       setTimeout: (cb: () => void) => {

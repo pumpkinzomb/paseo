@@ -461,8 +461,11 @@ function hasReviewedServiceRegistration(plugin: LoadedPlugin): boolean {
       [liveWorkbookPreviewRpc, studioApplyRpc, studioExportRpc].every((rpc) =>
         plugin.methods.has(rpc.name),
       ) &&
-      plugin.hooks.length === 1 &&
-      plugin.hooks[0] === "agent.open.before"
+      plugin.hooks.length === 4 &&
+      plugin.hooks.includes("agent.open.before") &&
+      plugin.hooks.includes("agent.turn.before") &&
+      plugin.hooks.includes("agent.turn.after") &&
+      plugin.hooks.includes("agent.close.after")
     );
   if (plugin.id !== "external-connections") return false;
   const methods = [
@@ -1486,12 +1489,9 @@ export class PluginRuntime {
       plugin: null,
     };
     const pending = new Map<string, PendingInvocation>();
-    const sessionAttachment = await sessionHost
-      .attachPluginSocket(pluginId, session.socket)
-      .catch((error) => {
-        terminatePluginChild(child);
-        throw error;
-      });
+    // An idle plugin has no application lease. The first hello and subsequent
+    // reconnects share the same attachment path, including the stop-race check.
+    session.socket.peerClosed();
     let loaded: LoadedPlugin | null = null;
     let ready: Extract<PluginProcessMessage, { type: "ready" }>;
     try {
@@ -1563,7 +1563,7 @@ export class PluginRuntime {
       );
     } catch (error) {
       session.socket.close();
-      await sessionAttachment.closed;
+
       terminatePluginChild(child);
       throw error;
     }
@@ -1589,7 +1589,7 @@ export class PluginRuntime {
       providerConnectionTombstones: new Set(),
       tunnelExposures: new Map(),
       sessionSocket: session.socket,
-      sessionClosed: sessionAttachment.closed,
+      sessionClosed: Promise.resolve(),
     };
     session.plugin = loaded;
     this.logger.info(

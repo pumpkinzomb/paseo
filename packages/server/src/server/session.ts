@@ -15646,8 +15646,8 @@ export class Session {
       messageId: msg.messageId,
       request,
       admit: async () => {
-        await this.prepareAgentMessage(agentId, msg.text);
         const receipt = await this.agentMessages.enqueue({
+          prepareRecipient: () => this.prepareAgentMessage(agentId, msg.text),
           recipientId: agentId,
           messageId: msg.messageId,
           fingerprint: fingerprintRequest(request),
@@ -16116,12 +16116,15 @@ export class Session {
         requestSignal.throwIfAborted();
         if (!this.authorization.allowsInbound(msg))
           throw new Error("Agent message permission was revoked.");
-        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text);
+
         const attachments = await this.queuedAttachments(msg);
         requestSignal.throwIfAborted();
         if (!this.authorization.allowsInbound(msg))
           throw new Error("Agent message permission was revoked.");
         const receipt = await this.agentMessages.enqueue({
+          prepareRecipient: msg.sourceAgentId
+            ? undefined
+            : () => this.prepareAgentMessage(agentId, msg.text),
           recipientId: agentId,
           messageId: msg.messageId,
           fingerprint,
@@ -16558,7 +16561,27 @@ export class Session {
 
         assertSendPermission();
         requestSignal.throwIfAborted();
-        await this.prepareAgentMessage(destinationAgentId, msg.text);
+        const loadRecipient = () => this.prepareAgentMessage(destinationAgentId, msg.text);
+        if (
+          !this.agentManager.getAgent(destinationAgentId) &&
+          destinationAgentId === agentId &&
+          this.agentMessages.prepareColdInput &&
+          !msg.sourceAgentId
+        ) {
+          await this.agentMessages.prepareColdInput(
+            {
+              recipientId: destinationAgentId,
+              messageId: msg.messageId,
+              text: msg.text,
+              attachments: await this.queuedAttachments(msg),
+              sessionMode: msg.sessionMode,
+              fingerprint,
+            },
+            loadRecipient,
+          );
+          assertSendPermission();
+          requestSignal.throwIfAborted();
+        } else await loadRecipient();
         await this.rememberDefaultAssistant(destinationAgentId);
         const isCurrentOwner = () =>
           this.nativeMemoryOwner(source) && this.authorization.allowsPermission("workspace.write");

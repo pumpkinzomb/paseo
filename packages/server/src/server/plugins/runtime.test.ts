@@ -2497,28 +2497,40 @@ export default function contribute(plugin: any) {
     );
   });
 
-  it("re-attaches a plugin session when the daemon closes the socket under a live child", async () => {
+  it("connects on first use and re-attaches after the daemon closes a live socket", async () => {
     const directory = await createPlugin(
       "reattaching",
-      `export default function contribute(plugin: unknown) { void plugin; return () => undefined; }`,
+      `
+    import {defineRpc} from "@getpaseo/plugin";
+    import {z} from "zod";
+    export default function contribute(server) {
+      server.handle(defineRpc({name:"ping",input:z.object({}),output:z.object({ok:z.boolean()})}),async()=>({ok:true}));
+      return ()=>{};
+    }`,
     );
     const sessions = createTrackedSessionHost();
     const runtime = createTestRuntime({ sessionHost: sessions.host });
     await runtime.startPlugin("reattaching", directory);
+    try {
+      expect(sessions.active.size).toBe(0);
+      expect(sessions.hellos).toHaveLength(0);
+      await expect(runtime.invoke("reattaching", "ping", {})).resolves.toEqual({ ok: true });
 
-    expect(sessions.active.size).toBe(1);
-    expect(sessions.hellos).toHaveLength(1);
-    const first = [...sessions.active][0] as PluginSessionSocket;
+      expect(sessions.active.size).toBe(1);
+      expect(sessions.hellos).toHaveLength(1);
+      const first = [...sessions.active][0] as PluginSessionSocket;
 
-    // What an expired lease does: drop the socket, leave the process running.
-    first.close(1000, "expired application lease");
+      // What an expired lease does: drop the socket, leave the process running.
+      first.close(1000, "expired application lease");
 
-    // A second handshake, not just a second attachment: the client really redialled.
-    await sessions.waitForHellos(2);
+      // A second handshake, not just a second attachment: the client really redialled.
+      await sessions.waitForHellos(2);
 
-    expect(sessions.active.size).toBe(1);
-    expect([...sessions.active][0]).not.toBe(first);
-    await runtime.stopAll();
+      expect(sessions.active.size).toBe(1);
+      expect([...sessions.active][0]).not.toBe(first);
+    } finally {
+      await runtime.stopAll();
+    }
     expect(sessions.active.size).toBe(0);
   });
 
@@ -2531,10 +2543,20 @@ export default function contribute(plugin: any) {
     const child = createReloadChild("lazy-reattach", []);
     const runtime = createTestRuntime({ spawnChild: () => child, sessionHost: sessions.host });
     await runtime.startPlugin("lazy-reattach", directory);
+    expect(sessions.active.size).toBe(0);
+    child.emitMessage({
+      type: "paseo_frame",
+      data: JSON.stringify({
+        type: "hello",
+        clientId: "plugin:lazy-reattach",
+        clientType: "cli",
+        protocolVersion: 1,
+      }),
+      isBinary: false,
+    });
+    await sessions.waitForHellos(1);
+    await new Promise<void>((resolve) => setImmediate(resolve));
     const first = [...sessions.active][0] as PluginSessionSocket;
-    // This child is a stub with no real client, so no handshake has happened.
-    expect(sessions.hellos).toHaveLength(0);
-
     first.close(1000, "expired application lease");
     expect(sessions.active.size).toBe(0);
 
@@ -2558,7 +2580,7 @@ export default function contribute(plugin: any) {
       }),
       isBinary: false,
     });
-    await sessions.waitForHellos(1);
+    await sessions.waitForHellos(2);
 
     expect(sessions.active.size).toBe(1);
     expect([...sessions.active][0]).not.toBe(first);
@@ -2574,7 +2596,7 @@ export default function contribute(plugin: any) {
     const sessions = createTrackedSessionHost();
     const runtime = createTestRuntime({ sessionHost: sessions.host });
     await runtime.startPlugin("stopping", directory);
-    expect(sessions.active.size).toBe(1);
+    expect(sessions.active.size).toBe(0);
 
     await runtime.stopPluginById("stopping");
 
@@ -2616,6 +2638,13 @@ export default function contribute(plugin: any) {
     });
     try {
       await runtime.startPlugin("stopping-redial", directory);
+      child.emitMessage({
+        type: "paseo_frame",
+        data: JSON.stringify({ type: "hello" }),
+        isBinary: false,
+      });
+      await sessions.waitForHellos(1);
+      await new Promise<void>((resolve) => setImmediate(resolve));
       const first = [...sessions.active][0] as PluginSessionSocket;
       first.close();
       child.emitMessage({
@@ -2629,7 +2658,7 @@ export default function contribute(plugin: any) {
       finishAttachment();
       await replacementClosed;
       expect(sessions.active.size).toBe(0);
-      expect(sessions.hellos).toEqual([]);
+      expect(sessions.hellos).toEqual([first]);
       expect(runtime.catalog()).toEqual([]);
       child.emitMessage({
         type: "paseo_frame",

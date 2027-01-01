@@ -611,7 +611,7 @@ export function createPluginWorker(options: {
       livenessHeartbeat: false,
     });
     paseo = createPaseoApi(daemonClient);
-    await daemonClient.connect();
+    // Provider discovery and usage probes do not consume a daemon session.
     settingsStore = message.settingsDirectory
       ? new PluginSettingsStore(message.settingsDirectory, (settingsId) =>
           send({ type: "settings.changed", settingsId }),
@@ -962,14 +962,60 @@ export function createPluginWorker(options: {
       rejectWhileStopping(message);
       return;
     }
-    if (handleToolMessage(message)) return;
+    // Route cancellation in arrival order as well. Transport frames must never wait on connect().
+    if (message.type === "paseo_frame" || message.type === "paseo_close") return;
     if (handleProviderQueryMessage(message)) return;
     if (message.type === "usage.fetch" || message.type === "usage.discover") {
       handleUsageRequest(message);
       return;
     }
     if (handleProviderConnectOrSend(message)) return;
-    if (message.type === "paseo_frame" || message.type === "paseo_close") return;
+    if (daemonClient && daemonClient.getConnectionState().status !== "connected") {
+      void daemonClient.connect().then(
+        () => {
+          if (stopping) return rejectWhileStopping(message);
+          return routeMessage(message);
+        },
+        (error) => {
+          if (message.type === "tunnel.open")
+            send({
+              type: "tunnel.closed",
+              exposureId: message.exposureId,
+              error: describeError(error),
+            });
+          else if ("requestId" in message && !message.type.endsWith(".cancel"))
+            send({ type: "error", requestId: message.requestId, error: describeError(error) });
+        },
+      );
+      return;
+    }
+    routeMessage(message);
+  }
+  function routeMessage(
+    message: Extract<
+      PluginProcessRequest,
+      {
+        type:
+          | "tool.call"
+          | "tool.cancel"
+          | "tools.detach"
+          | "invoke"
+          | "subscribe"
+          | "unsubscribe"
+          | "hook"
+          | "hook.cancel"
+          | "worktree.create"
+          | "worktree.remove"
+          | "worktree.restore"
+          | "worktree.cancel"
+          | "tunnel.open"
+          | "tunnel.status"
+          | "tunnel.status.cancel"
+          | "tunnel.close";
+      }
+    >,
+  ): void {
+    if (handleToolMessage(message)) return;
     if (isHookMessage(message)) {
       handleHookMessage(message);
       return;

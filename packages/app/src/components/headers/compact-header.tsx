@@ -15,6 +15,8 @@ import {
 } from "@/components/ui/icon-button-chrome";
 import {
   HEADER_INNER_HEIGHT,
+  BAR_HEIGHT,
+  useIsCompactFormFactor,
   compactHeaderInnerHeight,
   HEADER_TOP_PADDING_MOBILE,
 } from "@/constants/layout";
@@ -67,7 +69,8 @@ export function CompactHeader({
   const insets = useSafeAreaInsets();
   const { fontScale } = useViewportSnapshot();
   const inTopBand = useTopBand() !== null;
-  const usesTitlebarHeight = inTopBand || inDesktopTitlebar;
+  const wideTouch = !useIsCompactFormFactor() && HEADER_INNER_HEIGHT === BAR_HEIGHT.touch;
+  const usesTitlebarHeight = inTopBand || inDesktopTitlebar || wideTouch;
   const rootStyle = useMemo(
     () => [
       styles.root,

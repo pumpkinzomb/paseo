@@ -979,6 +979,7 @@ function SidebarSectionButton({
 }
 
 interface SidebarHostSectionButtonProps {
+  serverId?: string;
   itemId: HostSectionSlug;
   label: string;
   icon: ComponentType<{ size: number; color: string }>;
@@ -987,6 +988,7 @@ interface SidebarHostSectionButtonProps {
 }
 
 function SidebarHostSectionButton({
+  serverId,
   itemId,
   label,
   icon: IconComponent,
@@ -1016,7 +1018,7 @@ function SidebarHostSectionButton({
       accessibilityRole="button"
       accessibilityState={accessibilityState}
       onPress={handlePress}
-      testID={`settings-host-section-${itemId}`}
+      testID={`settings-host-section-${itemId}${serverId ? "-" + serverId : ""}`}
       style={itemStyle}
     >
       <IconComponent
@@ -1140,6 +1142,51 @@ function HostPicker({
 }
 
 /** A labelled group of sidebar rows. On compact layouts the rows sit together in one island. */
+function HostSettingsGroup({
+  picker,
+  host,
+  active,
+  selected,
+  onSelect,
+}: {
+  picker?: ReactNode;
+  host: HostProfile;
+  active: boolean;
+  selected: HostSectionSlug | null;
+  onSelect: (section: HostSectionSlug, id?: string) => void;
+}) {
+  const { t } = useTranslation();
+  const supportsMcpServer = useHostFeature(host.serverId, "mcpServer");
+  const choose = useCallback(
+    (section: HostSectionSlug) => onSelect(section, host.serverId),
+    [host.serverId, onSelect],
+  );
+  return (
+    <SidebarGroup>
+      {picker ?? (
+        <View style={sidebarStyles.hostHeading}>
+          <HostStatusIcon serverId={host.serverId} size="md" density backdrop="surfaceSidebar" />
+          <Text style={sidebarStyles.groupLabel} numberOfLines={1}>
+            {host.label}
+          </Text>
+        </View>
+      )}
+      {HOST_SECTION_ITEMS.filter(
+        (item) => item.id !== "plugins" && (item.id !== "mcp-server" || supportsMcpServer),
+      ).map((item) => (
+        <SidebarHostSectionButton
+          key={item.id}
+          serverId={active ? undefined : host.serverId}
+          itemId={item.id}
+          label={t(item.labelKey)}
+          icon={item.icon}
+          isSelected={selected === item.id}
+          onSelect={choose}
+        />
+      ))}
+    </SidebarGroup>
+  );
+}
 function SidebarGroup({ label, children }: { label?: string; children: ReactNode }) {
   const isCompact = useIsCompactFormFactor();
   return (
@@ -1172,10 +1219,10 @@ function SidebarGroup({ label, children }: { label?: string; children: ReactNode
 }
 
 interface SettingsSidebarProps {
+  onSelectHost: (id: string) => void;
   view: SettingsView;
   onSelectSection: (section: SettingsSectionSlug) => void;
-  onSelectHostSection: (section: HostSectionSlug) => void;
-  onSelectHost: (serverId: string) => void;
+  onSelectHostSection: (section: HostSectionSlug, serverId?: string) => void;
   onAddHost: () => void;
   onBackToWorkspace: () => void;
   activeHostServerId: string | null;
@@ -1183,10 +1230,10 @@ interface SettingsSidebarProps {
 }
 
 function SettingsSidebar({
+  onSelectHost,
   view,
   onSelectSection,
   onSelectHostSection,
-  onSelectHost,
   onAddHost,
   onBackToWorkspace,
   activeHostServerId,
@@ -1201,10 +1248,6 @@ function SettingsSidebar({
   const enableBuiltInDaemonOption = useEnableBuiltInDaemonOption();
   const isDesktopApp = isElectronRuntime();
   const hardwareKeyboardPresent = useHardwareKeyboardPresent();
-  const supportsMcpServer = useHostFeature(activeHostServerId, "mcpServer");
-  const hostItems = HOST_SECTION_ITEMS.filter(
-    (item) => item.id !== "mcp-server" || supportsMcpServer,
-  );
   const items = SIDEBAR_SECTION_ITEMS.filter((item) =>
     isSectionAvailable(item, isDesktopApp, hardwareKeyboardPresent),
   );
@@ -1240,6 +1283,19 @@ function SettingsSidebar({
   if (view.kind === "provider") selectedHostSection = "providers";
   if (view.kind === "plugin" || view.kind === "pluginListing") selectedHostSection = "plugins";
 
+  const picker = useMemo(
+    () => (
+      <HostPicker
+        activeServerId={activeHostServerId}
+        sortedHosts={sortedHosts}
+        onSelectHost={onSelectHost}
+        onAddHost={onAddHost}
+        enableBuiltInDaemonOption={enableBuiltInDaemonOption}
+        layout={layout}
+      />
+    ),
+    [activeHostServerId, sortedHosts, onSelectHost, onAddHost, enableBuiltInDaemonOption, layout],
+  );
   const sidebarBody = (
     <>
       <SidebarGroup label={t("settings.groups.app")}>
@@ -1253,29 +1309,31 @@ function SettingsSidebar({
             onSelect={onSelectSection}
           />
         ))}
-      </SidebarGroup>
-      {hasHosts ? (
-        <SidebarGroup label={t("settings.groups.host")}>
-          <HostPicker
-            activeServerId={activeHostServerId}
-            sortedHosts={sortedHosts}
-            onSelectHost={onSelectHost}
-            onAddHost={onAddHost}
-            enableBuiltInDaemonOption={enableBuiltInDaemonOption}
-            layout={layout}
+        {hasHosts ? (
+          <SidebarHostSectionButton
+            itemId="plugins"
+            label={t("settings.hostSections.plugins")}
+            icon={Blocks}
+            isSelected={selectedHostSection === "plugins"}
+            onSelect={onSelectHostSection}
           />
-          {hostItems.map((item) => (
-            <SidebarHostSectionButton
-              key={item.id}
-              itemId={item.id}
-              label={t(item.labelKey)}
-              icon={item.icon}
-              isSelected={selectedHostSection === item.id}
-              onSelect={onSelectHostSection}
-            />
-          ))}
-        </SidebarGroup>
-      ) : (
+        ) : null}
+      </SidebarGroup>
+      {sortedHosts.map((host) => (
+        <HostSettingsGroup
+          picker={
+            activeHostServerId === host.serverId && selectedHostSection !== "plugins"
+              ? picker
+              : undefined
+          }
+          key={host.serverId}
+          host={host}
+          active={activeHostServerId === host.serverId}
+          selected={activeHostServerId === host.serverId ? selectedHostSection : null}
+          onSelect={onSelectHostSection}
+        />
+      ))}
+      {!hasHosts ? (
         <SidebarGroup>
           <Pressable
             accessibilityRole="button"
@@ -1304,7 +1362,7 @@ function SettingsSidebar({
             </Pressable>
           ) : null}
         </SidebarGroup>
-      )}
+      ) : null}
     </>
   );
 
@@ -1440,6 +1498,13 @@ function SettingsDetailPane({
   content: React.ReactNode;
 }) {
   const isStandaloneAgentProfilesView = view.kind === "host" && view.section === "agent-profiles";
+  const titleIcon = useMemo(
+    () =>
+      view.kind === "host" && view.section !== "plugins" ? (
+        <HostStatusIcon serverId={view.serverId} size="md" density backdrop="surface1" />
+      ) : undefined,
+    [view],
+  );
   const pageTitle =
     !isCompactLayout &&
     (view.kind === "project" || view.kind === "provider" || view.kind === "clientHost")
@@ -1462,6 +1527,7 @@ function SettingsDetailPane({
           <PageLayout
             // A project or provider page draws its own title on desktop, naming the list it came from.
             title={pageTitle}
+            titleIcon={titleIcon}
             onBack={isCompactLayout ? onBack : undefined}
             actions={detailActions}
             width={detailWidth}
@@ -1626,19 +1692,15 @@ export default function SettingsScreen({ view, onContentLayout }: SettingsScreen
   );
 
   const handleSelectHostSection = useCallback(
-    (section: HostSectionSlug) => {
-      if (!activeHostServerId) {
+    (section: HostSectionSlug, serverId = activeHostServerId) => {
+      if (!serverId) {
         guardNavigation(handleAddHost);
         return;
       }
-      if (
-        view.kind === "host" &&
-        view.serverId === activeHostServerId &&
-        view.section === section
-      ) {
+      if (view.kind === "host" && view.serverId === serverId && view.section === section) {
         return;
       }
-      const target = buildSettingsHostSectionRoute(activeHostServerId, section);
+      const target = buildSettingsHostSectionRoute(serverId, section);
       guardNavigation(() => navigateRoute(target));
     },
     [activeHostServerId, guardNavigation, handleAddHost, navigateRoute, view],
@@ -1712,10 +1774,31 @@ export default function SettingsScreen({ view, onContentLayout }: SettingsScreen
     view.kind === "host" && view.section === "plugins" ? view.serverId : null;
   const devicesServerId = view.kind === "host" && view.section === "devices" ? view.serverId : null;
   const detailActions = useMemo(() => {
-    if (pluginGalleryServerId) return <PluginGalleryMenu serverId={pluginGalleryServerId} />;
+    if (pluginGalleryServerId)
+      return (
+        <View style={sidebarStyles.hostHeading}>
+          <HostPicker
+            activeServerId={pluginGalleryServerId}
+            sortedHosts={sortedHosts}
+            onSelectHost={handleSelectHost}
+            onAddHost={handleAddHost}
+            enableBuiltInDaemonOption={enableBuiltInDaemonOption}
+            layout={isCompactLayout ? "mobile" : "desktop"}
+          />
+          <PluginGalleryMenu serverId={pluginGalleryServerId} />
+        </View>
+      );
     if (devicesServerId) return <PairDeviceHeaderAction serverId={devicesServerId} />;
     return undefined;
-  }, [devicesServerId, pluginGalleryServerId]);
+  }, [
+    devicesServerId,
+    pluginGalleryServerId,
+    sortedHosts,
+    handleSelectHost,
+    handleAddHost,
+    enableBuiltInDaemonOption,
+    isCompactLayout,
+  ]);
   // The gallery and a plugin's page share one width, so opening a plugin keeps the page edges put.
   const detailWidth = pluginGalleryServerId || pluginPage ? "wide" : "default";
 
@@ -1843,8 +1926,8 @@ export default function SettingsScreen({ view, onContentLayout }: SettingsScreen
           <SettingsSidebar
             view={view}
             onSelectSection={handleSelectSection}
-            onSelectHostSection={handleSelectHostSection}
             onSelectHost={handleSelectHost}
+            onSelectHostSection={handleSelectHostSection}
             onAddHost={handleAddHost}
             onBackToWorkspace={handleBackToWorkspace}
             activeHostServerId={activeHostServerId}
@@ -1866,8 +1949,8 @@ export default function SettingsScreen({ view, onContentLayout }: SettingsScreen
             <SettingsSidebar
               view={view}
               onSelectSection={handleSelectSection}
-              onSelectHostSection={handleSelectHostSection}
               onSelectHost={handleSelectHost}
+              onSelectHostSection={handleSelectHostSection}
               onAddHost={handleAddHost}
               onBackToWorkspace={handleBackToWorkspace}
               activeHostServerId={activeHostServerId}
@@ -2013,6 +2096,7 @@ const sidebarStyles = StyleSheet.create((theme) => ({
   groupWide: {
     gap: theme.spacing[0.5],
   },
+  hostHeading: { flexDirection: "row", alignItems: "center", gap: 6 },
   groupLabel: {
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.normal,

@@ -64,6 +64,19 @@ function collapse(tail: StreamItem[], options: Partial<CollapseTurnsInput> = {})
 const ids = (items: StreamItem[]) => items.map((item) => item.id);
 
 describe("collapseTurns", () => {
+  it("keeps consecutive replies before and after folded work", () => {
+    const result = collapse([
+      user("u"),
+      reply("first"),
+      reply("second"),
+      shell("tool"),
+      reply("third"),
+      reply("fourth"),
+    ]);
+    expect(
+      ids(result.tail).filter((id) => ["first", "second", "third", "fourth"].includes(id)),
+    ).toEqual(["first", "second", "third", "fourth"]);
+  });
   it("keeps the answer above a trailing Send message action, even if another reply follows", () => {
     const send = shell("send");
     if (send.payload.source !== "agent") throw new Error("Expected agent tool");

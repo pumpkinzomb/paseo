@@ -5,7 +5,7 @@ import path from "node:path";
 import { test, expect } from "vitest";
 import { parseConnectionOfferFromUrl } from "@getpaseo/protocol/connection-offer";
 import { serializeRelayConnectionUri } from "@getpaseo/protocol/daemon-endpoints";
-import { resolveLocalPairingOffer } from "./pair.js";
+import { directPairingUri, resolveLocalPairingOffer } from "./pair.js";
 
 test("offline pairing requires relay consent and saves it in the selected home", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "paseo-offline-pair-"));
@@ -44,4 +44,26 @@ test("offline pairing requires relay consent and saves it in the selected home",
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("pairing selects an active LAN listener before Tailscale and skips local endpoints", () => {
+  const local = {
+    listen: "127.0.0.1:8080",
+    extraListeners: [
+      { state: "failed", address: "192.168.1.10:8080" },
+      { state: "listening", address: "[::1]:8080" },
+    ],
+  };
+  expect(directPairingUri(local)).toBeUndefined();
+  const tail = { ...local, tailscale: { state: "on", address: "100.64.1.2:8080" } };
+  expect(directPairingUri(tail)).toContain("100.64.1.2");
+  expect(
+    directPairingUri({
+      ...tail,
+      extraListeners: [
+        ...local.extraListeners,
+        { state: "listening", address: "192.168.0.10:8080" },
+      ],
+    }),
+  ).toContain("192.168.0.10");
 });

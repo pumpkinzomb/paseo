@@ -51,6 +51,6 @@ export function serviceRows(entries: Iterable<SidebarWorkspaceEntry>, scope: str
  */
 export function workspaceServiceLabelKey(summary: WorkspaceServiceSummary): string {
   return summary.health === "unhealthy"
-    ? "workspace.status.serviceUnhealthy"
-    : "workspace.status.serviceRunning";
+    ? "sidebar.workspace.status.serviceUnhealthy"
+    : "sidebar.workspace.status.serviceRunning";
 }
