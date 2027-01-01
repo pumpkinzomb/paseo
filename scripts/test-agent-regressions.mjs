@@ -10,6 +10,9 @@ import { fileURLToPath } from "node:url";
 // Keep explicit paths. Vitest accepts a partially missing filter list after a merge.
 const server = fileURLToPath(new URL("../packages/server/", import.meta.url));
 const tests = [
+  "agent/providers/codex-async-questions",
+  "agent/agent-storage",
+  "agent/agent-archive",
   "host-workload",
   "host-resources",
   "agent/agent-docker-path",
@@ -217,6 +220,7 @@ function runTests() {
       fileURLToPath(new URL("./managed-dependency-package.test.mjs", import.meta.url)),
       fileURLToPath(new URL("./regression-receipt.test.mjs", import.meta.url)),
       fileURLToPath(new URL("./queue-signed-maintenance.test.mjs", import.meta.url)),
+      fileURLToPath(new URL("./retire-expired-local-builds.test.mjs", import.meta.url)),
       ...(process.platform === "darwin"
         ? [
             fileURLToPath(
@@ -309,9 +313,10 @@ function runServerTests() {
         vitest,
         "run",
         "src/server/agent/agent-manager.test.ts",
+        "src/server/session.test.ts",
         "src/server/plugins/agent-tools.e2e.test.ts",
         "-t",
-        "automatic compaction|lead checkpoint is durable|eligible account after verified primary exhaustion|persisted automatic binding|live management automation|lead group archive|assistant lifecycle|queued MCP restart|group deletion leaves an already registering|turn scratch isolates|connected document tool publishes",
+        "remote session management needs host rights|queues behind a running turn, preserves title|automatic compaction|lead checkpoint is durable|eligible account after verified primary exhaustion|persisted automatic binding|live management automation|lead group archive|assistant lifecycle|queued MCP restart|group deletion leaves an already registering|turn scratch isolates|connected document tool publishes",
         "--passWithNoTests=false",
       ],
       { cwd: server, env, stdio: "inherit" },

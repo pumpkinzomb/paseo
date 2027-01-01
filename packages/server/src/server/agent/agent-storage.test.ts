@@ -551,6 +551,32 @@ describe("AgentStorage", () => {
     expect(updatedRecord?.lastStatus).toBe("running");
   });
 
+  test("provider close cannot restore a dismissed question after archival", async () => {
+    const id = "archived-async";
+    const item = {
+      type: "agentMessage",
+      id: "call_1",
+      delivery: "async",
+      questions: [{ title: "Create a branch?" }],
+    };
+    const persistence = {
+      provider: "codex",
+      sessionId: "test",
+      metadata: { asyncQuestions: [{ item }] },
+    };
+    await storage.applySnapshot(
+      createManagedAgent({ id, provider: "codex", lifecycle: "idle", persistence }),
+    );
+    const record = (await storage.get(id))!;
+    expect(record.persistence?.metadata?.asyncQuestions).toEqual([{ item }]);
+    await storage.upsert({ ...record, archivedAt: new Date().toISOString() });
+    await storage.applySnapshot(
+      createManagedAgent({ id, provider: "codex", lifecycle: "idle", persistence }),
+    );
+    expect((await storage.get(id))?.persistence?.metadata?.asyncQuestions).toEqual([
+      { item, resolution: "dismissed" },
+    ]);
+  });
   test("applySnapshot preserves archivedAt (soft-delete) status", async () => {
     const agentId = "agent-archived";
     await storage.applySnapshot(

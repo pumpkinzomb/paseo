@@ -1,3 +1,4 @@
+import { withArchivedQuestionsDismissed } from "./agent-archive.js";
 import { COMPACTION_KEY, CUSTOM_COMPACTION_KEY } from "./context-compaction-policy.js";
 import { registryRevision } from "../registry-revision.js";
 import type { RegistryIndex } from "../registry-index.js";
@@ -375,7 +376,8 @@ function mergeStoredAgentSnapshot(
   if (existing?.leadMessageReactions) record.leadMessageReactions = existing.leadMessageReactions;
   inheritLaunchUsage(existing, record);
   inheritRestartIntent(existing, record);
-  return record;
+  // Closing the live provider writes a final snapshot after the archive transaction.
+  return record.archivedAt ? withArchivedQuestionsDismissed(record) : record;
 }
 
 export interface AgentRecordChange {

@@ -21528,6 +21528,26 @@ test("assistant lifecycle archives only the promoted worker in a shared workspac
   expect((await f.storage.get(sibling.id))?.archivedAt).toBeFalsy();
 });
 
+test("lead group archive and delegated archive dismiss async followups only on explicit archive", async () => {
+  const f = await conversationLifecycleFixture();
+  for (const grouped of [true, false]) {
+    const agent = await f.create("shared");
+    agent.pendingPermissions.set("permission-old", {
+      id: "permission-old",
+      provider: "codex",
+      name: "request_user_input_async",
+      kind: "question",
+      title: "Question",
+      input: {},
+    });
+    await expect(
+      f.manager.validateAssistantConversationMutation([agent.id], "delete", true),
+    ).rejects.toThrow("pending approval");
+    if (grouped) await f.manager.archiveLeadGroup([agent.id], true);
+    else await f.manager.archiveIdleAgentForClient(agent.id, async () => true);
+    expect((await f.storage.get(agent.id))?.archivedAt).toBeTruthy();
+  }
+});
 test("lead group archive includes idle and closed descendants but keeps detached sessions and history", async () => {
   const f = await conversationLifecycleFixture();
   const parent = await f.create("shared"),

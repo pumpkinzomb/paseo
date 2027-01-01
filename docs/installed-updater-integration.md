@@ -93,9 +93,12 @@ maintenance journals. It never opens the staged application. If retention
 is deferred, retry just this command with the same tuple, not Apply.
 
 After scratch retirement the MacBook finalizer takes a separate retirement lease.
-It follows at most four released predecessor links, preserving the current build and active offline recovery files.
-It checks the exact notarized transport copy and up to four older candidates and
-versioned ZIPs, including three chances to retry busy files. Do not move old
+It preserves the current versioned ZIP and active recovery files. Once the
+installed app, running daemon, release journal and canonical ZIP match, it
+unregisters the signed staging app and removes only that private bundle.
+The installed app is registered again. Busy installers are retried without
+invoking Apply. Historical payloads are matched against the released chain
+even when a prior cleanup already removed the corresponding app. Do not move old
 Mac mini apps to Rollbacks. Remove verified transfer ZIPs and displaced apps
 after health checks, deferring any in-use app until its terminal worker exits. Check stderr for `Local release cleanup`
 counts, bytes and deferrals. Ordinary launch and reconnect never enumerate history.

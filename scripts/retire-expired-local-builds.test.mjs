@@ -160,3 +160,95 @@ test("retries an old busy archive even when all intervening app bundles are gone
   await assert.rejects(fs.access(zips[6]));
   await fs.access(zips[0]);
 });
+
+for (const name of ["candidate.app", "Neko Agent.app"]) {
+  test(
+    "retires only the completed installer " + name + " and keeps the next update possible",
+    async (t) => {
+      const { input, apps, zips } = await fixture(t);
+      const target = path.join(path.dirname(apps[0]), name);
+      if (target !== apps[0]) await fs.rename(apps[0], target);
+      const calls = [];
+      const options = {
+        ...input,
+        currentOnly: true,
+        beforeStageRemoval: async (file) => {
+          await fs.access(file);
+          calls.push(file);
+        },
+      };
+      assert.deepEqual(await retireExpiredLocalBuilds(options), {
+        removed: 1,
+        bytes: 4,
+        retained: [],
+      });
+      assert.deepEqual(calls, [target]);
+      await assert.rejects(fs.access(target));
+      await fs.access(zips[0]);
+      await fs.access(apps[1]);
+      assert.equal((await retireExpiredLocalBuilds(options)).removed, 0);
+      assert.equal((await retireExpiredLocalBuilds(input)).removed, 12);
+      await fs.access(zips[0]);
+    },
+  );
+}
+for (const fault of [
+  "busy",
+  "reopened",
+  "recovery",
+  "missing archive",
+  "changed installer",
+  "stale registration",
+  "lease lost",
+  "unreleased",
+]) {
+  test("preserves the current installer for " + fault, async (t) => {
+    const { input, apps, zips, entries } = await fixture(t);
+    let refreshed = false;
+    input.currentOnly = true;
+    input.beforeStageRemoval = async () => {
+      refreshed = true;
+      if (fault === "stale registration") throw Error("stale");
+    };
+    input.inUse = async () => fault === "busy" || (fault === "reopened" && refreshed);
+    if (fault === "lease lost")
+      input.authorize = async () => {
+        throw Error("lost");
+      };
+    if (fault === "recovery")
+      await fs.mkdir(path.join(input.root, "offline-rollbacks-v1", entries[0].token), {
+        recursive: true,
+      });
+    if (fault === "missing archive") await fs.unlink(zips[0]);
+    if (fault === "changed installer")
+      await fs.writeFile(path.join(apps[0], "Contents/Resources/app.asar"), "changed");
+    if (fault === "unreleased") input.digest = "wrong";
+    const result = await retireExpiredLocalBuilds(input);
+    assert.equal(result.removed, 0);
+    assert.equal(result.retained.length, 1);
+    await fs.access(apps[0]);
+  });
+}
+test("next publication retires a predecessor ZIP whose installer was already removed", async (t) => {
+  const { input, apps, zips, entries } = await fixture(t);
+  const current = entries[1];
+  const digest = input.record(
+    path.join(input.root, "maintenance-transactions-v1", current.token, "approved-plan.json"),
+  ).id.sha256;
+  const beforeStageRemoval = async () => {};
+  const first = await retireExpiredLocalBuilds({
+    ...input,
+    current,
+    digest,
+    beforeStageRemoval,
+    currentOnly: true,
+  });
+  assert.equal(first.removed, 1);
+  await assert.rejects(fs.access(apps[1]));
+  await fs.access(zips[1]);
+  const next = await retireExpiredLocalBuilds({ ...input, beforeStageRemoval });
+  assert.deepEqual(next.retained, []);
+  await assert.rejects(fs.access(apps[0]));
+  await assert.rejects(fs.access(zips[1]));
+  await fs.access(zips[0]);
+});

@@ -205,7 +205,12 @@ import {
   RewindAppliedError,
   RewindNotAppliedError,
 } from "./agent-sdk-types.js";
-import { buildArchivedAgentRecord, type ArchivedStoredAgentRecord } from "./agent-archive.js";
+import {
+  buildArchivedAgentRecord,
+  hasBlockingArchiveRequest,
+  withArchivedQuestionsDismissed,
+  type ArchivedStoredAgentRecord,
+} from "./agent-archive.js";
 import type { JsonValue, ProviderOptions, UploadedImage } from "@getpaseo/protocol/agent-types";
 import { toStoredAgentRecord } from "./agent-projections.js";
 import { sanitizeAgentMetrics, withModelMetric } from "./agent-metrics.js";
@@ -5233,7 +5238,7 @@ export class AgentManager {
     return hasApproval === awaitingApproval;
   }
 
-  private runtimeHasNoPendingWork(agent: LiveManagedAgent): boolean {
+  private runtimeHasNoPendingWork(agent: LiveManagedAgent, forArchive = false): boolean {
     return (
       !this.workerHandoffs.has(agent.id) &&
       (agent.lifecycle === "idle" || agent.lifecycle === "error") &&
@@ -5242,7 +5247,7 @@ export class AgentManager {
       !this.runs.hasRun(agent.id) &&
       !this.providerSwitchReservations.has(agent.id) &&
       !agent.pendingTurnClaim &&
-      agent.pendingPermissions.size === 0 &&
+      (forArchive ? !hasBlockingArchiveRequest(agent) : agent.pendingPermissions.size === 0) &&
       agent.inFlightPermissionResponses.size === 0 &&
       (this.collectingRuntimes.has(agent.id) || !this.lifecycleMutationTails.has(agent.id)) &&
       !this.foregroundMutationTails.has(agent.id) &&
@@ -5429,7 +5434,14 @@ export class AgentManager {
   ): Promise<{ archivedAt: string }> {
     return this.runLifecycleMutation(agentId, async () => {
       await assertAuthorized();
-      if (this.hasInFlightRun(agentId)) throw new Error("This session has active work");
+      const current = this.getAgent(agentId);
+      if (
+        this.hasInFlightRun(agentId) ||
+        current?.lifecycle === "initializing" ||
+        (current &&
+          (hasBlockingArchiveRequest(current) || this.listAgentBackgroundWork(agentId).length > 0))
+      )
+        throw new Error("This session has active work");
       return this.archiveAgentUnlocked(agentId, undefined, undefined, false);
     });
   }
@@ -7213,7 +7225,7 @@ export class AgentManager {
       await this.syncNativeArchiveState(record, "restore");
 
       nextRecord = {
-        ...record,
+        ...withArchivedQuestionsDismissed(record),
         ...(updates?.workspaceId ? { workspaceId: updates.workspaceId } : {}),
         ...(updates?.labels ? { labels: applyRecordPatch(record.labels, updates.labels) } : {}),
         archivedAt: null,
@@ -10554,12 +10566,16 @@ export class AgentManager {
       const agent = this.agents.get(id);
       if (
         agent?.session &&
-        (!this.runtimeHasNoPendingWork(agent) || this.backgroundWork.list(id).length > 0)
+        (!this.runtimeHasNoPendingWork(agent, action === "archive") ||
+          this.backgroundWork.list(id).length > 0)
       )
         throw new Error(
           "Conversation has running work or pending approval. Stop it before changing it.",
         );
-      if (agent?.session?.canStopRuntime && !(await agent.session.canStopRuntime()))
+      if (
+        agent?.session?.canStopRuntime &&
+        !(await agent.session.canStopRuntime({ forArchive: action === "archive" }))
+      )
         throw new Error("Conversation still owns background work. Stop it before changing it.");
     }
   }
@@ -11051,14 +11067,16 @@ export class AgentManager {
           // Work can begin on a later member while an earlier runtime is closing.
           if (
             this.backgroundWork.list(id).length > 0 ||
-            (agent.session.canStopRuntime && !(await agent.session.canStopRuntime()))
+            (agent.session.canStopRuntime &&
+              !(await agent.session.canStopRuntime({ forArchive: action === "archive" })))
           )
             throw new Error("Conversation still owns background work. Finish it before deleting.");
           if (
             !(await this.closeAgentRuntime(
               id,
               () =>
-                this.runtimeHasNoPendingWork(agent) && this.backgroundWork.list(id).length === 0,
+                this.runtimeHasNoPendingWork(agent, action === "archive") &&
+                this.backgroundWork.list(id).length === 0,
             ))
           )
             throw new Error("Conversation became busy. Please retry after it finishes.");
@@ -11247,7 +11265,7 @@ export class AgentManager {
             if (record) this.notifyAgentRemoved(record);
           } else if (record) {
             const nextRecord = {
-              ...record,
+              ...withArchivedQuestionsDismissed(record),
               archivedAt: action === "archive" ? new Date().toISOString() : null,
               updatedAt: this.nextStoredUpdatedAt(record),
             };

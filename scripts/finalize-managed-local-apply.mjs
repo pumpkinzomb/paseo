@@ -209,22 +209,27 @@ export function hasEnrollment(root, token) {
   return exists(path.join(root, verificationSpool, token, "owned-extract.json"));
 }
 
+// Resume only the final installer cleanup, even after the build checkout is gone.
+export async function cleanupPublishedInstaller(request) {
+  return withLocalReleaseProducer((producer) => finalizeUnderLease(request, producer, null));
+}
+
 async function finalizeUnderLease(request, producer, root) {
   const { token, digest, attemptId } = managedApplyBundle(request);
   if (process.platform !== "darwin") throw Error("Native macOS maintenance required");
   const home = await fs.realpath(os.userInfo().homedir);
   const deploymentRoot = path.join(home, ".paseo-installed");
   const installed = path.join(home, "Documents/Paseo/Neko Agent.app");
-  const attempt = path.join(root, ".lab/developer-id-attempts", attemptId);
-  const proof = path.join(attempt, "managed-release-proof.json");
-  const verificationRoot = path.join(attempt, ".paseo-installed");
+  const attempt = root && path.join(root, ".lab/developer-id-attempts", attemptId);
+  const proof = attempt && path.join(attempt, "managed-release-proof.json");
+  const verificationRoot = attempt && path.join(attempt, ".paseo-installed");
   const referenceFile = path.join(deploymentRoot, "version-references-v1", token + ".json");
   const legacyZip = path.join(deploymentRoot, "candidates", token, "candidate.zip");
   const savedFile = path.join(deploymentRoot, "completed-producer-records-v1", token + ".json");
   await producer.assertHeld();
   if (await producer.readActive()) throw Error("Another release producer is active");
   const approval = await smallRecord(path.join(deploymentRoot, "approved-update.json"));
-  const record = await smallRecord((await exists(proof)) ? proof : savedFile);
+  const record = await smallRecord(proof && (await exists(proof)) ? proof : savedFile);
   const prepared = record.value.proof ?? record.value;
   if (
     prepared.id !== attemptId ||
@@ -267,6 +272,33 @@ async function finalizeUnderLease(request, producer, root) {
       throw Error("Released installation authority changed");
     return true;
   };
+  const cleanup = async () =>
+    retireAfterPublication({
+      deploymentRoot,
+      token,
+      artifact,
+      approval,
+      sealed,
+      assertCurrent,
+      root,
+      attemptId,
+      digest,
+      installed,
+    });
+  if (!root) {
+    const receipt = (
+      await smallRecord(
+        path.join(deploymentRoot, "published-scratch-retirements-v1", token + ".json"),
+      )
+    ).value;
+    if (
+      receipt.kind !== "published-scratch-retirement" ||
+      !equal(receipt.artifact, artifact) ||
+      !equal(receipt.deploymentIdentity, sealed.deploymentIdentity)
+    )
+      throw Error("Missing finalized publication");
+    return cleanup();
+  }
   const scope = { deploymentRoot, operation: { kind: "publish", token } };
   const result = await withInstalledVersionArchiveLease(
     { ...scope, deploymentIdentity: sealed.deploymentIdentity, assertCurrent },
@@ -356,49 +388,12 @@ async function finalizeUnderLease(request, producer, root) {
     },
   );
   if (result.state !== "published-scratch-retired") return result;
-  const retirement = {
-    deploymentRoot,
-    operation: {
-      kind: "retire",
-      currentToken: token,
-      installedRevision: artifact.revision,
-      approvalDigest: approval.id.sha256,
-    },
-  };
   try {
-    const cleanup = await withInstalledVersionArchiveLease(
-      { ...retirement, deploymentIdentity: sealed.deploymentIdentity, assertCurrent },
-      (lease) =>
-        retireExpiredLocalBuilds({
-          root: deploymentRoot,
-          current: artifact,
-          producer: { source: root, attemptId },
-          digest,
-          record: smallRecord,
-          resolveArchive: (target) =>
-            resolveInstalledVersionArchive({
-              updaterRoot: deploymentRoot,
-              deploymentIdentity: sealed.deploymentIdentity,
-              expected: target,
-            }),
-          authorize: () => assertInstalledVersionArchiveLease(lease, retirement),
-          verifyApp: signed,
-          async measure(app) {
-            const { stdout } = await exec("/usr/bin/du", ["-sk", app], { timeout: 15000 });
-            return Number.parseInt(stdout, 10) * 1024;
-          },
-          async inUse(file) {
-            if (!file.endsWith(".zip")) return attemptInUse(file);
-            try {
-              await exec("/usr/sbin/lsof", ["-nP", "-t", "--", file], { timeout: 5000 });
-              return true;
-            } catch (error) {
-              return error.code !== 1 || Boolean(error.stdout || error.stderr);
-            }
-          },
-        }),
-    );
-    console.error("Local release cleanup", JSON.stringify(cleanup));
+    const summary = await cleanup();
+    console.error("Local release cleanup", JSON.stringify(summary));
+    if (summary.retained.some((item) => item.stage === "installer" && item.reason === "in use")) {
+      return { state: "retained-in-use" };
+    }
   } catch (error) {
     console.error("Local release cleanup deferred", error.message);
   }
@@ -409,22 +404,69 @@ async function finalizeUnderLease(request, producer, root) {
   } catch (error) {
     console.error("Renderer cleanup deferred", error.message);
   }
-  await refreshAfterCleanup(assertCurrent, installed, deploymentRoot, token);
   return result;
 }
 
-async function refreshAfterCleanup(assertCurrent, installed, deploymentRoot, token) {
-  // The login-session installer can still be registered when the queue reports success.
-  try {
-    await assertCurrent();
-    const warnings = await refreshInstalledRegistration(
-      installed,
-      path.join(deploymentRoot, "candidates", token, "Neko Agent.app"),
-    );
-    if (warnings.length) console.warn("Application registration", warnings);
-  } catch (error) {
-    console.warn("Application registration deferred", error.message);
-  }
+async function retireAfterPublication({
+  deploymentRoot,
+  token,
+  artifact,
+  approval,
+  sealed,
+  assertCurrent,
+  root,
+  attemptId,
+  digest,
+  installed,
+}) {
+  const retirement = {
+    deploymentRoot,
+    operation: {
+      kind: "retire",
+      currentToken: token,
+      installedRevision: artifact.revision,
+      approvalDigest: approval.id.sha256,
+    },
+  };
+  return withInstalledVersionArchiveLease(
+    { ...retirement, deploymentIdentity: sealed.deploymentIdentity, assertCurrent },
+    (lease) =>
+      retireExpiredLocalBuilds({
+        root: deploymentRoot,
+        current: artifact,
+        producer: root ? { source: root, attemptId } : undefined,
+        currentOnly: !root,
+        async beforeStageRemoval(app) {
+          await assertCurrent();
+          await signed(installed);
+          const warnings = await refreshInstalledRegistration(installed, app);
+          if (warnings.length) console.warn("Application registration", warnings);
+        },
+        digest,
+        record: smallRecord,
+        resolveArchive: (target) =>
+          resolveInstalledVersionArchive({
+            updaterRoot: deploymentRoot,
+            deploymentIdentity: sealed.deploymentIdentity,
+            expected: target,
+          }),
+        authorize: () => assertInstalledVersionArchiveLease(lease, retirement),
+        verifyApp: signed,
+        async measure(app) {
+          const { stdout } = await exec("/usr/bin/du", ["-sk", app], { timeout: 15000 });
+          return Number.parseInt(stdout, 10) * 1024;
+        },
+        async inUse(file) {
+          if (!file.endsWith(".zip")) return attemptInUse(file);
+          try {
+            await exec("/usr/sbin/lsof", ["-nP", "-t", "--", file], { timeout: 5000 });
+            return true;
+          } catch (error) {
+            return error.code !== 1 || Boolean(error.stdout || error.stderr);
+          }
+        },
+      }),
+  );
 }
 
 // Retrying publication is separate from Apply. No staged app is reopened.

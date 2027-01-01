@@ -26,6 +26,8 @@ async function setup(metadata?: Record<string, unknown>, rejectSteer = false) {
       if (rejectSteer) return { __jsonRpcError: { code: -32000, message: "Delivery failed" } };
       return { turnId: "native-turn" };
     },
+    "thread/loaded/list": () => ({ data: [] }),
+    "thread/backgroundTerminals/list": () => ({ data: [], nextCursor: null }),
     "thread/read": () => ({ thread: { id: "thread-1", turns: [] } }),
   });
   const session = new CodexAppServerAgentSession(
@@ -592,6 +594,20 @@ test("keeps a late async answer containing an enabled Codex skill token literal 
       }),
     );
     appServer.assertNoErrors();
+  } finally {
+    await session.close();
+  }
+});
+
+test("only an explicit archive can close an idle runtime with an optional question", async () => {
+  const { session, ask, finish } = await setup();
+  try {
+    await ask();
+    expect(await session.canStopRuntime({ forArchive: true })).toBe(false);
+    await finish();
+    expect(await session.canStopRuntime()).toBe(false);
+    expect(await session.canStopRuntime({ forArchive: true })).toBe(true);
+    expect(session.getPendingPermissions()).toHaveLength(1);
   } finally {
     await session.close();
   }

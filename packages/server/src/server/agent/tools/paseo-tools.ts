@@ -1,3 +1,4 @@
+import { hasBlockingArchiveRequest } from "../agent-archive.js";
 import { workspaceCommandInput, normalizeCommandInput } from "./workspace-command-input.js";
 import { readWorkspaceJob, startWorkspaceJob } from "./workspace-jobs.js";
 import { workspaceLimits } from "@getpaseo/protocol/workspace-limits";
@@ -7573,7 +7574,7 @@ function createToolCatalog(
     {
       title: "Archive agent",
       description:
-        "Archive one idle session without deleting its history. Leads and the active coordinator can archive unrelated leads and workers across projects and connected hosts without a reporting link. Never archive the coordinator. A bound agent can archive its own inactive worker across local projects, including nested background helpers after their parent is archived. Other workers require the same project or project delegation (use the full agent ID and serverId for remote). Never use this to stop work.",
+        "Archive one idle session without deleting its history. This dismisses unanswered optional Codex async questions without submitting an answer or starting another turn. Leads and the active coordinator can archive unrelated leads and workers across projects and connected hosts without a reporting link. Never archive the coordinator. A bound agent can archive its own inactive worker across local projects, including nested background helpers after their parent is archived. Other workers require the same project or project delegation (use the full agent ID and serverId for remote). Never use this to stop work.",
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
         serverId: z
@@ -7624,7 +7625,7 @@ function createToolCatalog(
               (!manager && managementRecord(live)) ||
               live.lifecycle === "running" ||
               live.lifecycle === "initializing" ||
-              live.pendingPermissions.size)
+              hasBlockingArchiveRequest(live))
           )
             throw new PaseoToolInputError("The session changed or still has active work.");
         });

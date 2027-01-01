@@ -153,3 +153,14 @@ export class CodexAsyncQuestions {
     return Array.from(this.records.values());
   }
 }
+
+// A soft archive ends outstanding optional questions without submitting answers.
+// Preserve unknown fields and previously answered questions on provider resume.
+export function dismissArchivedQuestions(saved: unknown[]) {
+  return saved.map((raw) => {
+    const record = RecordSchema.safeParse(raw);
+    return record.success && record.data.resolution === undefined
+      ? { ...(raw as Record<string, unknown>), resolution: "dismissed" }
+      : raw;
+  });
+}

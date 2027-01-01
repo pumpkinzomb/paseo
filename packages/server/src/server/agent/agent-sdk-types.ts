@@ -1052,7 +1052,7 @@ export interface AgentSession {
   /** True only when releasing this runtime loses no background work or pending replies.
    * An optional additional veto: missing methods use daemon baseline eligibility;
    * implemented checks that reject or return false keep the runtime resident. */
-  canStopRuntime?(): Promise<boolean>;
+  canStopRuntime?(options?: { forArchive?: boolean }): Promise<boolean>;
   setCompactionThreshold?(value: number | undefined): void;
   runManagedCompaction?(): Promise<void>;
   canRunAutomaticCompaction?(): Promise<boolean>;

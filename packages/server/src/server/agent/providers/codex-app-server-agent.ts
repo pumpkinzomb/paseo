@@ -7175,7 +7175,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     return this.background.stopItem(id);
   }
 
-  async canStopRuntime(): Promise<boolean> {
+  async canStopRuntime(options?: { forArchive?: boolean }): Promise<boolean> {
     // A history session released its app-server once it read the thread, so nothing runs.
     if (this.connectionState === "history-ready") return true;
     if (
@@ -7186,7 +7186,8 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.currentTurnId ||
       this.pendingForegroundStart ||
       this.pendingPermissionHandlers.size ||
-      this.getPendingPermissions().length ||
+      this.pendingPermissions.size ||
+      (!options?.forArchive && this.asyncQuestions.pending().length > 0) ||
       this.pendingSubAgentNotificationsByThreadId.size
     )
       return false;

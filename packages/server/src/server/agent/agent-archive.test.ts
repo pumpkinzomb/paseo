@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 
-import { buildArchivedAgentRecord } from "./agent-archive.js";
+import { CodexAsyncQuestions } from "./providers/codex/async-questions.js";
+import { buildArchivedAgentRecord, hasBlockingArchiveRequest } from "./agent-archive.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
 
 const BASE_RECORD: StoredAgentRecord = {
@@ -73,4 +74,36 @@ test("keeps a later updatedAt when the archive time is earlier", () => {
 
   expect(archived.archivedAt).toBe("2025-01-03T00:00:00.000Z");
   expect(archived.updatedAt).toBe("2025-01-04T00:00:00.000Z");
+});
+
+const question = {
+  type: "agentMessage",
+  id: "call_old",
+  delivery: "async",
+  questions: [{ title: "Create a branch?" }],
+};
+test("soft archive dismisses optional questions on resume without answering or mutating history", () => {
+  const saved = [{ item: question }, { item: { ...question, id: "answered" }, resolution: ["no"] }];
+  const persistence = {
+    provider: "codex",
+    sessionId: "thread",
+    metadata: { asyncQuestions: saved, model: "astra" },
+  };
+  const archived = buildArchivedAgentRecord({ ...BASE_RECORD, persistence }, ARCHIVE);
+  expect(archived.persistence?.metadata).toEqual({
+    model: "astra",
+    asyncQuestions: [{ item: question, resolution: "dismissed" }, saved[1]],
+  });
+  expect(new CodexAsyncQuestions(archived.persistence?.metadata?.asyncQuestions).pending()).toEqual(
+    [],
+  );
+  expect(new CodexAsyncQuestions(saved).pending()).toHaveLength(1);
+});
+test("only Codex async followups are nonblocking for explicit archive", () => {
+  const request = new CodexAsyncQuestions([{ item: question }]).pending()[0]!;
+  const pendingPermissions = new Map([[request.id, request]]);
+  expect(hasBlockingArchiveRequest({ provider: "codex", pendingPermissions })).toBe(false);
+  expect(hasBlockingArchiveRequest({ provider: "claude", pendingPermissions })).toBe(true);
+  pendingPermissions.set("sync", { ...request, name: "request_user_input" });
+  expect(hasBlockingArchiveRequest({ provider: "codex", pendingPermissions })).toBe(true);
 });

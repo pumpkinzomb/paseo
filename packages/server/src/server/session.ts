@@ -1,3 +1,4 @@
+import { hasBlockingArchiveRequest } from "./agent/agent-archive.js";
 import { memoryGenerator } from "./agent/memory-provider.js";
 import { paseoCheckpointCeiling, COMPACTION_KEY } from "./agent/context-compaction-policy.js";
 import { managementRecord, sessionRole } from "./agent/session-role.js";
@@ -10166,7 +10167,7 @@ export class Session {
       (!management && managementRecord(target)) ||
       live?.lifecycle === "running" ||
       live?.lifecycle === "initializing" ||
-      live?.pendingPermissions.size
+      (live && hasBlockingArchiveRequest(live))
     ) {
       throw new Error("Only an inactive managed worker can be archived.");
     }

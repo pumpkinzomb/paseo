@@ -1004,6 +1004,7 @@ describe("session authorization permissions", () => {
   test("remote session management needs host rights but no reporting link or worker grant", async () => {
     const target = {
       id: "peer",
+      provider: "codex",
       workspaceId: "elsewhere",
       labels: { "paseo.role": "assistant" } as Record<string, string>,
       pendingPermissions: new Map(),
@@ -1042,12 +1043,23 @@ describe("session authorization permissions", () => {
     expect(archive).not.toHaveBeenCalled();
     await send(true);
     expect(archive).toHaveBeenCalledExactlyOnceWith("peer");
+    target.pendingPermissions.set("async", {
+      provider: "codex",
+      kind: "question",
+      name: "request_user_input_async",
+    });
+    await send(true);
+    expect(archive).toHaveBeenCalledTimes(2);
+    target.pendingPermissions.set("tool", { provider: "codex", kind: "tool", name: "shell" });
+    await send(true);
+    expect(archive).toHaveBeenCalledTimes(2);
+    target.pendingPermissions.delete("tool");
     target.lifecycle = "running";
     await send(true);
     target.lifecycle = "idle";
     target.labels["neko.coordinator"] = "true";
     await send(true);
-    expect(archive).toHaveBeenCalledTimes(1);
+    expect(archive).toHaveBeenCalledTimes(2);
   });
 
   test("only the authenticated owner source can link independent project leads", async () => {
@@ -7335,13 +7347,15 @@ describe("non-agent activeTurnBehavior queue in Session", () => {
         },
       });
       expect(dispatched).toEqual([]);
-      expect(setTitles).toEqual([["agent-1", "Approve decision D4"]]);
+      // Recipient preparation is deferred until dispatch.
+      expect(setTitles).toEqual([]);
 
       // Finish the active turn so the queued non-agent message dispatches.
       running = false;
       for (const listener of listeners) listener("agent-1");
       await expect.poll(() => dispatched.length).toBe(1);
 
+      expect(setTitles).toEqual([["agent-1", "Approve decision D4"]]);
       expect(dispatched[0]).toEqual({
         prompt: [
           { type: "text", text: "Approve decision D4" },

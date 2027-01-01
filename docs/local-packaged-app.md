@@ -153,7 +153,7 @@ Build prerequisites after the owner prepares the personal team:
    archives, extracted bundles, packaging caches and checkout dependencies.
    Remove generated copies only when no active process or updater reference
    uses them. Do not remove project files, session history, the installed app
-   or the current candidate. Record actual free space after cleanup; directory
+   or an in-flight installer. Only the post-publication retirement lease may remove the released installer after live verification. Record actual free space after cleanup; directory
    sizes alone do not measure reclaimed blocks.
 
    Enrollment is a separate exact-scope action: it checks the prepared

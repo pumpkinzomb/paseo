@@ -45,6 +45,8 @@ export async function retireExpiredLocalBuilds({
   inUse,
   measure,
   producer,
+  beforeStageRemoval,
+  currentOnly = false,
 }) {
   const summary = { removed: 0, bytes: 0, retained: [] };
   const seen = new Set();
@@ -164,6 +166,7 @@ export async function retireExpiredLocalBuilds({
   }
   async function retire(link) {
     const { entry } = link;
+    const isCurrent = entry.token === current.token;
     const slot = path.join(root, "candidates", entry.token);
     const apps = names.map((name) => path.join(slot, name));
     const present = await Promise.all(apps.map(stat));
@@ -171,7 +174,7 @@ export async function retireExpiredLocalBuilds({
     const app = apps[present[0] ? 0 : 1];
     const zip = path.join(root, installedVersionArchivePath(entry));
     const appStat = await stat(app),
-      zipStat = await stat(zip);
+      zipStat = isCurrent ? null : await stat(zip);
     if (!appStat && !zipStat) return;
     const recovery = path.join(root, "offline-rollbacks-v1", entry.token);
     if (await stat(recovery)) {
@@ -185,6 +188,10 @@ export async function retireExpiredLocalBuilds({
       summary.retained.push({ stage, reason: "in use" });
       return;
     }
+    if (isCurrent) {
+      // Registration must be refreshed while the exact staged path still exists.
+      await beforeStageRemoval(app);
+    }
     await authorize();
     for (const check of proofs) await check();
     if (await stat(recovery)) throw Error("rollback appeared");
@@ -194,6 +201,7 @@ export async function retireExpiredLocalBuilds({
     }
 
     if (appStat) {
+      if (isCurrent && (await inUse(app))) throw Error("in use");
       await unchanged(app, appStat);
       await fs.rm(app, { recursive: true });
       summary.removed++;
@@ -217,6 +225,15 @@ export async function retireExpiredLocalBuilds({
       await live.assertReferenceUnchanged();
       await unchanged(liveFile, liveStat);
     });
+    if (beforeStageRemoval) {
+      stage = "installer";
+      try {
+        await retire(link);
+      } catch (error) {
+        summary.retained.push({ stage, reason: error.code ?? error.message });
+      }
+    }
+    if (currentOnly) return summary;
     if (producer) {
       const { source, attemptId } = producer;
       if (path.basename(source) !== "source" || !/^attempt-[A-Za-z0-9]{6}$/.test(attemptId))

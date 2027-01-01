@@ -1,4 +1,37 @@
+import { dismissArchivedQuestions } from "./providers/codex/async-questions.js";
+import type { AgentPermissionRequest } from "./agent-sdk-types.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
+
+// Only explicit conversation archiving can dismiss optional follow-ups.
+// Run, role, workspace deletion and ordinary permission checks are separate.
+export function hasBlockingArchiveRequest(agent: {
+  provider: string;
+  pendingPermissions: ReadonlyMap<string, AgentPermissionRequest>;
+}) {
+  for (const request of agent.pendingPermissions.values()) {
+    if (
+      agent.provider !== "codex" ||
+      request.provider !== "codex" ||
+      request.kind !== "question" ||
+      request.name !== "request_user_input_async"
+    )
+      return true;
+  }
+  return false;
+}
+
+export function withArchivedQuestionsDismissed(record: StoredAgentRecord): StoredAgentRecord {
+  const handle = record.persistence;
+  const questions = handle?.metadata?.asyncQuestions;
+  if (handle?.provider !== "codex" || !Array.isArray(questions) || !questions.length) return record;
+  return {
+    ...record,
+    persistence: {
+      ...handle,
+      metadata: { ...handle.metadata, asyncQuestions: dismissArchivedQuestions(questions) },
+    },
+  };
+}
 
 export type ArchivedStoredAgentRecord = StoredAgentRecord & { archivedAt: string };
 
@@ -18,7 +51,7 @@ export function buildArchivedAgentRecord(
     new Set([...(record.archivedQueueIds ?? []), ...(options.archivedQueueIds ?? [])]),
   );
   return {
-    ...record,
+    ...withArchivedQuestionsDismissed(record),
     archivedAt: options.archivedAt,
     ...(archivedQueueIds.length ? { archivedQueueIds } : {}),
     updatedAt: latestTimestamp(record.updatedAt, options.updatedAt),
