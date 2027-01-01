@@ -3,7 +3,11 @@ import type { RefObject } from "react";
 import type { SharedValue } from "react-native-reanimated";
 import type { ImageAttachment } from "@/composer/types";
 import { getDesktopHost } from "@/desktop/host";
-import { persistAttachmentFromBlob, persistAttachmentFromFileUri } from "@/attachments/service";
+import {
+  holdSavedAttachments,
+  persistAttachmentFromBlob,
+  persistAttachmentFromFileUri,
+} from "@/attachments/service";
 import {
   isRasterImageFile,
   isRasterImagePath,
@@ -278,11 +282,13 @@ export function useDropListeners({
         if (!onFiles || imageFiles.length === 0) return;
 
         try {
-          const attachments = await Promise.all(imageFiles.map(fileToImageAttachment));
-          // No post-persist busy re-check: a mixed drop's own generic upload flips the busy flag,
-          // and re-checking would discard the image from the same drop. The guard at drop start
-          // already rejects drops that begin while busy.
-          onFiles(attachments);
+          await holdSavedAttachments(async () => {
+            const attachments = await Promise.all(imageFiles.map(fileToImageAttachment));
+            // No post-persist busy re-check: a mixed drop's own generic upload flips the busy flag,
+            // and re-checking would discard the image from the same drop. The guard at drop start
+            // already rejects drops that begin while busy.
+            onFiles(attachments);
+          });
         } catch (error) {
           console.error("[useDropListeners] Failed to process dropped files:", error);
         }

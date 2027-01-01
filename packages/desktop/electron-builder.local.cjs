@@ -46,6 +46,8 @@ module.exports = {
       CFBundleName: identity.displayName,
       NekoProductName: identity.displayName,
       CFBundleDevelopmentRegion: "en",
+      NSAppleEventsUsageDescription:
+        "Neko Agent asks to control other apps on this Mac to perform tasks you request.",
       NSCalendarsFullAccessUsageDescription:
         "Neko Agent reads selected calendars for briefings and reminders. You can also create, edit, and delete events in these calendars.",
       NSCalendarsUsageDescription:

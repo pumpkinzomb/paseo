@@ -46,6 +46,9 @@ export class AgentModeUnavailableError extends Error {}
 
 /** The provider took a queued prompt and then refused to start a turn with it. */
 export class AgentTurnStartRejectedError extends Error {}
+export class AgentTurnStartTimeoutError extends Error {
+  override name = "AbortError";
+}
 
 export interface StartAgentRunOptions {
   idleOnly?: boolean;
@@ -531,7 +534,7 @@ export async function waitForAgentRunStartWithTimeout(
   const startTimeout = setTimeout(
     () =>
       startAbort.abort(
-        new Error(
+        new AgentTurnStartTimeoutError(
           `${provider} run did not start within ${AGENT_RUN_START_TIMEOUT_MS / 1000} seconds (phase: run start)`,
         ),
       ),
@@ -541,7 +544,12 @@ export async function waitForAgentRunStartWithTimeout(
   const abortSignal = signal ? AbortSignal.any([startAbort.signal, signal]) : startAbort.signal;
   let onAbort: (() => void) | null = null;
   const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => reject(createStartAbortError(abortSignal.reason));
+    onAbort = () =>
+      reject(
+        startAbort.signal.aborted
+          ? startAbort.signal.reason
+          : createStartAbortError(abortSignal.reason),
+      );
     if (abortSignal.aborted) onAbort();
     else abortSignal.addEventListener("abort", onAbort, { once: true });
   });
@@ -700,15 +708,8 @@ export async function sendPreparedPromptToAgent(
   if (params.idleOnly && params.agentManager.hasInFlightRun(params.agentId)) {
     throw new AgentTurnBusyError(`Agent ${params.agentId} is running`);
   }
-  if (params.sessionMode) {
-    try {
-      await params.agentManager.setAgentMode(params.agentId, params.sessionMode);
-    } catch (error) {
-      // The provider refused the mode. If the session does not list it, no retry can succeed.
-      params.agentManager.assertModeAvailable(params.agentId, params.sessionMode);
-      throw error;
-    }
-  }
+  if (params.sessionMode !== undefined)
+    await params.agentManager.setAgentMode(params.agentId, params.sessionMode);
 
   await params.beforeDispatch?.();
   if (!params.idleOnly && params.admit?.() === false) {

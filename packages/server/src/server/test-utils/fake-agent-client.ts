@@ -109,6 +109,7 @@ interface Deferred<T> {
 interface FakeAgentSessionOptions {
   providerName: string;
   config: AgentSessionConfig;
+  capabilities?: Partial<AgentCapabilityFlags>;
   supportsMcpServers?: boolean;
   sessionId?: string;
   memoryMarker?: string | null;
@@ -138,6 +139,7 @@ export interface TestAgentClientOptions {
   steerActiveTurn?: AgentSession["steerActiveTurn"];
   onInterrupt?: () => void;
   beforeSetMode?: (modeId: string) => Promise<void>;
+  capabilities?: Partial<AgentCapabilityFlags>;
   supportsMcpServers?: boolean;
   historyEvents?: readonly AgentStreamEvent[];
   additionalModes?: Partial<Record<string, AgentMode[]>>;
@@ -398,6 +400,10 @@ function buildLargeTimelineItem(input: {
 }
 
 class FakeAgentSession implements AgentSession {
+  async revertConversation() {
+    if (!this.capabilities.supportsRewindConversation) throw new Error("Unsupported rewind");
+    return { kind: "at_target" as const };
+  }
   readonly capabilities: AgentCapabilityFlags;
   readonly id: string;
   private readonly providerName: string;
@@ -424,6 +430,7 @@ class FakeAgentSession implements AgentSession {
   constructor(options: FakeAgentSessionOptions) {
     this.capabilities = {
       ...TEST_CAPABILITIES,
+      ...options.capabilities,
       supportsMcpServers: options.supportsMcpServers === true,
     };
     this.providerName = options.providerName;
@@ -1368,6 +1375,7 @@ class FakeAgentClient implements AgentClient {
   ) {
     this.capabilities = {
       ...TEST_CAPABILITIES,
+      ...options.capabilities,
       supportsMcpServers: options.supportsMcpServers === true,
     };
   }
@@ -1379,6 +1387,7 @@ class FakeAgentClient implements AgentClient {
     await this.options.beforeCreateSession?.(config);
     return new FakeAgentSession({
       providerName: this.provider,
+      capabilities: this.options.capabilities,
       config: { ...config },
       supportsMcpServers: this.options.supportsMcpServers,
       closeSession: this.options.closeSession,
@@ -1408,6 +1417,7 @@ class FakeAgentClient implements AgentClient {
       null;
     return new FakeAgentSession({
       providerName: this.provider,
+      capabilities: this.options.capabilities,
       config: cfg,
       supportsMcpServers: this.options.supportsMcpServers,
       sessionId: handle.sessionId,

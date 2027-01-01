@@ -1,3 +1,4 @@
+import { holdSavedAttachments } from "@/attachments/service";
 import {
   supportsConfigurableComposerSendKeys,
   useHardwareKeyboardPresent,
@@ -579,27 +580,29 @@ function useComposerPaste(args: ComposerPasteArgs): (paste: PromptPaste) => stri
 
       const generation = pasteGenerationRef.current;
       const operation = beginImagePaste?.();
-      void readImagePasteWithDesktopFallback(imageFiles, readDesktopImage)
-        .then((files) => {
-          if (operation?.signal.aborted || generation !== pasteGenerationRef.current) return [];
-          if (!files.length && paste.advertisedImage) onPasteError("Could not read pasted image.");
-          return filesToImageAttachments(files);
-        })
-        .then((pastedAttachments) => {
-          if (
-            operation?.signal.aborted ||
-            generation !== pasteGenerationRef.current ||
-            pastedAttachments.length === 0
-          )
+      void holdSavedAttachments(() =>
+        readImagePasteWithDesktopFallback(imageFiles, readDesktopImage)
+          .then((files) => {
+            if (operation?.signal.aborted || generation !== pasteGenerationRef.current) return [];
+            if (!files.length && paste.advertisedImage)
+              onPasteError("Could not read pasted image.");
+            return filesToImageAttachments(files);
+          })
+          .then((pastedAttachments) => {
+            if (
+              operation?.signal.aborted ||
+              generation !== pasteGenerationRef.current ||
+              pastedAttachments.length === 0
+            )
+              return;
+            onAddImages(pastedAttachments);
             return;
-          onAddImages(pastedAttachments);
-          return;
-        })
-        .catch((error) => {
-          if (!operation?.signal.aborted && generation === pasteGenerationRef.current)
-            onPasteError(String(error));
-        })
-        .finally(() => operation?.finish());
+          })
+          .catch((error) => {
+            if (!operation?.signal.aborted && generation === pasteGenerationRef.current)
+              onPasteError(String(error));
+          }),
+      ).finally(() => operation?.finish());
       // Content copied with both text and an image keeps both. Other files handed to the
       // composer consume the paste, so their text stays out of the draft.
       return didPasteFiles ? null : paste.text || null;

@@ -268,6 +268,12 @@ defer { store.removePersistentDomain(forName:id) }
 let pin = String(repeating:"a",count:64)
 let req=["id":id,"pin":pin,"until":"160","pid":String(getpid())]
 store.set(req,forKey:captureKey)
+var prompts = 0
+let ask = { prompts += 1; return false }
+precondition(!requestScreenOnce(store,preflight:{false},prompt:ask))
+precondition(!requestScreenOnce(UserDefaults(suiteName:id)!,preflight:{false},prompt:ask))
+precondition(requestScreenOnce(store,preflight:{true},prompt:ask))
+precondition(prompts == 1)
 precondition(!liveCapture(store,id:id,now:100))
 store.set(pin,forKey:desktopKey)
 precondition(liveCapture(store,id:id,now:100))
@@ -360,7 +366,16 @@ it.skipIf(process.platform !== "darwin")(
       const executable = join(folder, "preview");
       writeFileSync(
         input,
-        template.replace("// COMPONENT", () => identity + component),
+        template.replace(
+          "// COMPONENT",
+          () =>
+            identity +
+            source.slice(
+              source.indexOf("let screenAskedKey ="),
+              source.indexOf("func liveCapture("),
+            ) +
+            component,
+        ),
       );
       execFileSync("swiftc", [input, "-o", executable], { timeout: 45000 });
       expect(

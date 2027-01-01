@@ -2,6 +2,9 @@ import AppKit
 import SwiftUI
 import ScreenCaptureKit
 let productName = "Neko Agent"
+let suite = UUID().uuidString
+let prefs = UserDefaults(suiteName:suite)!
+defer { prefs.removePersistentDomain(forName:suite) }
 // COMPONENT
 
 let application = NSApplication.shared

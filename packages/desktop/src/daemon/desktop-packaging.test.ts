@@ -250,6 +250,7 @@ describe("desktop packaging", () => {
     expect(signer).toContain("native/entitlements.mac.calendar.plist");
     expect(config).toContain("NSCalendarsFullAccessUsageDescription");
     expect(appEntitlements).toEqual([
+      "com.apple.security.automation.apple-events",
       "com.apple.security.cs.allow-jit",
       "com.apple.security.device.audio-input",
       "com.apple.security.personal-information.calendars",

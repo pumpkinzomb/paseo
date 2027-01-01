@@ -8,6 +8,7 @@ import {
   AgentTimelineItemPayloadSchema,
   ForgeWebSchema,
   WorkspaceGitHubRuntimePayloadSchema,
+  WorkspaceScriptPayloadSchema,
 } from "@getpaseo/protocol/messages";
 import { AgentProviderSchema } from "@getpaseo/protocol/provider-manifest";
 import type { PluginTimelineData } from "@getpaseo/plugin";
@@ -316,20 +317,6 @@ const StoredAgentSchema = z.strictObject({
   lastActivityAt: IsoDateSchema,
 });
 
-const WorkspaceScriptSchema = z.strictObject({
-  scriptName: z.string(),
-  type: z.enum(["script", "service"]),
-  hostname: z.string(),
-  port: z.number().int().positive().nullable(),
-  localProxyUrl: z.string().nullable().optional(),
-  publicProxyUrl: z.string().nullable().optional(),
-  proxyUrl: z.string().nullable(),
-  lifecycle: z.enum(["running", "stopped"]),
-  health: z.enum(["healthy", "unhealthy"]).nullable(),
-  exitCode: z.number().nullable(),
-  terminalId: z.string().nullable(),
-});
-
 const WorkspaceGitRuntimeSchema = z
   .strictObject({
     currentBranch: z.string().nullable().optional(),
@@ -382,7 +369,7 @@ const StoredWorkspaceSchema = z.strictObject({
   activityAt: z.null(),
   archivingAt: z.string().nullable(),
   diffStat: z.strictObject({ additions: z.number(), deletions: z.number() }).nullable(),
-  scripts: z.array(WorkspaceScriptSchema),
+  scripts: z.array(WorkspaceScriptPayloadSchema),
   gitRuntime: WorkspaceGitRuntimeSchema,
   githubRuntime: WorkspaceGitHubRuntimePayloadSchema,
   forge: z.string().optional(),

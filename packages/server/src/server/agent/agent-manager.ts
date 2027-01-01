@@ -397,15 +397,29 @@ function toSerializableAgentConfig(config: AgentSessionConfig): SerializableAgen
 }
 
 /** The session lists the modes it accepts. A mode it does not list can never succeed. */
-function assertModeListed(
-  agent: Pick<ManagedAgent, "provider" | "availableModes">,
-  modeId: string,
-): void {
-  if (agent.availableModes.length === 0) return;
+function nextAgentUpdatedAt(previousMs: number) {
+  const now = Date.now();
+  return new Date(previousMs >= now ? previousMs + 1 : now);
+}
+function assertModeListed(params: {
+  agent: Pick<ManagedAgent, "provider" | "availableModes" | "availableModesLoaded">;
+  modeId: string;
+  cause?: unknown;
+}): void {
+  const { agent, modeId, cause } = params;
+  if (!agent.availableModesLoaded) return;
+  if (agent.availableModes.length === 0) {
+    const message =
+      cause instanceof Error && cause.message
+        ? cause.message
+        : `${agent.provider} does not expose selectable modes`;
+    throw new AgentModeUnavailableError(message, cause !== undefined ? { cause } : undefined);
+  }
   if (agent.availableModes.some((mode) => mode.id === modeId)) return;
   const valid = agent.availableModes.map((mode) => mode.id).join(", ");
   throw new AgentModeUnavailableError(
     `Invalid mode "${modeId}" for ${agent.provider}. Valid modes are: ${valid}`,
+    cause !== undefined ? { cause } : undefined,
   );
 }
 
@@ -1065,6 +1079,7 @@ interface ManagedAgentBase {
   runtimeInfo?: AgentRuntimeInfo;
   createdAt: Date;
   updatedAt: Date;
+  availableModesLoaded?: boolean;
   availableModes: AgentMode[];
   controls?: AgentOptionControl[];
   /** `config.json` defaults deep-merged with `config.providerOptions`; refreshed on every state emit. */
@@ -2262,19 +2277,12 @@ export class AgentManager {
   }
 
   private touchUpdatedAt(agent: ManagedAgent): Date {
-    const nowMs = Date.now();
-    const previousMs = agent.updatedAt.getTime();
-    const nextMs = nowMs > previousMs ? nowMs : previousMs + 1;
-    const next = new Date(nextMs);
-    agent.updatedAt = next;
-    return next;
+    agent.updatedAt = nextAgentUpdatedAt(agent.updatedAt.getTime());
+    return agent.updatedAt;
   }
 
   private nextStoredUpdatedAt(record: StoredAgentRecord): string {
-    const previousMs = Date.parse(record.updatedAt);
-    const nowMs = Date.now();
-    const nextMs = nowMs > previousMs ? nowMs : previousMs + 1;
-    return new Date(nextMs).toISOString();
+    return nextAgentUpdatedAt(Date.parse(record.updatedAt)).toISOString();
   }
 
   hasPendingPermissions(agentId: string): boolean {
@@ -5861,7 +5869,7 @@ export class AgentManager {
   /** Throws AgentModeUnavailableError when the loaded agent's session does not list the mode. */
   assertModeAvailable(agentId: string, modeId: string): void {
     const agent = this.getAgent(agentId);
-    if (agent) assertModeListed(agent, modeId);
+    if (agent) assertModeListed({ agent, modeId });
   }
 
   async setAgentMode(
@@ -5870,11 +5878,19 @@ export class AgentManager {
     options?: { expectedProvider?: AgentProvider },
   ): Promise<AgentProviderNotice | null> {
     this.assertSettingsMutationAllowedDuringSwitch(agentId, options);
+    if (!modeId.trim()) throw new AgentModeUnavailableError("Mode ID cannot be empty");
     return this.runLifecycleMutation(agentId, () =>
       this.withLiveInteractiveSessionUnlocked(
         agentId,
         async (agent) => {
-          const notice = (await agent.session.setMode(modeId)) ?? null;
+          let notice: AgentProviderNotice | null;
+          try {
+            notice = (await agent.session.setMode(modeId)) ?? null;
+          } catch (error) {
+            if (!isStaleProviderSessionError(error))
+              assertModeListed({ agent, modeId, cause: error });
+            throw error;
+          }
           await this.drainSessionEvents(agentId);
           const currentMode = (await agent.session.getCurrentMode()) ?? modeId;
           agent.config.modeId = currentMode ?? undefined;
@@ -6572,13 +6588,21 @@ export class AgentManager {
     return this.runLifecycleMutation(agentId, async () => {
       const liveAgent = this.agents.get(agentId);
       if (liveAgent) {
+        const previous = liveAgent.metadata;
+        const updatedAt = liveAgent.updatedAt;
         liveAgent.metadata = applyRecordPatch<JsonValue>(liveAgent.metadata, patch);
+        try {
+          this.touchUpdatedAt(liveAgent);
+          await this.persistSnapshot(liveAgent);
+        } catch (error) {
+          liveAgent.metadata = previous;
+          liveAgent.updatedAt = updatedAt;
+          throw error;
+        }
         if (Object.hasOwn(patch, COMPACTION_KEY))
           liveAgent.session?.setCompactionThreshold?.(
             compactionSetting(liveAgent.metadata[COMPACTION_KEY]),
           );
-        this.touchUpdatedAt(liveAgent);
-        await this.persistSnapshot(liveAgent);
         this.emitState(liveAgent, { persist: false });
         return liveAgent.metadata;
       }
@@ -6619,9 +6643,17 @@ export class AgentManager {
   ): Promise<WriteLabelsResult> {
     const liveAgent = this.agents.get(agentId);
     if (liveAgent) {
+      const previous = liveAgent.labels;
+      const updatedAt = liveAgent.updatedAt;
       liveAgent.labels = applyRecordPatch(liveAgent.labels, patch);
-      this.touchUpdatedAt(liveAgent);
-      await this.persistSnapshot(liveAgent);
+      try {
+        this.touchUpdatedAt(liveAgent);
+        await this.persistSnapshot(liveAgent);
+      } catch (error) {
+        liveAgent.labels = previous;
+        liveAgent.updatedAt = updatedAt;
+        throw error;
+      }
       this.emitState(liveAgent, { persist: false });
       const record = this.registry ? await this.registry.get(agentId) : null;
       return { record, live: true };
@@ -7448,26 +7480,41 @@ export class AgentManager {
           item: { type: "assistant_message", text: `[Error] ${text}` },
         });
       }
+      if (agentMessage?.source && handler.settlesOnReturn) {
+        await this.timeline.settled(scope);
+        if (agent.lifecycle === "idle" && !agent.activeForegroundTurnId) {
+          this.emitState(agent, { persist: false });
+        }
+      }
     });
     return true;
   }
 
   private async findOutOfBandRecipient(agentId: string): Promise<ActiveManagedAgent | null> {
     const live = this.agents.get(agentId);
-    const collecting = this.collectingRuntimes.has(agentId);
-    if (live?.session && !collecting && !this.historySessions.has(live.session)) {
+    if (
+      live?.session &&
+      this.hasUsableResidentRuntime(agentId) &&
+      !this.historySessions.has(live.session)
+    ) {
       return live;
     }
-    if (collecting || !live) {
+    if (!this.hasUsableResidentRuntime(agentId)) {
       await this.waitForAgentClose(agentId);
       const storage = this.requireRegistry();
       // Normal dispatch owns unarchiving. Decline without loading archived history.
       if ((await storage.get(agentId))?.archivedAt) return null;
-      await ensureAgentLoaded(agentId, {
-        agentManager: this,
-        agentStorage: storage,
-        logger: this.logger,
-      });
+      try {
+        await ensureAgentLoaded(agentId, {
+          agentManager: this,
+          agentStorage: storage,
+          logger: this.logger,
+        });
+      } catch (error) {
+        // Normal dispatch loads the agent again, and keeps the message when that fails too.
+        this.logger.warn({ err: error, agentId }, "Could not load agent for a queued message");
+        return null;
+      }
     }
     return this.runLifecycleMutation(agentId, async () => {
       const record = await this.registry?.get(agentId);
@@ -10010,7 +10057,20 @@ export class AgentManager {
     return iterator.done ? null : iterator.value;
   }
 
+  private hasUsableResidentRuntime(agentId: string) {
+    return this.agents.has(agentId) && !this.collectingRuntimes.has(agentId);
+  }
   async rewind(agentId: string, messageId: string, mode: RewindMode): Promise<void> {
+    if (!this.hasUsableResidentRuntime(agentId) && this.registry) {
+      const record = await this.registry.get(agentId);
+      if (!record) throw new Error(`Unknown agent '${agentId}'`);
+      if (record.archivedAt) throw new Error(`Agent is archived: ${agentId}`);
+      await ensureAgentLoaded(agentId, {
+        agentManager: this,
+        agentStorage: this.registry,
+        logger: this.logger,
+      });
+    }
     let agent = this.requireSessionAgent(agentId);
     if (this.historySessions.has(agent.session)) {
       agent = await this.ensureInteractiveSession(agentId);
@@ -12448,8 +12508,10 @@ export class AgentManager {
     try {
       const modes = await agent.session.getAvailableModes();
       agent.availableModes = modes;
+      agent.availableModesLoaded = true;
     } catch {
       agent.availableModes = [];
+      agent.availableModesLoaded = false;
     }
 
     try {
@@ -12876,6 +12938,7 @@ export class AgentManager {
       case "mode_changed":
         this.applyObservedMode(agent, event.currentModeId);
         agent.availableModes = event.availableModes;
+        agent.availableModesLoaded = true;
         if (agent.runtimeInfo) {
           agent.runtimeInfo = {
             ...agent.runtimeInfo,

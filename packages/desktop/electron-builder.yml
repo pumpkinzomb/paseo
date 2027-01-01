@@ -51,6 +51,7 @@ publish:
   repo: paseo
 mac:
   extendInfo:
+    NSAppleEventsUsageDescription: "Neko Agent asks to control other apps on this Mac to perform tasks you request."
     NSCalendarsFullAccessUsageDescription: "Neko Agent reads selected calendars for briefings and reminders. You can also create, edit, and delete events in these calendars."
     NSCalendarsUsageDescription: "Neko Agent reads selected calendars for briefings and reminders. You can also create, edit, and delete events in these calendars."
   artifactName: "Neko-Agent-${version}-${arch}.${ext}"

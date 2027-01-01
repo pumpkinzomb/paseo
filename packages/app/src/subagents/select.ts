@@ -1,3 +1,4 @@
+import { isAgentBusy } from "@getpaseo/protocol/agent-state-bucket";
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { useEffect, useMemo } from "react";
@@ -22,6 +23,7 @@ export interface PaseoSubagentRow {
   /** Absent from older daemons. Lets a row find the workspace the agent runs in. */
   workspaceId?: Agent["workspaceId"];
   backgroundWork?: Agent["backgroundWork"];
+  hasBusyDescendant: boolean;
   waitingOn?: Agent["waitingOn"];
   turn: Agent["turn"];
   requiresAttention: Agent["requiresAttention"];
@@ -62,9 +64,36 @@ interface SelectSubagentsParams {
 const EMPTY_SUBAGENT_ROWS: SubagentRow[] = [];
 const EMPTY_PROVIDER_SUBAGENT_ROWS: ProviderSubagentRow[] = [];
 
-function toSubagentRow(agent: Agent): SubagentRow {
+function busyAncestors(state: SessionStoreSnapshot): Set<string> {
+  const parents = new Map<string, string>();
+  const busy: string[] = [];
+  for (const [serverId, session] of Object.entries(state.sessions)) {
+    for (const agent of session.agents.values()) {
+      if (agent.archivedAt) continue;
+      const parent = getParentAddressFromLabels(agent.labels, serverId);
+      if (!parent) continue;
+      const key = serverId + ":" + agent.id;
+      parents.set(key, parent.serverId + ":" + parent.agentId);
+      if (isAgentBusy(agent)) busy.push(key);
+    }
+  }
+  const result = new Set<string>();
+  for (const id of busy) {
+    let parent = parents.get(id);
+    while (parent && !result.has(parent)) {
+      result.add(parent);
+      parent = parents.get(parent);
+    }
+  }
+  return result;
+}
+export function hasBusyDescendant(state: SessionStoreSnapshot, agent: Agent): boolean {
+  return busyAncestors(state).has(agent.serverId + ":" + agent.id);
+}
+function toSubagentRow(agent: Agent, descendantBusy: boolean): SubagentRow {
   return {
     kind: "paseo",
+    hasBusyDescendant: descendantBusy,
     ...(agent.archivedAt ? { archived: true } : {}),
     address: { serverId: agent.serverId, agentId: agent.id },
     id: agent.id,
@@ -88,6 +117,7 @@ export function selectSubagentsForParent(
   pendingArchiveIds: ReadonlySet<string>,
 ): SubagentRow[] {
   const rows: SubagentRow[] = [];
+  const ancestors = busyAncestors(state);
   for (const [serverId, session] of Object.entries(state.sessions)) {
     for (const agent of session.agents.values()) {
       const parent = getParentAddressFromLabels(agent.labels, serverId);
@@ -99,7 +129,7 @@ export function selectSubagentsForParent(
         parent.agentId !== params.parentAgentId
       )
         continue;
-      rows.push(toSubagentRow(agent));
+      rows.push(toSubagentRow(agent, ancestors.has(serverId + ":" + agent.id)));
     }
   }
 

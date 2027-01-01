@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.3 - 2027-01-01
+
+Selected Paseo v0.23.3 updates for provider reconnection, chat attachments, dictation, search, worktrees, and CLI diagnostics. Preserves Neko Agent session and permission policies.
+
+Mac control now protects pending permission changes during focus updates. macOS builds declare Apple Events usage for user-approved automation.
+
 ## 0.23.2 - 2026-12-31
 
 ### Changed

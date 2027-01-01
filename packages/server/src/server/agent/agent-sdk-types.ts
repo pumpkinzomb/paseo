@@ -1143,6 +1143,7 @@ export interface AgentSession {
    * (e.g. /goal pause) reach the provider without canceling the running turn.
    */
   tryHandleOutOfBand?(prompt: AgentPromptInput): {
+    settlesOnReturn?: boolean;
     run(ctx: {
       emit: (event: AgentStreamEvent) => void;
       compactionTrigger?: "manual" | "auto";

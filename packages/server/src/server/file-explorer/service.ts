@@ -1,3 +1,4 @@
+import { createKeyedSerializer } from "../keyed-serializer.js";
 import { constants, promises as fs, type BigIntStats, type Stats } from "fs";
 import type { FileHandle } from "fs/promises";
 import path from "path";
@@ -126,6 +127,10 @@ function matchesExpectedRevision(
     ? fileRevision(stats) === expectedRevision
     : stats.mtime.toISOString() === expectedModifiedAt;
 }
+
+// Only writers in this daemon participate. External editors can still race the rename.
+const MAX_EXPLORER_INLINE_FILE_BYTES = 10 * 1024 * 1024;
+const explorerWrites = createKeyedSerializer();
 
 const IMAGE_MIME_TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -259,6 +264,9 @@ export async function readExplorerFileBytes({
     if (!stats.isFile()) {
       throw new Error("Requested path is not a file");
     }
+    if (stats.size > BigInt(MAX_EXPLORER_INLINE_FILE_BYTES)) {
+      throw new Error("File is too large to display");
+    }
 
     const ext = path.extname(filePath.resolvedPath).toLowerCase();
     const basePayload = {
@@ -268,7 +276,15 @@ export async function readExplorerFileBytes({
       revision: fileRevision(stats),
     };
 
-    const buffer = await handle.readFile();
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of readFileHandleChunks(
+      handle,
+      basePayload.size,
+      basePayload.revision,
+    )) {
+      chunks.push(chunk);
+    }
+    const buffer = Buffer.concat(chunks, basePayload.size);
     if (ext in IMAGE_MIME_TYPES) {
       return {
         ...basePayload,
@@ -560,28 +576,34 @@ export async function writeExplorerFile({
     await temporaryHandle.sync();
     await temporaryHandle.close();
     temporaryHandle = null;
-    const latestStats = await fs.stat(filePath.resolvedPath, { bigint: true });
-    if (!matchesExpectedRevision(latestStats, expectedModifiedAt, expectedRevision)) {
+    // The revision re-check and the rename must be atomic against other
+    // in-process writes to this path: without the lock, two concurrent
+    // writers with the same expected revision could both pass the re-check
+    // and the later rename would silently overwrite the earlier write.
+    return await explorerWrites.run<ExplorerFileWriteResult>(filePath.resolvedPath, async () => {
+      const latestStats = await fs.stat(filePath.resolvedPath, { bigint: true });
+      if (!matchesExpectedRevision(latestStats, expectedModifiedAt, expectedRevision)) {
+        return {
+          status: "conflict",
+          version: {
+            status: "ready",
+            cwd: expandUserPath(root),
+            path: normalizeRelativePath({ root, targetPath: filePath.requestedPath }),
+            size: Number(latestStats.size),
+            modifiedAt: latestStats.mtime.toISOString(),
+            revision: fileRevision(latestStats),
+          },
+        };
+      }
+      await fs.rename(temporaryPath, filePath.resolvedPath);
+      const stats = await fs.stat(filePath.resolvedPath, { bigint: true });
       return {
-        status: "conflict",
-        version: {
-          status: "ready",
-          cwd: expandUserPath(root),
-          path: normalizeRelativePath({ root, targetPath: filePath.requestedPath }),
-          size: Number(latestStats.size),
-          modifiedAt: latestStats.mtime.toISOString(),
-          revision: fileRevision(latestStats),
-        },
+        status: "written",
+        modifiedAt: stats.mtime.toISOString(),
+        size: Number(stats.size),
+        revision: fileRevision(stats),
       };
-    }
-    await fs.rename(temporaryPath, filePath.resolvedPath);
-    const stats = await fs.stat(filePath.resolvedPath, { bigint: true });
-    return {
-      status: "written",
-      modifiedAt: stats.mtime.toISOString(),
-      size: Number(stats.size),
-      revision: fileRevision(stats),
-    };
+    });
   } catch (error) {
     return { status: "error", error: error instanceof Error ? error.message : String(error) };
   } finally {

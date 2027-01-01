@@ -144,7 +144,12 @@ export function windowBroker(open = launch, timeout: number | null = 30 * 60_000
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       // This deadline covers a single RPC. Deferred captures acknowledge before waiting.
       const interactive = starting || capture;
-      const deadline = setTimeout(() => close(session), interactive ? 90000 : 8000);
+      // System consent can cover the picker. Do not consume the share lease during setup.
+      const rpcTimeout = interactive ? 90_000 : 8_000;
+      const deadline = setTimeout(
+        () => close(session),
+        action === "start" ? 5 * 60_000 : rpcTimeout,
+      );
       session.reply = (line) => {
         clearTimeout(deadline);
         session.reply = undefined;

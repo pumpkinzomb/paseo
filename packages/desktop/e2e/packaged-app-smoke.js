@@ -395,6 +395,7 @@ function assertDarwinBundleEntitlements(appPath, { runSync, log }) {
       label: `${EXECUTABLE_NAME}.app`,
       bundlePath: appPath,
       expectedKeys: [
+        "com.apple.security.automation.apple-events",
         "com.apple.security.cs.allow-jit",
         "com.apple.security.device.audio-input",
         "com.apple.security.personal-information.calendars",

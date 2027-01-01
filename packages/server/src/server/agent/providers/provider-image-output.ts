@@ -1,12 +1,17 @@
 import { constants, type Stats } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { inspectTaskArtifacts, prepareTaskArtifactDirectory, type TaskArtifactOwner } from "@getpaseo/plugin/server";
+import {
+  inspectTaskArtifacts,
+  prepareTaskArtifactDirectory,
+  type TaskArtifactOwner,
+} from "@getpaseo/plugin/server";
 import type { AgentImageStore } from "../agent-sdk-types.js";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import path from "node:path";
 import { parseLocalImagePath } from "@getpaseo/protocol/path-utils";
+import { createProviderImageMessageId } from "@getpaseo/protocol/timeline-turn";
 
 import { resolvePaseoHome } from "../../paseo-home.js";
 import type { AgentTimelineItem } from "../agent-sdk-types.js";
@@ -193,9 +198,11 @@ export function createProviderImageStore(owner: TaskArtifactOwner): AgentImageSt
     const task = (async () => {
       const room = await prepareTaskArtifactDirectory(scope);
       const dir = path.join(room, PROVIDER_IMAGE_ATTACHMENT_DIR);
-      await fs.mkdir(dir, { mode: PRIVATE_ATTACHMENT_DIR_MODE }).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "EEXIST") throw error;
-      });
+      await fs
+        .mkdir(dir, { mode: PRIVATE_ATTACHMENT_DIR_MODE })
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "EEXIST") throw error;
+        });
       const info = await fs.lstat(dir);
       assertPrivateOwner(info, PRIVATE_ATTACHMENT_DIR_MODE);
       if (!info.isDirectory() || (await fs.realpath(dir)) !== dir)
@@ -212,8 +219,12 @@ export function createProviderImageStore(owner: TaskArtifactOwner): AgentImageSt
       try {
         const local = source.startsWith("file:") ? fileURLToPath(source) : source;
         const room = await inspectTaskArtifacts(scope);
-        if (!room || path.dirname(local) !== path.join(room, PROVIDER_IMAGE_ATTACHMENT_DIR) ||
-            !/^[0-9a-f]{64}\.(png|jpg|gif|webp|bmp|tiff)$/.test(path.basename(local))) return null;
+        if (
+          !room ||
+          path.dirname(local) !== path.join(room, PROVIDER_IMAGE_ATTACHMENT_DIR) ||
+          !/^[0-9a-f]{64}\.(png|jpg|gif|webp|bmp|tiff)$/.test(path.basename(local))
+        )
+          return null;
         await validateAttachment(local);
         return local;
       } catch {
@@ -224,7 +235,10 @@ export function createProviderImageStore(owner: TaskArtifactOwner): AgentImageSt
   };
 }
 
-export function materializeProviderImage(image: { data: string; mimeType: string | null }): Promise<MaterializedProviderImage> {
+export function materializeProviderImage(image: {
+  data: string;
+  mimeType: string | null;
+}): Promise<MaterializedProviderImage> {
   return materializeImageWithDirectory(image);
 }
 
@@ -394,16 +408,7 @@ interface RenderProviderImageOutputOptions {
   messageId?: string | null;
 }
 
-export function createProviderImageMessageId(
-  toolCallId: string | null | undefined,
-  imageIndex = 0,
-): string | undefined {
-  const normalized = nonEmptyString(toolCallId);
-  if (!normalized) {
-    return undefined;
-  }
-  return `tool-image:${normalized}:${imageIndex}`;
-}
+export { createProviderImageMessageId };
 
 function nonEmptyString(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
@@ -460,10 +465,7 @@ function escapeMarkdownImageSource(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/\)/g, "\\)");
 }
 
-export async function renderProviderImageOutputAsAssistantMarkdown(
-  image: ProviderImageOutput,
-  options: RenderProviderImageOutputOptions = {},
-): Promise<AgentTimelineItem | null> {
+function providerImageMessage(options: RenderProviderImageOutputOptions) {
   const messageId =
     nonEmptyString(options.messageId) ??
     createProviderImageMessageId(options.toolCallId, options.imageIndex);
@@ -472,12 +474,20 @@ export async function renderProviderImageOutputAsAssistantMarkdown(
     text,
     ...(messageId ? { messageId } : {}),
   });
+  return assistantMessage;
+}
+
+export async function renderProviderImageOutputAsAssistantMarkdown(
+  image: ProviderImageOutput,
+  options: RenderProviderImageOutputOptions = {},
+): Promise<AgentTimelineItem | null> {
+  const altText = escapeMarkdownImageAlt(nonEmptyString(image.altText) ?? "Image");
+  const assistantMessage = providerImageMessage(options);
   const source = nonEmptyString(image.path) ?? nonEmptyString(image.url);
   if (source && !isDataImageSource(source)) {
     const local = options.resolvePath ? await options.resolvePath(source) : source;
     const resolvedSource = local ? markdownImageSource(local) : null;
     if (resolvedSource) {
-      const altText = escapeMarkdownImageAlt(nonEmptyString(image.altText) ?? "Image");
       // Image outputs remain standalone paragraphs when adjacent assistant chunks merge.
       return assistantMessage(
         `\n\n![${altText}](${escapeMarkdownImageSource(resolvedSource)})\n\n`,
@@ -506,7 +516,6 @@ export async function renderProviderImageOutputAsAssistantMarkdown(
     return assistantMessage(OMITTED_PROVIDER_IMAGE_MESSAGE);
   }
 
-  const altText = escapeMarkdownImageAlt(nonEmptyString(image.altText) ?? "Image");
   return assistantMessage(
     `\n\n![${altText}](${escapeMarkdownImageSource(materializedSource)})\n\n`,
   );

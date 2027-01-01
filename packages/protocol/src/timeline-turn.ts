@@ -72,3 +72,22 @@ export function findTimelineTurnFooter(rows: Iterable<TimelineTurnRow>): number 
   }
   return fallback;
 }
+
+const PROVIDER_IMAGE_MESSAGE_ID_PREFIX = "tool-image:";
+
+/** Synthetic message ID for assistant-image rows materialized from a tool call output. */
+export function createProviderImageMessageId(
+  toolCallId: string | null | undefined,
+  imageIndex = 0,
+): string | undefined {
+  const normalized = toolCallId?.trim();
+  if (!normalized) {
+    return undefined;
+  }
+  return `${PROVIDER_IMAGE_MESSAGE_ID_PREFIX}${normalized}:${imageIndex}`;
+}
+
+/** Whether a timeline message ID was emitted for a materialized tool-output image. */
+export function isProviderImageMessageId(messageId: string | null | undefined): boolean {
+  return typeof messageId === "string" && messageId.startsWith(PROVIDER_IMAGE_MESSAGE_ID_PREFIX);
+}

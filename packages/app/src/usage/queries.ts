@@ -1,3 +1,5 @@
+import { useAppSettings } from "@/hooks/use-settings";
+import { usageReportsOn } from "./preferences";
 import { useTranslation } from "react-i18next";
 import { supportsUsageReports } from "@getpaseo/client/internal/daemon-client";
 import { useCallback, useEffect, useMemo } from "react";
@@ -344,7 +346,12 @@ export function useAgentUsage(serverId: string, agentId: string): AgentUsageView
   });
   useLiveUsageReports(serverId, canReport);
   const { t } = useTranslation();
-  return resolveAgentUsageView({ canReport, query: toQueryState(query) }, t);
+  const { settings } = useAppSettings();
+  const data = useMemo(
+    () => (query.data ? usageReportsOn(query.data, settings.usage) : undefined),
+    [query.data, settings.usage],
+  );
+  return resolveAgentUsageView({ canReport, query: { ...toQueryState(query), data } }, t);
 }
 
 /** Whether a host is connected and reports usage, read without fetching anything. */

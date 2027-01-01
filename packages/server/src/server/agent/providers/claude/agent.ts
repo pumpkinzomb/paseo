@@ -3407,17 +3407,20 @@ class ClaudeAgentSession implements AgentSession {
       }
     }
   }
-  async startTurn(
-    prompt: AgentPromptInput,
-    options?: AgentRunOptions,
-  ): Promise<{ turnId: string }> {
-    await this.ensureHistoryReady();
+  private assertForegroundTurnAvailable() {
     if (this.closed) {
       throw new Error("Claude session is closed");
     }
     if (this.activeForegroundTurnId) {
       throw new Error("A foreground turn is already active");
     }
+  }
+  async startTurn(
+    prompt: AgentPromptInput,
+    options?: AgentRunOptions,
+  ): Promise<{ turnId: string }> {
+    await this.ensureHistoryReady();
+    this.assertForegroundTurnAvailable();
 
     // Account refresh is native; status must still match before reusing a live SDK query.
     if (this.query && this.verifyNamedAccount) {
@@ -3510,9 +3513,13 @@ class ClaudeAgentSession implements AgentSession {
       }, 0);
     } catch (error) {
       if (sdkUserMessageId) this.unstartedMessages.delete(sdkUserMessageId);
-      this.finishForegroundTurn(
-        this.buildTurnFailedEvent(error instanceof Error ? error.message : "Claude stream failed"),
-      );
+      if (this.activeForegroundTurnId === turnId) {
+        const failure = this.buildTurnFailedEvent(
+          error instanceof Error ? error.message : "Claude stream failed",
+        );
+        this.finishForegroundTurn(failure);
+        throw new Error(failure.error, { cause: error });
+      }
     }
 
     return { turnId };

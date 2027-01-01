@@ -145,7 +145,8 @@ it.each(["start", "desktop"] as const)(
       const owner = {};
       const ready = broker(owner, { action }, "a".repeat(64));
       await new Promise((resolve) => setImmediate(resolve));
-      await vi.advanceTimersByTimeAsync(45_000);
+      await vi.advanceTimersByTimeAsync(action === "start" ? 120_000 : 45_000);
+      expect(child.kill).not.toHaveBeenCalled();
       child.stdout.write("{}\n");
       await ready;
       await vi.advanceTimersByTimeAsync(30 * 60_000 - 1);

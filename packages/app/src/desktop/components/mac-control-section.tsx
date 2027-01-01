@@ -82,6 +82,7 @@ function useAccess() {
   const [error, showError] = useState(false);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
+  const writing = useRef(false);
   const run = useCallback(
     async (
       action: "status" | "allow" | "cancel" | "drag" | "screen" | "open" | "revoke",
@@ -93,10 +94,14 @@ function useAccess() {
         return;
       }
       const change = ["allow", "cancel", "revoke"].includes(action);
+      // Returning from System Settings can fire focus while the native write is pending.
+      if (writing.current) return;
+      writing.current = change;
       const order = ++seq.current;
       if (change) setBusy(true);
       try {
         const result = await bridge(action, id);
+        if (change && !result) throw new Error("Missing Mac access result");
         if (order === seq.current && result) {
           setState(result);
           showError(false);
@@ -104,7 +109,10 @@ function useAccess() {
       } catch {
         if (order === seq.current) showError(true);
       } finally {
-        if (change) setBusy(false);
+        if (change) {
+          writing.current = false;
+          setBusy(false);
+        }
       }
     },
     [],

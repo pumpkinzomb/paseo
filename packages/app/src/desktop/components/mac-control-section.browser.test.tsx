@@ -56,7 +56,11 @@ it("guides Mac setup, refreshes the actual permission and binds permission to th
     await waitFor(() => expect(screen.queryByTitle(/끌어다/)).toBeNull());
     let allowed = false;
     control.mockImplementation(async (action: string) => {
-      if (action === "allow") allowed = true;
+      if (action === "allow") {
+        fireEvent.focus(window);
+        await Promise.resolve();
+        allowed = true;
+      }
       return allowed
         ? {
             ...pending,

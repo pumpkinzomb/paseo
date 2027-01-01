@@ -1,3 +1,4 @@
+import { pinnedHeaderTop } from "./header-layout";
 import { Canvas, Group, Picture, type SkPicture } from "@shopify/react-native-skia";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -447,9 +448,11 @@ function NativeCanvasFileHeader({
   );
   const { top, bottom, headerHeight } = file;
   const stickyStyle = useAnimatedStyle(() => {
-    const pinOffset = Math.max(0, scrollTop.value - top);
-    const maximumPinOffset = Math.max(0, bottom - headerHeight - top);
-    return { transform: [{ translateY: Math.min(pinOffset, maximumPinOffset) }] };
+    const offset = scrollTop.value;
+    return {
+      zIndex: top <= offset && offset < bottom ? 7 : 5,
+      transform: [{ translateY: pinnedHeaderTop({ top, bottom, headerHeight }, offset) - top }],
+    };
   }, [bottom, headerHeight, top, scrollTop]);
   const style = useMemo<ViewStyle>(
     () => ({

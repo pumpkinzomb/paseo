@@ -99,7 +99,8 @@ async function countUnpushedCommits(gitDir: string): Promise<number> {
     : [];
   // Entries expire oldest first. While the clone is still there, no commit made since is missing,
   // so whatever was only moved to came from the remote.
-  if (headReflog.at(-1)?.action.startsWith("clone:")) {
+  const reflogIsComplete = headReflog.at(-1)?.action.startsWith("clone:") ?? false;
+  if (reflogIsComplete) {
     fetched.push(...reflog.map(({ commit }) => commit).filter((commit) => !madeHere.has(commit)));
   }
 
@@ -117,7 +118,7 @@ async function countUnpushedCommits(gitDir: string): Promise<number> {
         "--stdin",
         ...head,
         "--branches",
-        "--tags",
+        ...(reflogIsComplete ? [] : ["--tags"]),
         "--not",
         "--remotes",
       ],

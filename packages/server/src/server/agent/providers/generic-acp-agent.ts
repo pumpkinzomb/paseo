@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 
 import type { AgentPromptInput } from "../agent-sdk-types.js";
 
-import { checkProviderLaunchAvailable, resolveProviderLaunch } from "../provider-launch-config.js";
+import { type ResolvedProviderLaunch } from "../provider-launch-config.js";
 import {
   ACPAgentClient,
   type ACPCatalogModelResolver,
@@ -10,6 +10,7 @@ import {
   type ACPConfigFeatureOption,
   DEFAULT_ACP_CAPABILITIES,
   type ACPExtensionCommandsParser,
+  type ACPProcessSpawner,
 } from "./acp-agent.js";
 import {
   buildBinaryDiagnosticRows,
@@ -33,6 +34,7 @@ interface GenericACPAgentClientOptions {
   extensionCommandsParser?: ACPExtensionCommandsParser;
   validatePrompt?: (prompt: AgentPromptInput) => void;
   catalogModelResolver?: ACPCatalogModelResolver;
+  spawnProcess?: ACPProcessSpawner;
   now?: () => number;
 }
 
@@ -61,6 +63,7 @@ export class GenericACPAgentClient extends ACPAgentClient {
       extensionCommandsParser: options.extensionCommandsParser,
       validatePrompt: options.validatePrompt,
       catalogModelResolver: options.catalogModelResolver,
+      spawnProcess: options.spawnProcess,
       now: options.now,
     });
 
@@ -70,17 +73,8 @@ export class GenericACPAgentClient extends ACPAgentClient {
     this.diagnosticPhaseTimeoutMs = options.diagnosticPhaseTimeoutMs;
   }
 
-  protected override async resolveLaunchCommand(): Promise<{ command: string; args: string[] }> {
-    return {
-      command: this.command[0],
-      args: this.command.slice(1),
-    };
-  }
-
-  override async isAvailable(): Promise<boolean> {
-    const launch = await this.resolveConfiguredLaunch();
-    const availability = await checkProviderLaunchAvailable(launch);
-    return availability.available;
+  protected override async missingCommandError(launch: ResolvedProviderLaunch): Promise<Error> {
+    return new Error(`${this.providerId ?? this.provider} command '${launch.command}' not found`);
   }
 
   async getDiagnostic(): Promise<{ diagnostic: string }> {
@@ -92,8 +86,7 @@ export class GenericACPAgentClient extends ACPAgentClient {
     const versionProbe = buildVersionProbeCommand(this.command);
 
     try {
-      const launch = await this.resolveConfiguredLaunch();
-      const availability = await checkProviderLaunchAvailable(launch);
+      const { launch, availability } = await this.checkLaunch();
       entries.push(
         ...(await buildBinaryDiagnosticRows(launch, availability, {
           binaryLabel: "Launcher binary",
@@ -122,13 +115,6 @@ export class GenericACPAgentClient extends ACPAgentClient {
     return {
       diagnostic: formatProviderDiagnostic(providerName, entries),
     };
-  }
-
-  private async resolveConfiguredLaunch() {
-    return resolveProviderLaunch({
-      commandConfig: { mode: "replace", argv: this.command },
-      defaultBinary: this.command[0],
-    });
   }
 
   private async getACPProbeRowsForDiagnostic() {

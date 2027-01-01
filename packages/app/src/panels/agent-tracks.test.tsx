@@ -92,6 +92,7 @@ vi.mock("react-i18next", async (importOriginal) => ({
 
 const staff: PaseoSubagentRow = {
   kind: "paseo",
+  hasBusyDescendant: false,
   address: { serverId: "mini", agentId: "staff" },
   id: "staff",
   provider: "codex",

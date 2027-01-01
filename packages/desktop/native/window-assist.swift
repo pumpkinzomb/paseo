@@ -356,6 +356,13 @@ func pending() -> [String:String]? {
 }
 let captureKey = "NekoCaptureRequest.v1"
 let screenAskedKey = "NekoCaptureRequested.v1"
+// Share the request marker across helper restarts. It is never evidence of consent.
+func requestScreenOnce(_ store: UserDefaults, preflight: () -> Bool, prompt: () -> Bool) -> Bool {
+  if preflight() { return true }
+  guard !store.bool(forKey:screenAskedKey) else { return false }
+  store.set(true, forKey:screenAskedKey)
+  return prompt() || preflight()
+}
 func liveCapture(_ store: UserDefaults, id: String, now: Double) -> Bool {
   guard UUID(uuidString: id) != nil,
     let req = store.dictionary(forKey: captureKey) as? [String:String],
@@ -380,9 +387,8 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access
     func current() -> Bool { liveCapture(prefs, id:id, now:Date().timeIntervalSince1970) }
     guard current(), !CGPreflightScreenCaptureAccess() else { send(["openScreenSettings":false]); exit(0) }
     // A previous denial cannot be prompted again. Keep ordinary settings visits passive.
-    if !prefs.bool(forKey: screenAskedKey) {
-      prefs.set(true,forKey:screenAskedKey)
-      if CGRequestScreenCaptureAccess() { send(["openScreenSettings":false]); exit(0) }
+    if requestScreenOnce(prefs, preflight:CGPreflightScreenCaptureAccess, prompt:CGRequestScreenCaptureAccess) {
+      send(["openScreenSettings":false]); exit(0)
     }
     send(["openScreenSettings":current() && !CGPreflightScreenCaptureAccess()])
     exit(0)
@@ -686,6 +692,9 @@ final class DirectWindowPicker: NSObject, SCContentSharingPickerObserver {
 
 // MARK: - Single-window chooser
 let shareMinutes = 30
+func requestPickerScreen() -> Bool {
+  requestScreenOnce(prefs, preflight:CGPreflightScreenCaptureAccess, prompt:CGRequestScreenCaptureAccess)
+}
 
 struct WindowCard: Identifiable {
   let id = UUID()
@@ -739,17 +748,18 @@ struct WindowCard: Identifiable {
     }
   }
   func prepareSharedWindow(preflight: () -> Bool = CGPreflightScreenCaptureAccess,
-                           request: () -> Bool = CGRequestScreenCaptureAccess,
+                           request: () -> Bool = requestPickerScreen,
                            settings: (() -> Void)? = nil) {
     guard #available(macOS 14.0, *), selectedIndex != nil else { return }
     if preflight() { allowPreview = true; return }
+    let alreadyAsked = prefs.bool(forKey:screenAskedKey)
     if !requestedAccess {
       requestedAccess = true
       allowPreview = request()
     } else {
       allowPreview = false
     }
-    if !allowPreview && !openedSettings {
+    if !allowPreview && !openedSettings && !alreadyAsked {
       openedSettings = true
       if let settings { settings() } else { openSettings() }
     }
@@ -757,7 +767,7 @@ struct WindowCard: Identifiable {
   func requestPreviews() {
     if !requestedAccess {
       requestedAccess = true
-      if CGRequestScreenCaptureAccess() {
+      if requestPickerScreen() {
         allowPreview = true
         reloadPreviews()
         return

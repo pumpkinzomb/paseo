@@ -139,6 +139,7 @@ import {
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
   deleteAttachments,
+  holdSavedAttachments,
   persistAttachmentFromBlob,
   persistAttachmentFromDataUrl,
   persistAttachmentFromFileUri,
@@ -1811,12 +1812,14 @@ function ComposerContentImpl({
     async (picker = pickImages) => {
       const pending = beginImagePaste();
       try {
-        const newImages = await pickAndPersistImages({
-          pickImages: picker,
-          persister: composerImageAttachmentPersister,
+        return await holdSavedAttachments(async () => {
+          const newImages = await pickAndPersistImages({
+            pickImages: picker,
+            persister: composerImageAttachmentPersister,
+          });
+          if (!pending.signal.aborted && newImages.length > 0) addImages(newImages);
+          return newImages;
         });
-        if (!pending.signal.aborted && newImages.length > 0) addImages(newImages);
-        return newImages;
       } catch (error) {
         if (pending.signal.aborted) return;
         // The native dialog has already returned; failures here are in the
@@ -1839,21 +1842,23 @@ function ComposerContentImpl({
   const handlePasteImage = useCallback(async () => {
     const pending = beginImagePaste();
     try {
-      const newImages = await pickAndPersistImages({
-        pickImages: async () => {
-          const image = readDesktopPasteImage
-            ? await readDesktopClipboardImage(readDesktopPasteImage)
-            : await readClipboardImage(Clipboard);
-          return image ? [image] : null;
-        },
-        persister: composerImageAttachmentPersister,
+      return await holdSavedAttachments(async () => {
+        const newImages = await pickAndPersistImages({
+          pickImages: async () => {
+            const image = readDesktopPasteImage
+              ? await readDesktopClipboardImage(readDesktopPasteImage)
+              : await readClipboardImage(Clipboard);
+            return image ? [image] : null;
+          },
+          persister: composerImageAttachmentPersister,
+        });
+        if (pending.signal.aborted) return;
+        if (newImages.length === 0) {
+          toastErrorRef.current(t("composer.errors.noClipboardImage"));
+          return;
+        }
+        addImages(newImages);
       });
-      if (pending.signal.aborted) return;
-      if (newImages.length === 0) {
-        toastErrorRef.current(t("composer.errors.noClipboardImage"));
-        return;
-      }
-      addImages(newImages);
     } catch (error) {
       if (pending.signal.aborted) return;
       console.error("[Composer] Failed to paste clipboard image:", error);
@@ -1866,37 +1871,38 @@ function ComposerContentImpl({
   const handleNativePasteImages = useCallback(
     (files: readonly NativePastedFile[]) => {
       const pending = beginImagePaste();
-      void pickAndPersistImages({
-        pickImages: async () => {
-          const pasted = normalizeNativePastedImages(files);
-          const result = [];
-          for (const item of pasted) {
-            if (
-              item.source.kind === "file_uri" &&
-              (item.mimeType === "image/heic" || item.mimeType === "image/heif")
-            ) {
-              const converted = await normalizePickedImageAssets([
-                { uri: item.source.uri, mimeType: item.mimeType, fileName: item.fileName },
-              ]);
-              result.push(...converted);
-            } else {
-              result.push(item);
+      void holdSavedAttachments(() =>
+        pickAndPersistImages({
+          pickImages: async () => {
+            const pasted = normalizeNativePastedImages(files);
+            const result = [];
+            for (const item of pasted) {
+              if (
+                item.source.kind === "file_uri" &&
+                (item.mimeType === "image/heic" || item.mimeType === "image/heif")
+              ) {
+                const converted = await normalizePickedImageAssets([
+                  { uri: item.source.uri, mimeType: item.mimeType, fileName: item.fileName },
+                ]);
+                result.push(...converted);
+              } else {
+                result.push(item);
+              }
             }
-          }
-          return result;
-        },
-        persister: composerImageAttachmentPersister,
-      })
-        .then((newImages) => {
-          if (!pending.signal.aborted && newImages.length > 0) addImages(newImages);
-          return newImages;
+            return result;
+          },
+          persister: composerImageAttachmentPersister,
         })
-        .catch((error) => {
-          if (pending.signal.aborted) return;
-          console.error("[Composer] Failed to persist pasted image:", error);
-          toastErrorRef.current(t("composer.errors.pasteImageFailed"));
-        })
-        .finally(pending.finish);
+          .then((newImages) => {
+            if (!pending.signal.aborted && newImages.length > 0) addImages(newImages);
+            return newImages;
+          })
+          .catch((error) => {
+            if (pending.signal.aborted) return;
+            console.error("[Composer] Failed to persist pasted image:", error);
+            toastErrorRef.current(t("composer.errors.pasteImageFailed"));
+          }),
+      ).finally(pending.finish);
     },
     [addImages, beginImagePaste, t],
   );
@@ -1905,7 +1911,7 @@ function ComposerContentImpl({
     async (files: SelectedFile[]) => {
       if (files.length === 0) return;
       if (!client) {
-        toastErrorRef.current(t("composer.errors.daemonClientDisconnected"));
+        toastErrorRef.current(t("common.errors.daemonClientDisconnected"));
         return;
       }
 
@@ -1951,7 +1957,7 @@ function ComposerContentImpl({
 
   const handlePickFile = useCallback(async () => {
     if (!client) {
-      toastErrorRef.current(t("composer.errors.daemonClientDisconnected"));
+      toastErrorRef.current(t("common.errors.daemonClientDisconnected"));
       return;
     }
     try {
@@ -1972,7 +1978,7 @@ function ComposerContentImpl({
         const files = droppedItemsToSelectedFiles(items);
         if (files.length === 0) return;
         if (!client || !isConnected) {
-          toastErrorRef.current(t("composer.errors.daemonClientDisconnected"));
+          toastErrorRef.current(t("common.errors.daemonClientDisconnected"));
           return;
         }
         focusInput();
