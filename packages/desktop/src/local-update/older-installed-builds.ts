@@ -70,11 +70,24 @@ async function readPlistIdentity(bytes: Buffer) {
   });
 }
 
+// Archives predating the bundle migration still need the same retirement proofs.
+async function archivedApp(target: string) {
+  const { stdout } = await exec("/usr/bin/unzip", ["-Z1", target, "*/Contents/Info.plist"], {
+    timeout: 5000,
+    maxBuffer: 128 * 1024,
+  });
+  const roots = stdout
+    .split("\n")
+    .filter((line) => /^(Neko Agent|Paseo)\.app\/Contents\/Info\.plist$/.test(line));
+  if (roots.length !== 1) throw Error("Ambiguous archive identity");
+  return roots[0]!.split("/")[0]!;
+}
+
 export async function readInstalledArtifactIdentity(target: string) {
   if (target.endsWith(".zip")) {
     const { stdout } = await exec(
       "/usr/bin/unzip",
-      ["-p", target, "Paseo.app/Contents/Info.plist"],
+      ["-p", target, (await archivedApp(target)) + "/Contents/Info.plist"],
       { encoding: "buffer", timeout: 5000, maxBuffer: 128 * 1024 },
     );
     return readPlistIdentity(stdout);
@@ -260,11 +273,15 @@ async function completedCandidate(
 }
 
 async function digestZipAsar(target: string) {
-  const child = spawn("/usr/bin/unzip", ["-p", target, "Paseo.app/Contents/Resources/app.asar"], {
-    stdio: ["ignore", "pipe", "ignore"],
-    timeout: 30_000,
-    killSignal: "SIGKILL",
-  });
+  const child = spawn(
+    "/usr/bin/unzip",
+    ["-p", target, (await archivedApp(target)) + "/Contents/Resources/app.asar"],
+    {
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 30_000,
+      killSignal: "SIGKILL",
+    },
+  );
   const finished = new Promise<boolean>((resolve) => {
     child.once("error", () => resolve(false));
     child.once("close", (code) => resolve(code === 0));
@@ -326,7 +343,7 @@ type ArtifactKind = "archives" | "candidates" | "extracts";
 export type OlderBuildRetry =
   | { kind: "archives"; version: string; slot: string; file: "candidate.zip" }
   | { kind: "candidates"; slot: string; file: "candidate.app" | "candidate.zip" }
-  | { kind: "extracts"; slot: string; file: "Paseo.app" };
+  | { kind: "extracts"; slot: string; file: "Neko Agent.app" | "Paseo.app" };
 
 interface SweepInput {
   root: string;
@@ -495,7 +512,11 @@ export async function sweepOlderInstalledBuilds({
       return retry.file === "candidate.app" || retry.file === "candidate.zip"
         ? path.join(root, "candidates", retry.slot)
         : null;
-    if (retry.kind !== "extracts" || retry.file !== "Paseo.app") return null;
+    if (
+      retry.kind !== "extracts" ||
+      (retry.file !== "Neko Agent.app" && retry.file !== "Paseo.app")
+    )
+      return null;
     const slot = path.join(root, "retention-scratch-v1", retry.slot);
     if (!(await directory(slot)) || (await stat(path.join(slot, "retire.lock")))) return null;
     return path.join(slot, "extracted");
@@ -552,7 +573,9 @@ export async function sweepOlderInstalledBuilds({
   async function visitExtracts() {
     const scratch = path.join(root, "retention-scratch-v1");
     for (const slot of await list(scratch)) {
-      if (!(await visitInPage({ kind: "extracts", slot, file: "Paseo.app" }))) return false;
+      for (const file of ["Neko Agent.app", "Paseo.app"] as const) {
+        if (!(await visitInPage({ kind: "extracts", slot, file }))) return false;
+      }
     }
 
     return true;

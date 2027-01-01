@@ -75,9 +75,9 @@ function attemptPaths(root, id, approvalToken) {
   const scratch = path.join(attempt, "verified-extract");
   return {
     attempt,
-    original: path.join(attempt, "output/mac-arm64/Paseo.app"),
+    original: path.join(attempt, "output/mac-arm64/Neko Agent.app"),
     scratch,
-    scratchApp: path.join(scratch, "Paseo.app"),
+    scratchApp: path.join(scratch, "Neko Agent.app"),
     zip: path.join(attempt, "candidate.zip"),
     receipt: path.join(attempt, "managed-release-proof.json"),
   };
@@ -1009,7 +1009,7 @@ export async function enrollManagedVerificationExtract({
       artifact: receipt.artifact,
     },
     async ({ extracted, expected }) => {
-      const target = path.join(extracted, "Paseo.app");
+      const target = path.join(extracted, "Neko Agent.app");
       if (!exactScratch(await snapshotOwnedVerificationBundle(paths.scratchApp), observed))
         throw Error("Verified scratch changed before the exact move");
       await fs.rename(paths.scratchApp, target);
@@ -1045,7 +1045,7 @@ export async function managedReviewInputs({ root, updaterRoot, attemptId, expect
   if (receipt.verificationExtractPolicy === "ephemeral")
     throw Error("This attempt explicitly did not retain a downstream verification extract");
   const spool = spoolPath(updaterRoot, expectedToken);
-  const extractedApp = path.join(spool, "extracted", "Paseo.app");
+  const extractedApp = path.join(spool, "extracted", "Neko Agent.app");
   const owner = await readPrivateProof(path.join(spool, "owned-extract.json"));
   if (
     owner.schemaVersion !== 1 ||

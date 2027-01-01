@@ -59,8 +59,8 @@ async function record(
     run: async ({ output, log, env }) => {
       for (const name of ["TMPDIR", "TMP", "TEMP"])
         assert.equal(env[name], path.join(path.dirname(output), "signing-tmp"));
-      const app = path.join(output, "mac-arm64", "Paseo.app");
-      const executable = path.join(app, "Contents/MacOS/Paseo");
+      const app = path.join(output, "mac-arm64", "Neko Agent.app");
+      const executable = path.join(app, "Contents/MacOS/Neko Agent");
       await fs.mkdir(path.dirname(executable), { recursive: true });
       await fs.writeFile(executable, "fixture, not executable");
       await log.write("diagnostic sample");
@@ -69,7 +69,7 @@ async function record(
     },
   });
   const dir = path.join(fx.state, result.id);
-  return { ...result, dir, app: path.join(dir, "output/mac-arm64/Paseo.app") };
+  return { ...result, dir, app: path.join(dir, "output/mac-arm64/Neko Agent.app") };
 }
 function assess(fx, id, options, { time = oldEnough, busy = false } = {}) {
   return inspectOrPruneSigning(fx.root, id, options, {
@@ -126,7 +126,7 @@ test("active and newly modified attempts are blocked after prior dry-run", async
     (await assess(fx, attempt.id, { planDigest: digest }, { busy: true })).reason,
     "attempt-in-use",
   );
-  await fs.writeFile(path.join(attempt.app, "Contents/MacOS/Paseo"), "different write");
+  await fs.writeFile(path.join(attempt.app, "Contents/MacOS/Neko Agent"), "different write");
   await assert.rejects(assess(fx, attempt.id, { planDigest: digest }), /changed since/);
   await fs.access(attempt.app);
 });
@@ -201,7 +201,7 @@ test("unknown process inventory fails closed and no active detached payload is d
   );
   const tombstone = path.join(attempt.dir, "reclaimed-bundle.pending");
   assert.equal(
-    await fs.readFile(path.join(tombstone, "Contents/MacOS/Paseo"), "utf8"),
+    await fs.readFile(path.join(tombstone, "Contents/MacOS/Neko Agent"), "utf8"),
     "fixture, not executable",
   );
   assert.equal(
@@ -284,7 +284,7 @@ test("new descendant mutation after claim prevents removal and leaves diagnostic
         active: async () => {
           if (++scans === 2)
             await fs.writeFile(
-              path.join(tombstone, "Contents/MacOS/Paseo"),
+              path.join(tombstone, "Contents/MacOS/Neko Agent"),
               "new owned test bytes",
             );
           return false;
@@ -294,7 +294,7 @@ test("new descendant mutation after claim prevents removal and leaves diagnostic
     /Detached failed bundle or receipt changed/,
   );
   assert.equal(
-    await fs.readFile(path.join(tombstone, "Contents/MacOS/Paseo"), "utf8"),
+    await fs.readFile(path.join(tombstone, "Contents/MacOS/Neko Agent"), "utf8"),
     "new owned test bytes",
   );
   await fs.access(path.join(draft.dir, "builder.log"));

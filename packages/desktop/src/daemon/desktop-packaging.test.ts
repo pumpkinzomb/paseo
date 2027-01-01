@@ -43,26 +43,26 @@ function createFakeMacBundle(options: {
   shimPath: string;
 } {
   const root = mkdtempSync(join(tmpdir(), "paseo-cli-shim-test-"));
-  const appPath = join(root, "Paseo.app");
+  const appPath = join(root, "Neko Agent.app");
   const contentsPath = join(appPath, "Contents");
   const resourcesPath = join(contentsPath, "Resources");
   const shimPath = join(resourcesPath, "bin", "paseo");
-  const mainPath = join(contentsPath, "MacOS", "Paseo");
+  const mainPath = join(contentsPath, "MacOS", "Neko Agent");
   const genericHelperPath = join(
     contentsPath,
     "Frameworks",
-    "Paseo Helper.app",
+    "Neko Agent Helper.app",
     "Contents",
     "MacOS",
-    "Paseo Helper",
+    "Neko Agent Helper",
   );
   const pluginHelperPath = join(
     contentsPath,
     "Frameworks",
-    "Paseo Helper (Plugin).app",
+    "Neko Agent Helper (Plugin).app",
     "Contents",
     "MacOS",
-    "Paseo Helper (Plugin)",
+    "Neko Agent Helper (Plugin)",
   );
 
   mkdirSync(dirname(shimPath), { recursive: true });
@@ -217,7 +217,7 @@ describe("desktop packaging", () => {
       });
 
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain("Bundled Paseo Helper (Plugin) executable not found");
+      expect(result.stderr).toContain("Bundled Neko Agent Helper (Plugin) executable not found");
       expect(result.stdout).not.toContain("main-executable");
       expect(result.stdout).not.toContain("generic-helper-executable");
     } finally {
@@ -338,7 +338,7 @@ describe("desktop packaging", () => {
 
     expect(macSign.default).toBe(macSign.sign);
 
-    const appPath = "/tmp/release/mac-arm64/Paseo.app";
+    const appPath = "/tmp/release/mac-arm64/Neko Agent.app";
     const appPlist = join(packageRoot, "build", "entitlements.mac.plist");
     const inheritPlist = join(packageRoot, "build", "entitlements.mac.inherit.plist");
     const loginHelperPlist = join(packageRoot, "build", "entitlements.mac.login.plist");
@@ -392,26 +392,27 @@ describe("desktop packaging", () => {
       entitlements: appPlist,
     });
 
-    expect(forFile("Contents/Frameworks/Paseo Helper (Plugin).app")).toEqual({
+    expect(forFile("Contents/Frameworks/Neko Agent Helper (Plugin).app")).toEqual({
       hardenedRuntime: true,
       timestamp: "http://timestamp.apple.com/ts01",
       additionalArguments: ["--strict"],
       entitlements: macSign.PLUGIN_HELPER_ENTITLEMENTS_PATH,
     });
     expect(
-      forFile("Contents/Frameworks/Paseo Helper (Plugin).app/Contents/MacOS/Paseo Helper (Plugin)")
-        .entitlements,
+      forFile(
+        "Contents/Frameworks/Neko Agent Helper (Plugin).app/Contents/MacOS/Neko Agent Helper (Plugin)",
+      ).entitlements,
     ).toBe(macSign.PLUGIN_HELPER_ENTITLEMENTS_PATH);
 
     for (const libraryValidatedPath of [
-      "Contents/Frameworks/Paseo Helper.app",
-      "Contents/Frameworks/Paseo Helper.app/Contents/MacOS/Paseo Helper",
-      "Contents/Frameworks/Paseo Helper (GPU).app",
-      "Contents/Frameworks/Paseo Helper (GPU).app/Contents/MacOS/Paseo Helper (GPU)",
-      "Contents/Frameworks/Paseo Helper (Renderer).app",
-      "Contents/Frameworks/Paseo Helper (Renderer).app/Contents/MacOS/Paseo Helper (Renderer)",
+      "Contents/Frameworks/Neko Agent Helper.app",
+      "Contents/Frameworks/Neko Agent Helper.app/Contents/MacOS/Neko Agent Helper",
+      "Contents/Frameworks/Neko Agent Helper (GPU).app",
+      "Contents/Frameworks/Neko Agent Helper (GPU).app/Contents/MacOS/Neko Agent Helper (GPU)",
+      "Contents/Frameworks/Neko Agent Helper (Renderer).app",
+      "Contents/Frameworks/Neko Agent Helper (Renderer).app/Contents/MacOS/Neko Agent Helper (Renderer)",
       "Contents/Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt",
-      "Contents/Resources/app.asar.unpacked/Paseo Helper (Plugin).app/Contents/MacOS/fake",
+      "Contents/Resources/app.asar.unpacked/Neko Agent Helper (Plugin).app/Contents/MacOS/fake",
     ]) {
       expect(forFile(libraryValidatedPath).entitlements, libraryValidatedPath).toBe(inheritPlist);
     }
@@ -449,24 +450,24 @@ describe("desktop packaging", () => {
 
     const root = mkdtempSync(join(tmpdir(), "paseo-darwin-smoke-test-"));
     try {
-      const appPath = join(root, "Paseo.app");
+      const appPath = join(root, "Neko Agent.app");
       const pluginHelperExe = join(
         appPath,
         "Contents",
         "Frameworks",
-        "Paseo Helper (Plugin).app",
+        "Neko Agent Helper (Plugin).app",
         "Contents",
         "MacOS",
-        "Paseo Helper (Plugin)",
+        "Neko Agent Helper (Plugin)",
       );
       const genericHelperExe = join(
         appPath,
         "Contents",
         "Frameworks",
-        "Paseo Helper.app",
+        "Neko Agent Helper.app",
         "Contents",
         "MacOS",
-        "Paseo Helper",
+        "Neko Agent Helper",
       );
       const bundledAddon = join(
         appPath,
@@ -492,19 +493,19 @@ describe("desktop packaging", () => {
       const entitlementsByPath = new Map<string, string>([
         [appPath, readFileSync(join(packageRoot, "build", "entitlements.mac.plist"), "utf8")],
         [
-          join(appPath, "Contents", "Frameworks", "Paseo Helper.app"),
+          join(appPath, "Contents", "Frameworks", "Neko Agent Helper.app"),
           readFileSync(join(packageRoot, "build", "entitlements.mac.inherit.plist"), "utf8"),
         ],
         [
-          join(appPath, "Contents", "Frameworks", "Paseo Helper (GPU).app"),
+          join(appPath, "Contents", "Frameworks", "Neko Agent Helper (GPU).app"),
           readFileSync(join(packageRoot, "build", "entitlements.mac.inherit.plist"), "utf8"),
         ],
         [
-          join(appPath, "Contents", "Frameworks", "Paseo Helper (Renderer).app"),
+          join(appPath, "Contents", "Frameworks", "Neko Agent Helper (Renderer).app"),
           readFileSync(join(packageRoot, "build", "entitlements.mac.inherit.plist"), "utf8"),
         ],
         [
-          join(appPath, "Contents", "Frameworks", "Paseo Helper (Plugin).app"),
+          join(appPath, "Contents", "Frameworks", "Neko Agent Helper (Plugin).app"),
           readFileSync(join(packageRoot, "build", "entitlements.mac.plugin.plist"), "utf8"),
         ],
       ]);
@@ -639,10 +640,10 @@ describe("desktop packaging", () => {
           arch: "arm64",
           log: () => {},
           spawnSync: createFakeSpawn({
-            missingRuntimeFlagFor: join(appPath, "Contents", "Frameworks", "Paseo Helper.app"),
+            missingRuntimeFlagFor: join(appPath, "Contents", "Frameworks", "Neko Agent Helper.app"),
           }),
         }),
-      ).toThrow(/Expected Hardened Runtime flag on Paseo Helper\.app/);
+      ).toThrow(/Expected Hardened Runtime flag on Neko Agent Helper\.app/);
 
       const badEntitlements = new Map(entitlementsByPath);
       badEntitlements.set(
@@ -656,7 +657,7 @@ describe("desktop packaging", () => {
           log: () => {},
           spawnSync: createFakeSpawn({ entitlementsOverride: badEntitlements }),
         }),
-      ).toThrow(/Unexpected macOS entitlements on Paseo\.app/);
+      ).toThrow(/Unexpected macOS entitlements on Neko Agent\.app/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

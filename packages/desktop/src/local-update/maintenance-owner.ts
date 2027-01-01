@@ -325,7 +325,7 @@ async function completeAcquisition(
     intent.schemaVersion !== 1 ||
     intent.digest !== digest ||
     !/^[a-f0-9]{64}$/.test(intent.nonce) ||
-    intent.executor.executable !== path.join(p.candidate, "Contents/MacOS/Paseo")
+    intent.executor.executable !== path.join(p.candidate, "Contents/MacOS/Neko Agent")
   )
     throw Error("Foreign maintenance acquisition intent");
   await assertAcquisitionExecutor(intent, runtime, recovering);
@@ -424,7 +424,7 @@ export class InstalledMaintenanceOwner {
     stranded?: StrandedMaintenanceClaimContext,
   ) {
     const p = maintenancePaths(userHome, plan.approval.capability.token);
-    const executable = path.join(p.candidate, "Contents/MacOS/Paseo");
+    const executable = path.join(p.candidate, "Contents/MacOS/Neko Agent");
     const executor = await runtime.inspect(runtime.pid);
     if (
       !executor ||

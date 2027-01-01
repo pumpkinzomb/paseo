@@ -21,7 +21,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
 RESOURCES_DIR=$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)
 
 MACOS_DIR="${RESOURCES_DIR}/../MacOS"
-MACOS_HELPER_EXECUTABLE="${RESOURCES_DIR}/../Frameworks/Paseo Helper (Plugin).app/Contents/MacOS/Paseo Helper (Plugin)"
+MACOS_HELPER_EXECUTABLE="${RESOURCES_DIR}/../Frameworks/Neko Agent Helper (Plugin).app/Contents/MacOS/Neko Agent Helper (Plugin)"
 
 # macOS CLI invocations must enter Electron through the Plugin Helper: it runs
 # as an LSUIElement agent (avoiding main APPL Dock/UI lifecycle inheritance)
@@ -29,7 +29,7 @@ MACOS_HELPER_EXECUTABLE="${RESOURCES_DIR}/../Frameworks/Paseo Helper (Plugin).ap
 # forked plugin workers can load third-party native .node addons.
 if [ -d "${MACOS_DIR}" ]; then
   if [ ! -x "${MACOS_HELPER_EXECUTABLE}" ]; then
-    echo "Bundled Paseo Helper (Plugin) executable not found at ${MACOS_HELPER_EXECUTABLE}" >&2
+    echo "Bundled Neko Agent Helper (Plugin) executable not found at ${MACOS_HELPER_EXECUTABLE}" >&2
     exit 1
   fi
   APP_EXECUTABLE="${MACOS_HELPER_EXECUTABLE}"

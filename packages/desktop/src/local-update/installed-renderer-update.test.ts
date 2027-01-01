@@ -44,7 +44,7 @@ vi.mock("./renderer-generation-store.js", () => ({
   }),
 }));
 
-const installedBundle = "/test-user/Documents/Paseo/Paseo.app";
+const installedBundle = "/test-user/Documents/Paseo/Neko Agent.app";
 const digest = "b".repeat(64);
 const offer = {
   schemaVersion: 1,
@@ -65,7 +65,9 @@ describe.skipIf(process.platform !== "darwin")("installed button-free renderer u
     m.socket.mockResolvedValue(() => undefined);
     m.mkdir.mockResolvedValue(undefined);
     m.verifyInstalled.mockResolvedValue(undefined);
-    m.inspectInstalled.mockResolvedValue({ rendererUpdateEvidence: { runtimeDigest: offer.baseRuntime } });
+    m.inspectInstalled.mockResolvedValue({
+      rendererUpdateEvidence: { runtimeDigest: offer.baseRuntime },
+    });
   });
 
   async function fixture() {
@@ -130,8 +132,8 @@ describe.skipIf(process.platform !== "darwin")("installed button-free renderer u
 
   it.each([
     installedBundle,
-    "/Applications/Paseo.app",
-    "/test-user/Applications/Paseo.app",
+    "/Applications/Neko Agent.app",
+    "/test-user/Applications/Neko Agent.app",
   ])("starts the same UI-only lane from %s on first use", async (bundle) => {
     m.appPath.mockReturnValue(bundle + "/Contents/Resources/app.asar");
     const f = await fixture();
@@ -151,8 +153,8 @@ describe.skipIf(process.platform !== "darwin")("installed button-free renderer u
   });
 
   it.each([
-    "/test-user/Downloads/Paseo.app",
-    "/private/var/AppTranslocation/Paseo.app",
+    "/test-user/Downloads/Neko Agent.app",
+    "/private/var/AppTranslocation/Neko Agent.app",
     "/Applications/Paseo Copy.app",
   ])("does not claim shared state or a socket from %s", async (bundle) => {
     m.appPath.mockReturnValue(bundle + "/Contents/Resources/app.asar");

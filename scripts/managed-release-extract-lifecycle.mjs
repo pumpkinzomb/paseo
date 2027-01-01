@@ -69,7 +69,7 @@ export async function reclaimFreshReleaseExtraction(
   outcome,
   { active = attemptInUse, wait = delay, verify },
 ) {
-  const file = path.join(owned.scratch, "Paseo.app");
+  const file = path.join(owned.scratch, "Neko Agent.app");
   const quarantine = path.join(owned.scratch, ".retired-verification.pending");
   try {
     await verify();
@@ -82,7 +82,7 @@ export async function reclaimFreshReleaseExtraction(
     if (!(await stillOwned(owned, file, snapshot)) || (await active(file)))
       return "retained-uncertain";
     // Fixed newly created private destination; never replace someone else's artifact.
-    const detached = path.join(quarantine, "Paseo.app");
+    const detached = path.join(quarantine, "Neko Agent.app");
     await fs.rename(file, detached);
     await verify();
     if (

@@ -5,7 +5,6 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import {
-  mkdtemp,
   chmod,
   symlink,
   lstat,
@@ -17,7 +16,7 @@ import {
   realpath,
   rename,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createTempDir, removeTempDir } from "../test-utils/temp-dir.js";
 import path from "node:path";
 import {
   assertInstalledMaintenanceDestination,
@@ -42,11 +41,11 @@ async function fixture(run: (f: Awaited<ReturnType<typeof setup>>) => Promise<vo
   try {
     await run(f);
   } finally {
-    await rm(f.home, { recursive: true, force: true });
+    await removeTempDir(f.home);
   }
 }
 async function setup() {
-  const home = await realpath(await mkdtemp(path.join(tmpdir(), "finalize-installed-")));
+  const home = await realpath(await createTempDir("finalize-installed-"));
   const root = path.join(home, ".paseo-installed"),
     active = path.join(root, "daemon-update-v1");
   await mkdir(root, { mode: 0o700 });
@@ -1156,7 +1155,7 @@ test.each(["unknown", "symlink", "hardlink", "incomplete", "duplicate", "foreign
   "next control inspection refuses %s before creating destination",
   async (kind) => {
     await fixture(async (f) => {
-      const { link, symlink } = await import("node:fs/promises");
+      const { link } = await import("node:fs/promises");
       const legacy = path.join(f.root, "maintenance-v1"),
         catalog = path.join(f.root, "maintenance-transactions-v1");
       await completedControl(legacy, f.receipt);
@@ -1187,8 +1186,12 @@ test("an older released owner PID does not block startup or the next install", a
     const historicControl = path.join(catalog, historical.token);
     await completedControl(historicControl, historical, {}, undefined, reused);
     await completedControl(path.join(catalog, f.receipt.token), f.receipt);
-    await expect(assertInstalledMaintenanceDestination(f.home, "1".repeat(32), f.receipt)).resolves.toBeUndefined();
-    await expect(finalizeCompletedInstalledUpdate({ ...f.input, startupReceiptOnly: true })).resolves.toBe(true);
+    await expect(
+      assertInstalledMaintenanceDestination(f.home, "1".repeat(32), f.receipt),
+    ).resolves.toBeUndefined();
+    await expect(
+      finalizeCompletedInstalledUpdate({ ...f.input, startupReceiptOnly: true }),
+    ).resolves.toBe(true);
     expect(await readdir(historicControl)).toContain("release-intent.json");
   });
 });
@@ -1196,10 +1199,15 @@ test("an older released owner PID does not block startup or the next install", a
 test("startup still rejects an active executor on the exact current release", async () => {
   await fixture(async (f) => {
     const exact = path.join(f.root, "maintenance-transactions-v1", f.receipt.token);
-    const active = { pid: process.pid, startedAt: "still present fixture", executable: "/fixture/Paseo" };
+    const active = {
+      pid: process.pid,
+      startedAt: "still present fixture",
+      executable: "/fixture/Paseo",
+    };
     await completedControl(exact, f.receipt, {}, undefined, active);
-    await expect(finalizeCompletedInstalledUpdate({ ...f.input, startupReceiptOnly: true }))
-      .rejects.toThrow("Historical maintenance owner is present or uncertain");
+    await expect(
+      finalizeCompletedInstalledUpdate({ ...f.input, startupReceiptOnly: true }),
+    ).rejects.toThrow("Historical maintenance owner is present or uncertain");
     expect(await readdir(f.active)).toContain("hold.json");
   });
 });
@@ -1210,7 +1218,12 @@ test("a recycled executor PID does not invalidate an already finalized startup r
     const exact = path.join(f.root, "maintenance-transactions-v1", f.receipt.token);
     const reused = { pid: process.pid, startedAt: "old process", executable: "/fixture/Paseo" };
     await completedControl(exact, f.receipt, {}, undefined, reused);
-    const input = { ...f.input, connectionOnly: true, startupReceiptOnly: true as const, readLive: async () => null };
+    const input = {
+      ...f.input,
+      connectionOnly: true,
+      startupReceiptOnly: true as const,
+      readLive: async () => null,
+    };
     await expect(finalizeCompletedInstalledUpdate(input)).resolves.toBe(false);
     expect(await readdir(f.active)).toEqual([]);
   });
@@ -1231,30 +1244,55 @@ test("archives only a fully released exact native handoff after its registered d
       assertRecoverySafe: async () => {},
       processes: {
         inspect: async (pid: number) => {
-          if (pid === process.pid) return { status: "alive" as const, snapshot: {
-            pid, startedAt: "current", commandLine: "/fixture",
-          } };
+          if (pid === process.pid)
+            return {
+              status: "alive" as const,
+              snapshot: {
+                pid,
+                startedAt: "current",
+                commandLine: "/fixture",
+              },
+            };
           return status === "error" ? { status, error: new Error("unavailable") } : { status };
         },
       },
     };
     const before = await readFile(path.join(f.root, "daemon.json"), "utf8");
-    await expect(inspectReleasedOfflineCompletion(offline, {})).rejects.toThrow("stopped registered daemon");
-    await expect(inspectReleasedOfflineCompletion({ ...offline, releasedOfflineRecovery: {
-      ...offline.releasedOfflineRecovery, planDigest: "f".repeat(64),
-    } }, ports)).rejects.toThrow("Exact released offline");
+    await expect(inspectReleasedOfflineCompletion(offline, {})).rejects.toThrow(
+      "stopped registered daemon",
+    );
+    await expect(
+      inspectReleasedOfflineCompletion(
+        {
+          ...offline,
+          releasedOfflineRecovery: {
+            ...offline.releasedOfflineRecovery,
+            planDigest: "f".repeat(64),
+          },
+        },
+        ports,
+      ),
+    ).rejects.toThrow("Exact released offline");
     status = "error";
-    await expect(inspectReleasedOfflineCompletion(offline, ports)).rejects.toThrow("stopped registered daemon");
+    await expect(inspectReleasedOfflineCompletion(offline, ports)).rejects.toThrow(
+      "stopped registered daemon",
+    );
     status = "not-found";
     await expect(inspectReleasedOfflineCompletion(offline, ports)).resolves.toEqual(f.receipt);
-    const startup = await resolveStartupReleasedOfflineCompletion({ ...f.input, readLive: async () => null }, f.receipt.token, ports);
+    const startup = await resolveStartupReleasedOfflineCompletion(
+      { ...f.input, readLive: async () => null },
+      f.receipt.token,
+      ports,
+    );
     expect(startup).toMatchObject({ releasedOfflineRecovery: offline.releasedOfflineRecovery });
     expect(await readdir(f.active)).toContain("hold.json");
     expect(await finalizeCompletedInstalledUpdate(startup!, ports)).toBe(true);
     expect(await readdir(f.active)).toEqual([]);
     expect(await readFile(path.join(f.root, "daemon.json"), "utf8")).toBe(before);
     const archived = path.join(f.root, "completed-daemon-updates-v1", f.receipt.token);
-    expect(JSON.parse(await readFile(path.join(archived, "receipt.json"), "utf8"))).toEqual(f.receipt);
+    expect(JSON.parse(await readFile(path.join(archived, "receipt.json"), "utf8"))).toEqual(
+      f.receipt,
+    );
   });
 });
 
@@ -1332,7 +1370,7 @@ test("reads released direct maintenance for only its exact live archive and inst
       capability: f.hold,
     };
     const parent = path.join(f.home, "Documents", "Paseo");
-    const installed = path.join(parent, "Paseo.app");
+    const installed = path.join(parent, "Neko Agent.app");
     await mkdir(installed, { mode: 0o755, recursive: true });
     await chmod(installed, 0o755); // The signed bundle ships in this mode; do not depend on umask.
     const id = async (file: string) => {
@@ -1400,9 +1438,9 @@ test("reads released direct maintenance for only its exact live archive and inst
     const historical = { ...f.receipt, token: "8".repeat(32), instance: f.old };
     const historicalControl = path.join(f.root, "maintenance-v1");
     await completedControl(historicalControl, historical);
-    async function remount(control: string, differentInode = false) {
-      const intentPath = path.join(control, "acquisition-intent.json");
-      const completePath = path.join(control, "acquisition-complete.json");
+    async function remount(controlDir: string, differentInode = false) {
+      const intentPath = path.join(controlDir, "acquisition-intent.json");
+      const completePath = path.join(controlDir, "acquisition-complete.json");
       const original = await readFile(intentPath, "utf8");
       const originalComplete = await readFile(completePath, "utf8");
       const intent = JSON.parse(original);
@@ -1487,7 +1525,7 @@ test("reads released direct maintenance for only its exact live archive and inst
         return f.receipt.instance;
       }),
     ).rejects.toThrow("Installed app bundle identity changed");
-    await rm(installed, { recursive: true });
+    await removeTempDir(installed);
     await rename(installed + ".mid-read", installed);
     const parked = installed + ".fixture";
     await rename(installed, parked);
@@ -1498,7 +1536,7 @@ test("reads released direct maintenance for only its exact live archive and inst
     await mkdir(installed, { mode: 0o755 });
     await expect(inspect()).rejects.toThrow("authority does not match");
     await expect(inspectClosed()).rejects.toThrow("sealed direct predecessor");
-    await rm(installed, { recursive: true });
+    await removeTempDir(installed);
     await rename(parked, installed);
     const baseIdentity = {
       token: f.receipt.token,
@@ -1581,7 +1619,7 @@ test("released macOS maintenance owner does not block on a later process reusing
   const owner = {
     pid: 62755,
     startedAt: "Tue Nov 24 04:09:59 2026",
-    executable: "/private/Build Space/Candidate.app/Contents/MacOS/Paseo",
+    executable: "/private/Build Space/Candidate.app/Contents/MacOS/Neko Agent",
   };
   const live = (startedAt: string | null, commandLine: string | null, pid = owner.pid) =>
     ({ status: "alive", snapshot: { pid, startedAt, commandLine } }) as const;
@@ -1592,7 +1630,7 @@ test("released macOS maintenance owner does not block on a later process reusing
     live(owner.startedAt, osProcess),
     live("Mon Nov 23 05:43:00 2026", osProcess),
     live(later, owner.executable + " --paseo-installed-maintenance=apply"),
-    live(later, "/replaced/Candidate.app/Contents/MacOS/Paseo"),
+    live(later, "/replaced/Candidate.app/Contents/MacOS/Neko Agent"),
     live(later, "/private/Build"),
     live(later, "replayd"),
     live(later, osProcess, owner.pid + 1),
@@ -1638,16 +1676,22 @@ test("startup releases only matching retirement fences after the owner actually 
       await writeFile(handoff, JSON.stringify({ ...record, role: "handoff" }));
       const lease = path.join(f.root, ".version-archive-exclusive-v1.lock");
       const rootIdentity = await lstat(f.root, { bigint: true });
-      await writeFile(lease, JSON.stringify({
-        schemaVersion: 1,
-        nonce: "90000000-0000-4000-8000-000000000002",
-        ownerPid: child.pid,
-        deploymentIdentity: { dev: String(rootIdentity.dev), ino: String(rootIdentity.ino) },
-        operation: {
-          kind: "retire", currentToken: f.receipt.token, installedRevision: f.receipt.revision,
-          approvalDigest: record.approvalDigest,
-        },
-      }), { mode: 0o600 });
+      await writeFile(
+        lease,
+        JSON.stringify({
+          schemaVersion: 1,
+          nonce: "90000000-0000-4000-8000-000000000002",
+          ownerPid: child.pid,
+          deploymentIdentity: { dev: String(rootIdentity.dev), ino: String(rootIdentity.ino) },
+          operation: {
+            kind: "retire",
+            currentToken: f.receipt.token,
+            installedRevision: f.receipt.revision,
+            approvalDigest: record.approvalDigest,
+          },
+        }),
+        { mode: 0o600 },
+      );
       await recoverInterruptedArchiveRetirement(f.home);
       await expect(lstat(lease)).rejects.toMatchObject({ code: "ENOENT" });
       await expect(lstat(provision)).rejects.toMatchObject({ code: "ENOENT" });

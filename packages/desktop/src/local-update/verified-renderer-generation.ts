@@ -48,7 +48,7 @@ export function createVerifiedRendererGenerationResolver({
       throw new Error("Renderer update approval does not match the requested generation");
     }
     const current = await getCurrent();
-    const bundle = path.join(artifactRoot, renderer, "Paseo.app");
+    const bundle = path.join(artifactRoot, renderer, "Neko Agent.app");
     const candidate = await verifyCandidate(bundle);
     const eligible = candidate.rendererArtifactBase
       ? candidate.rendererArtifactBase === baseRuntime &&

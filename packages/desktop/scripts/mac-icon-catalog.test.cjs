@@ -40,18 +40,18 @@ test(
   async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "neko-mac-icon-bundle-test-"));
     try {
-      const contents = path.join(dir, "Paseo.app", "Contents");
+      const contents = path.join(dir, "Neko Agent.app", "Contents");
       await fs.mkdir(path.join(contents, "Resources"), { recursive: true });
       const plist = path.join(contents, "Info.plist");
       const fallback = await fs.readFile(path.resolve(__dirname, "../assets/neko-agent/icon.icns"));
       await fs.writeFile(path.join(contents, "Resources", "icon.icns"), fallback);
       await fs.mkdir(path.join(contents, "MacOS"));
-      await fs.writeFile(path.join(contents, "MacOS", "Paseo"), "#!/bin/sh\nexit 0\n", {
+      await fs.writeFile(path.join(contents, "MacOS", "Neko Agent"), "#!/bin/sh\nexit 0\n", {
         mode: 0o755,
       });
       await fs.writeFile(
         plist,
-        '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIconFile</key><string>icon.icns</string><key>CFBundleName</key><string>Paseo</string><key>CFBundleDisplayName</key><string>Paseo</string><key>CFBundleDevelopmentRegion</key><string>en</string><key>CFBundleIdentifier</key><string>invalid.local.neko-packaging-test</string><key>CFBundleExecutable</key><string>Paseo</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>',
+        '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIconFile</key><string>icon.icns</string><key>CFBundleName</key><string>Neko Agent</string><key>CFBundleDisplayName</key><string>Neko Agent</string><key>CFBundleDevelopmentRegion</key><string>en</string><key>CFBundleIdentifier</key><string>invalid.local.neko-packaging-test</string><key>CFBundleExecutable</key><string>Neko Agent</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>',
       );
       const local = require("../electron-builder.local.cjs");
       for (const key of ["CFBundleName", "NekoProductName"]) {
@@ -65,7 +65,7 @@ test(
       }
       await buildMacIconCatalog({
         appOutDir: dir,
-        bundleName: "Paseo",
+        bundleName: "Neko Agent",
         master,
       });
       assert.ok((await fs.stat(path.join(contents, "Resources", "Assets.car"))).size > 0);
@@ -81,15 +81,42 @@ test(
       );
       assert.equal(read("CFBundleName"), read("CFBundleExecutable"));
       assert.equal(read("NekoProductName"), "Neko Agent");
-      assert.equal(read("CFBundleExecutable"), "Paseo");
+      assert.equal(read("CFBundleExecutable"), "Neko Agent");
       const spotlight = execFileSync(
         "/usr/bin/mdimport",
-        ["-t", "-d2", path.join(dir, "Paseo.app")],
+        ["-t", "-d2", path.join(dir, "Neko Agent.app")],
         { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       );
       for (const lang of ["en", "ko", "ja"]) {
         assert.ok(spotlight.includes(lang + ' = "Neko Agent";'));
       }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "window permission helper embeds the product name with its original signing ID",
+  { skip: process.platform !== "darwin", timeout: 150000 },
+  async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "neko permission helper-"));
+    try {
+      const { buildNativeHelper } = require("./maintenance-rename");
+      const { displayName } = require("../src/product-identity.json");
+      const file = await buildNativeHelper(dir, process.arch, displayName, "window-assist");
+      const input = execFileSync("/usr/bin/otool", ["-X", "-P", file]);
+      const plist = JSON.parse(
+        execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", "-"], {
+          input,
+          encoding: "utf8",
+        }),
+      );
+      assert.equal(plist.CFBundleName, displayName);
+      assert.equal(plist.CFBundleDisplayName, displayName);
+      assert.equal(plist.CFBundleIdentifier, "paseo-window-assist");
+      assert.equal(plist.CFBundleExecutable, path.basename(file));
+      assert.ok(!(await fs.readdir(dir)).some((name) => name.startsWith(".window-info-")));
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

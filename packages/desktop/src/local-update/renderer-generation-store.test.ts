@@ -72,7 +72,7 @@ it("retains booted, trial, offered, rollback and busy bundles while retiring old
   for (const renderer of ids) {
     const dir = path.join(root, renderer);
     await mkdir(dir, { mode: 0o700 });
-    await mkdir(path.join(dir, "Paseo.app"));
+    await mkdir(path.join(dir, "Neko Agent.app"));
     await writeFile(path.join(dir, "approval.json"), "{}");
     if (renderer === offer) await new Promise((resolve) => setTimeout(resolve, 25));
   }
@@ -83,7 +83,7 @@ it("retains booted, trial, offered, rollback and busy bundles while retiring old
       protectedIds: async () => new Set([offer!, booted!, trial!]),
       inUse: async (file) => path.basename(file) === busy,
       verify: async (item) =>
-        path.join(root, item.renderer, "Paseo.app/Contents/Resources/app-dist"),
+        path.join(root, item.renderer, "Neko Agent.app/Contents/Resources/app-dist"),
     },
   );
   expect(count).toBe(1);

@@ -214,13 +214,16 @@ async function maintenanceFixture(
   versions?: { predecessor: string; candidate: string; legacyControl?: true },
   originalOffline = false,
 ) {
-  const legacyControl = versions?.legacyControl === true;
+  const hasLegacyControl = () => versions?.legacyControl === true;
+  const legacyControl = hasLegacyControl();
   const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "paseo-maintenance-")));
   cleanups.push(() => rm(home, { recursive: true, force: true }));
   const token = "e".repeat(32),
     p = maintenancePaths(home, token);
   for (const dir of [p.transaction, p.installed, p.staged, p.candidate])
     await mkdir(dir, { recursive: true, mode: 0o700 });
+  const releaseVersion = (actual: string, fallback: string) =>
+    actualReleaseVersions ? actual : fallback;
   const old = {
     uid: process.getuid!(),
     home,
@@ -228,13 +231,13 @@ async function maintenanceFixture(
     pid: 100,
     startedAt: "old",
     listen: "127.0.0.1:12345",
-    version: actualReleaseVersions ? "0.16.11" : "1.0.0",
+    version: releaseVersion("0.16.11", "1.0.0"),
   };
   const current = {
     ...old,
     pid: 200,
     startedAt: "current",
-    version: versions?.predecessor ?? (actualReleaseVersions ? "0.16.12" : "1.1.0"),
+    version: versions?.predecessor ?? releaseVersion("0.16.12", "1.1.0"),
   };
   await writeFile(path.join(home, "server-id"), current.serverId, { mode: 0o600 });
   const prior = {
@@ -250,7 +253,7 @@ async function maintenanceFixture(
     token,
     oldRevision: prior.nextRevision,
     nextRevision: "f".repeat(40),
-    nextVersion: versions?.candidate ?? (actualReleaseVersions ? "0.16.15" : "1.2.0"),
+    nextVersion: versions?.candidate ?? releaseVersion("0.16.15", "1.2.0"),
     original: current,
   };
   const offer = (c: typeof cap) => ({
@@ -290,7 +293,9 @@ async function maintenanceFixture(
     revision: prior.nextRevision,
     version: current.version,
     digest: "1".repeat(64),
-    asarSha256: legacyControl ? "6de6511857d283abaed563321a5b1e20cd59451455ef959b69700a262836bebb" : "2".repeat(64),
+    asarSha256: legacyControl
+      ? "6de6511857d283abaed563321a5b1e20cd59451455ef959b69700a262836bebb"
+      : "2".repeat(64),
   };
   const candidate = {
     revision: cap.nextRevision,
@@ -310,7 +315,7 @@ async function maintenanceFixture(
     ...cap,
     token: "9".repeat(32),
     nextRevision: "9".repeat(40),
-    nextVersion: actualReleaseVersions ? "0.16.14" : "1.1.9",
+    nextVersion: releaseVersion("0.16.14", "1.1.9"),
   };
   const generation = "11111111-1111-4111-8111-111111111111";
   const mailbox = path.join(p.root, "update-control", generation);
@@ -557,7 +562,7 @@ import { maintenancePublish } from "./installed-maintenance.js";
 
 async function physicalOwnerFixture(crashAt: string, initialPid = 10000) {
   const f = await maintenanceFixture();
-  const executable = path.join(f.p.candidate, "Contents/MacOS/Paseo");
+  const executable = path.join(f.p.candidate, "Contents/MacOS/Neko Agent");
   await mkdir(path.dirname(executable), { recursive: true, mode: 0o700 });
   await writeFile(executable, "signed-executable-port", { mode: 0o700 });
   let pid = initialPid,
@@ -1569,7 +1574,7 @@ async function strandedFixture() {
   const executor = {
     pid: 404,
     startedAt: "old executor",
-    executable: path.join(f.p.candidate, "Contents/MacOS/Paseo"),
+    executable: path.join(f.p.candidate, "Contents/MacOS/Neko Agent"),
   };
   const marker = { ...proof, owner: executor };
   await f.put(path.join(f.p.control, "approved-plan.json"), plan);
@@ -1711,7 +1716,7 @@ async function correctedOwnerFixture(finalized = false) {
   };
   const plan = installedMaintenancePlanSchema.parse({ ...f.preview.plan, stranded: scope });
   const digest = maintenancePlanDigest(plan);
-  const executable = path.join(f.p.candidate, "Contents/MacOS/Paseo");
+  const executable = path.join(f.p.candidate, "Contents/MacOS/Neko Agent");
   await mkdir(path.dirname(executable), { recursive: true, mode: 0o700 });
   await writeFile(executable, "signed-owner-fixture", { mode: 0o700 });
   await f.put(path.join(f.p.control, "approved-plan.json"), plan);
@@ -2019,7 +2024,9 @@ it("updates an offline finalized installation without stopping or starting the o
     runInstalledMaintenance(f.home, f.preview.plan, f.preview.digest, "apply", f.ports),
   ).resolves.toMatchObject({ state: "complete" });
   expect(f.counts()).toEqual({ stops: 0, starts: 1 });
-  expect(await readFile(path.join(f.home, "user-data"), "utf8")).toBe("history/auth/drafts preserved");
+  expect(await readFile(path.join(f.home, "user-data"), "utf8")).toBe(
+    "history/auth/drafts preserved",
+  );
   const registered = JSON.parse(await readFile(path.join(f.p.root, "daemon.json"), "utf8"));
   expect(registered).toMatchObject({ pid: 300, version: f.preview.plan.candidate.version });
 });
@@ -2058,17 +2065,23 @@ it("binds finalized live maintenance to the replacement server after a registere
     ...f.preview.plan.approval,
     capability: { ...f.preview.plan.approval.capability, original, token },
   };
-  const ports = { ...f.ports, assertOriginal: async (actual: HandoffIdentity) => {
-    expect(actual).toEqual(original);
-    return { workerPid: 272 };
-  } };
+  const ports = {
+    ...f.ports,
+    assertOriginal: async (actual: HandoffIdentity) => {
+      expect(actual).toEqual(original);
+      return { workerPid: 272 };
+    },
+  };
   const result = await inspectInstalledMaintenance(f.home, next, ports);
   expect(result.plan.precommit?.finalized).toBe(true);
   expect(result.plan.approval.capability.original).toEqual(original);
   expect(await f.ports.readArchivedApplied!(f.home)).toEqual(archived);
-  await expect(inspectInstalledMaintenance(f.home, next, {
-    ...ports, assertOriginal: async () => ({ workerPid: 272, offline: true as const }),
-  })).rejects.toThrow();
+  await expect(
+    inspectInstalledMaintenance(f.home, next, {
+      ...ports,
+      assertOriginal: async () => ({ workerPid: 272, offline: true as const }),
+    }),
+  ).rejects.toThrow();
 });
 it.each(["approval.json", "unknown", "hold.json"])(
   "finalized direct maintenance rejects newly present %s before claiming",
@@ -2130,23 +2143,28 @@ it.each(["archive", "offer", "registration"])(
   },
 );
 
-
 it("requires the exact retired empty mailbox for the signed legacy release and preserves user state on migration", async () => {
   const f = await maintenanceFixture(false, false, true, {
-    predecessor: "0.19.1", candidate: "0.19.3", legacyControl: true,
+    predecessor: "0.19.1",
+    candidate: "0.19.3",
+    legacyControl: true,
   });
   expect(f.preview.plan.precommit).toMatchObject({ finalized: true, legacyFinalizedControl: true });
   expect(f.preview.plan.originalWorkerPid).toBe(201);
   const oldDescriptor = JSON.parse(f.preview.plan.precommit!.control.bytes);
   expect(oldDescriptor.workerPid).toBe(101);
   await f.put(f.requestPath, {});
-  await expect(runInstalledMaintenance(f.home, f.preview.plan, f.preview.digest, "apply", f.ports))
-    .rejects.toThrow();
+  await expect(
+    runInstalledMaintenance(f.home, f.preview.plan, f.preview.digest, "apply", f.ports),
+  ).rejects.toThrow();
   expect(f.counts()).toEqual({ stops: 0, starts: 0 });
   await rm(f.requestPath);
-  await expect(runInstalledMaintenance(f.home, f.preview.plan, f.preview.digest, "apply", f.ports))
-    .resolves.toMatchObject({ state: "complete" });
-  expect(await readFile(path.join(f.home, "user-data"), "utf8")).toBe("history/auth/drafts preserved");
+  await expect(
+    runInstalledMaintenance(f.home, f.preview.plan, f.preview.digest, "apply", f.ports),
+  ).resolves.toMatchObject({ state: "complete" });
+  expect(await readFile(path.join(f.home, "user-data"), "utf8")).toBe(
+    "history/auth/drafts preserved",
+  );
 });
 
 it("rejects legacy recovery for an unrelated signed revision", async () => {
@@ -2155,10 +2173,19 @@ it("rejects legacy recovery for an unrelated signed revision", async () => {
   const candidate = maintenancePaths(f.home, token).candidate;
   await mkdir(candidate, { recursive: true, mode: 0o700 });
   await f.put(path.join(candidate, "bundle.json"), f.preview.plan.candidate);
-  await expect(inspectInstalledMaintenance(f.home, {
-    ...f.preview.plan.approval, capability: { ...f.preview.plan.approval.capability, token },
-  }, {
-    ...f.ports, legacyFinalizedControl: true, assertOriginal: async () => ({ workerPid: 201 }),
-  })).rejects.toThrow("Legacy finalized control");
+  await expect(
+    inspectInstalledMaintenance(
+      f.home,
+      {
+        ...f.preview.plan.approval,
+        capability: { ...f.preview.plan.approval.capability, token },
+      },
+      {
+        ...f.ports,
+        legacyFinalizedControl: true,
+        assertOriginal: async () => ({ workerPid: 201 }),
+      },
+    ),
+  ).rejects.toThrow("Legacy finalized control");
   expect(f.counts()).toEqual({ stops: 0, starts: 0 });
 });

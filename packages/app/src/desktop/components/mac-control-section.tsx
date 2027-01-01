@@ -84,15 +84,7 @@ function useAccess() {
   const seq = useRef(0);
   const run = useCallback(
     async (
-      action:
-        | "status"
-        | "allow"
-        | "cancel"
-        | "drag"
-        | "screen"
-        | "open"
-        | "revoke"
-        | "revoke-claude",
+      action: "status" | "allow" | "cancel" | "drag" | "screen" | "open" | "revoke",
       id?: string,
     ) => {
       const bridge = getDesktopHost()?.macControl;
@@ -100,7 +92,7 @@ function useAccess() {
         showError(true);
         return;
       }
-      const change = ["allow", "cancel", "revoke", "revoke-claude"].includes(action);
+      const change = ["allow", "cancel", "revoke"].includes(action);
       const order = ++seq.current;
       if (change) setBusy(true);
       try {
@@ -141,7 +133,6 @@ function useAccess() {
   const approve = useCallback(() => void run("allow", request), [run, request]);
   const cancel = useCallback(() => void run("cancel", request), [run, request]);
   const revoke = useCallback(() => void run("revoke"), [run]);
-  const revokeClaude = useCallback(() => void run("revoke-claude"), [run]);
   const drag = useCallback(
     (event: React.DragEvent<HTMLDivElement>) => {
       event.preventDefault();
@@ -154,7 +145,6 @@ function useAccess() {
     state,
     refreshNow,
     revoke,
-    revokeClaude,
     drag,
     cancel,
     busy,
@@ -216,7 +206,13 @@ export function MacControlSection() {
             )}
           </SettingsRow>
         ) : null}
-        <MacControlGrant controls={controls} />
+        {state?.desktop ? (
+          <SettingsRow label={t("macControl.coordinator")} hint={t("macControl.full")}>
+            <Button variant="outline" disabled={busy} onPress={controls.revoke}>
+              {t("macControl.revoke")}
+            </Button>
+          </SettingsRow>
+        ) : null}
         {error ? (
           <Text accessibilityRole="alert" style={styles.error}>
             {t("macControl.error")}
@@ -224,26 +220,6 @@ export function MacControlSection() {
         ) : null}
       </SettingsCard>
     </SettingsSection>
-  );
-}
-
-function MacControlGrant({ controls }: { controls: ReturnType<typeof useAccess> }) {
-  const { t } = useTranslation();
-  const { state, busy, revoke } = controls;
-  if (!state?.desktop && !state?.claude) return null;
-  return (
-    <SettingsRow
-      label={t("macControl.coordinator")}
-      hint={state.desktop ? t("macControl.full") : t("macControl.limited")}
-    >
-      <Button
-        variant="outline"
-        disabled={busy}
-        onPress={state.desktop ? revoke : controls.revokeClaude}
-      >
-        {t("macControl.revoke")}
-      </Button>
-    </SettingsRow>
   );
 }
 

@@ -19,9 +19,9 @@ if (
 module.exports = {
   extends: path.join(__dirname, "electron-builder.yml"),
   appId: identity.managedBundleId,
-  // A managed upgrade keeps the existing bundle, executable, and helper paths.
-  productName: identity.managedBundleName,
-  executableName: identity.managedBundleName,
+  // The bundle, main executable and Electron helpers must share one name.
+  productName: identity.displayName,
+  executableName: identity.displayName,
   electronDist: path.join(path.dirname(require.resolve("electron/package.json")), "dist"),
   directories: { output: path.join(root, ".lab", "packaged") },
   publish: null,
@@ -41,9 +41,9 @@ module.exports = {
     // On macOS the unlocalized name must match the on-disk bundle before
     // Finder and Spotlight use the localized display name installed by afterPack.
     extendInfo: {
-      CFBundleDisplayName: identity.managedBundleName,
+      CFBundleDisplayName: identity.displayName,
       // Electron resolves its Helper.app from the unlocalized bundle name.
-      CFBundleName: identity.managedBundleName,
+      CFBundleName: identity.displayName,
       NekoProductName: identity.displayName,
       CFBundleDevelopmentRegion: "en",
       NSCalendarsFullAccessUsageDescription:

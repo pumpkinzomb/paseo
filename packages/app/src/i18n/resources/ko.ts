@@ -65,7 +65,6 @@ export const ko: TranslationResources = {
     next: "ChatGPT에서 이 터널을 개인 플러그인으로 추가하세요. 개인 닷에 연결 코드를 pair로 지정해 neko.request를 구독하고, 이벤트마다 get_neko_request로 요청을 읽은 뒤 같은 request_id와 답변 text로 reply_to_neko를 한 번 호출해 달라고 해 주세요.",
   },
   macControl: {
-    limited: "허용한 앱에서만 대화를 읽고 모델에 전달하거나 메시지를 보낼 수 있어요.",
     screen: "화면 기록",
     screenHint: "선택한 창을 캡처해 모델에 보낼 때만 필요해요. 소리는 녹음하지 않아요.",
     setup: "손쉬운 사용 허용",

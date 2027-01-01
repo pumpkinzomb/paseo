@@ -137,7 +137,7 @@ test("retires the exact notarized transport copy after use, even on retry", asyn
   const { input, apps } = await fixture(t);
   input.producer = { source: path.join(input.root, "source"), attemptId: "attempt-abcdef" };
   const state = path.join(input.root, "build-" + input.current.build + "-abcdef");
-  const copy = path.join(state, "stapled", "Paseo.app");
+  const copy = path.join(state, "stapled", "Neko Agent.app");
   await fs.cp(apps[0], copy, { recursive: true });
   await fs.writeFile(path.join(state, "notary-and-staple.ok"), input.current.build);
   const first = await retireExpiredLocalBuilds({ ...input, inUse: async (p) => p === copy });

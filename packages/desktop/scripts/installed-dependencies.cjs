@@ -28,7 +28,7 @@ const files = [
   "Resources/neko-dependencies.cjs",
 ];
 const executables = [
-  "MacOS/Paseo",
+  "MacOS/Neko Agent",
   "Resources/bin/paseo",
   "Resources/bin/agent/docker",
   ...[
@@ -59,7 +59,7 @@ async function checkArchive(file) {
   });
   const entries = new Set();
   for (const line of stdout.split("\n")) {
-    const match = /^(-\S+)\s+\S+\s+\S+\s+(\d+)\s+.*?\sPaseo\.app\/Contents\/(.+)$/.exec(line);
+    const match = /^(-\S+)\s+\S+\s+\S+\s+(\d+)\s+.*?\sNeko Agent\.app\/Contents\/(.+)$/.exec(line);
     if (!match) continue;
     const [, mode, size, name] = match;
     if (!required.includes(name)) continue;

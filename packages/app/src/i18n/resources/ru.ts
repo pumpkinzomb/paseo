@@ -7,8 +7,6 @@ export const ru: TranslationResources = {
   permissionCenter: en.permissionCenter,
   dotLink: en.dotLink,
   macControl: {
-    limited:
-      "Только в разрешённых приложениях можно читать чаты, передавать их модели и отправлять сообщения.",
     screen: "Запись экрана",
     screenHint: "Для отправки снимка выбранного окна модели. Звук не записывается.",
     setup: "Разрешить универсальный доступ",

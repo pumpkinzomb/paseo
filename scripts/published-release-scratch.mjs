@@ -119,8 +119,8 @@ function safeSpec(spec) {
     entry,
     extracted,
     targets: [
-      ["verification-app", path.join(extracted, "Paseo.app")],
-      ["producer-app", path.join(attempt, "output", "mac-arm64", "Paseo.app")],
+      ["verification-app", path.join(extracted, "Neko Agent.app")],
+      ["producer-app", path.join(attempt, "output", "mac-arm64", "Neko Agent.app")],
       ["producer-zip", path.join(attempt, "candidate.zip")],
     ],
   };

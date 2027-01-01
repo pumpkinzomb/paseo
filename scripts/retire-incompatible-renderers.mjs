@@ -104,14 +104,14 @@ export function retireIncompatibleRenderers(location = "book", apply = false) {
     root = path.join(home, ".paseo-installed/renderer-updates-v1"),
     artifacts = path.join(root, "artifacts");
   const live =
-    location === "book" ? path.join(home, "Documents/Paseo/Paseo.app") : "/Applications/Paseo.app";
+    location === "book" ? path.join(home, "Documents/Paseo/Neko Agent.app") : "/Applications/Neko Agent.app";
   if (!fs.existsSync(artifacts)) return [];
   privateDir(root);
   privateDir(artifacts);
   const ids = fs
     .readdirSync(artifacts)
     .filter(
-      (id) => /^[a-f0-9]{64}$/.test(id) && fs.existsSync(path.join(artifacts, id, "Paseo.app")),
+      (id) => /^[a-f0-9]{64}$/.test(id) && fs.existsSync(path.join(artifacts, id, "Neko Agent.app")),
     );
   if (!ids.length) return [];
   const current = verify(live),
@@ -120,7 +120,7 @@ export function retireIncompatibleRenderers(location = "book", apply = false) {
   const retired = [];
   for (const id of ids) {
     const dir = path.join(artifacts, id),
-      app = path.join(dir, "Paseo.app");
+      app = path.join(dir, "Neko Agent.app");
     const inode = privateDir(dir),
       appInode = privateDir(app);
     const approval = record(path.join(dir, "approval.json"));

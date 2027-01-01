@@ -139,7 +139,7 @@ export async function withOwnedVerificationExtraction(
   const observed = await materializeAndVerify({ extracted, expected: Object.freeze(expected) });
   if (!sameArtifact(expected, observed) || observed.archiveParityVerified !== true)
     throw Error("Verification result did not match the owned artifact identity");
-  const ownership = await snapshotOwnedVerificationBundle(path.join(extracted, "Paseo.app"));
+  const ownership = await snapshotOwnedVerificationBundle(path.join(extracted, "Neko Agent.app"));
   for (const [dir, pinned] of [
     [updaterRoot, identity(parentStat)],
     [spool, identity(spoolStat)],

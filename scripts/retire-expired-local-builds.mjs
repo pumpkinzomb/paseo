@@ -187,7 +187,7 @@ export async function retireExpiredLocalBuilds({
         path.dirname(source),
         "build-" + current.build + "-" + attemptId.slice(8),
       );
-      const copy = path.join(state, "stapled", "Paseo.app");
+      const copy = path.join(state, "stapled", "Neko Agent.app");
       const copyStat = await stat(copy);
       if (copyStat) {
         stage = "stapled";

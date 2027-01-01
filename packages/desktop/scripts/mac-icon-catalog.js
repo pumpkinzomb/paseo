@@ -129,7 +129,7 @@ async function buildMacIconCatalog({
     ]);
     await fs.unlink(path.join(resources, "icon.icns"));
 
-    if (bundleName === identity.managedBundleName) {
+    if (bundleName === identity.displayName) {
       // Match the stable managed filename at the base level; the user-visible
       // name comes from the signed English/Korean localization resources.
       for (const locale of ["en", "ko", "ja", "zh_CN", "es", "fr", "pt_BR", "ru", "ar"]) {

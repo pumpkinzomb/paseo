@@ -9,7 +9,10 @@ import { maintenancePrivateDirectory, maintenanceRecord } from "./installed-main
 import type { LocalUpdateDriver } from "./ipc.js";
 import { startRendererRequestSocket } from "./renderer-request-socket.js";
 import { createRendererGenerationStore } from "./renderer-generation-store.js";
-import { inspectSignedInstalledBundle, verifyInstalledRendererBase } from "./signed-installed-bundle.js";
+import {
+  inspectSignedInstalledBundle,
+  verifyInstalledRendererBase,
+} from "./signed-installed-bundle.js";
 import {
   createVerifiedRendererGenerationResolver,
   rendererArtifactApprovalSchema,
@@ -35,13 +38,15 @@ async function ensurePrivateDirectory(directory: string) {
 
 function installedRendererBundle(home: string, appPath: string): string | null {
   const installedLocations = [
-    path.join(home, "Documents", "Paseo", "Paseo.app"),
-    path.join(home, "Applications", "Paseo.app"),
-    "/Applications/Paseo.app",
+    path.join(home, "Documents", "Paseo", "Neko Agent.app"),
+    path.join(home, "Applications", "Neko Agent.app"),
+    "/Applications/Neko Agent.app",
   ];
-  return installedLocations.find((bundle) =>
-    appPath === path.join(bundle, "Contents", "Resources", "app.asar")
-  ) ?? null;
+  return (
+    installedLocations.find(
+      (bundle) => appPath === path.join(bundle, "Contents", "Resources", "app.asar"),
+    ) ?? null
+  );
 }
 
 /**
@@ -68,9 +73,10 @@ export async function openInstalledRendererUpdates({
   await ensurePrivateDirectory(root);
   await ensurePrivateDirectory(artifactRoot);
   let verifiedBase: ReturnType<typeof inspectSignedInstalledBundle> | undefined;
-  const getBase = () => (verifiedBase ??= inspectSignedInstalledBundle(
-    installedBundle, team, { rendererSystemBase: true },
-  ));
+  const getBase = () =>
+    (verifiedBase ??= inspectSignedInstalledBundle(installedBundle, team, {
+      rendererSystemBase: true,
+    }));
   const readRecord = async (file: string): Promise<unknown> =>
     JSON.parse((await maintenanceRecord(file)).bytes);
   const readApproval = async (renderer: string) => {
@@ -122,7 +128,14 @@ export async function openInstalledRendererUpdates({
     if (!allowed || allowed.baseRuntime !== (await runtime())) return null;
     if (
       selected.directory ===
-      path.join(artifactRoot, allowed.renderer, "Paseo.app", "Contents", "Resources", "app-dist")
+      path.join(
+        artifactRoot,
+        allowed.renderer,
+        "Neko Agent.app",
+        "Contents",
+        "Resources",
+        "app-dist",
+      )
     )
       return null;
     const pinned = rendererArtifactApprovalSchema.parse(await readApproval(allowed.renderer));
@@ -179,7 +192,7 @@ export async function openInstalledRendererUpdates({
                 ids.add(booted);
                 return ids;
               },
-            }).catch(error => console.warn("Renderer cleanup deferred", error));
+            }).catch((error) => console.warn("Renderer cleanup deferred", error));
           }
         }
         return promoted;

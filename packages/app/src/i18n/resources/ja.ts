@@ -7,7 +7,6 @@ export const ja: TranslationResources = {
   permissionCenter: en.permissionCenter,
   dotLink: en.dotLink,
   macControl: {
-    limited: "許可したアプリでのみ、会話の読み取り、モデルとの共有、メッセージの送信ができます。",
     screen: "画面収録",
     screenHint: "選択したウインドウの画像をモデルに送るときだけ必要です。音声は録音しません。",
     setup: "アクセシビリティを許可",

@@ -7,8 +7,6 @@ export const ar: TranslationResources = {
   permissionCenter: en.permissionCenter,
   dotLink: en.dotLink,
   macControl: {
-    limited:
-      "يقتصر الوصول على قراءة المحادثات ومشاركتها مع النموذج وإرسال الرسائل في التطبيقات المصرّح بها.",
     screen: "تسجيل الشاشة",
     screenHint: "لإرسال لقطة للنافذة المحددة إلى النموذج فقط. لا يُسجّل الصوت.",
     setup: "السماح بتسهيلات الاستخدام",

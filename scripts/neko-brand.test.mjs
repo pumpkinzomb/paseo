@@ -25,9 +25,9 @@ test("Neko Agent is the visible product without changing the managed update iden
   assert.equal(local.mac.extendInfo.CFBundleName, local.executableName);
   assert.equal(local.mac.extendInfo.NekoProductName, identity.displayName);
   assert.equal(identity.profileDirectory, "Paseo");
-  assert.equal(local.productName, "Paseo");
-  assert.equal(local.executableName, "Paseo");
-  assert.equal(local.mac.extendInfo.CFBundleDisplayName, "Paseo");
+  assert.equal(local.productName, identity.displayName);
+  assert.equal(local.executableName, identity.displayName);
+  assert.equal(local.mac.extendInfo.CFBundleDisplayName, identity.displayName);
   assert.equal(local.mac.extendInfo.CFBundleDevelopmentRegion, "en");
   for (const key of ["NSCalendarsUsageDescription", "NSCalendarsFullAccessUsageDescription"]) {
     assert.match(local.mac.extendInfo[key], /^Neko Agent /);

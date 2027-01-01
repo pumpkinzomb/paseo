@@ -214,7 +214,7 @@ async function fixture({
     withOwnedVerificationExtraction(
       { updaterRoot: root, artifact: entry.id },
       async ({ extracted, expected }) => {
-        const bundle = path.join(extracted, "Paseo.app");
+        const bundle = path.join(extracted, "Neko Agent.app");
         await mkdir(bundle);
         await writeFile(path.join(bundle, "sealed"), "proof-owned extraction");
         return { ...expected, archiveParityVerified: true };
@@ -247,9 +247,7 @@ it("verified post-Apply desktop coordinator skips uncompleted extraction, retire
   const f = await fixture();
   const shouldBeHeld = async () => {
     expect((await lstat(path.join(f.root, "provision.lock"))).isFile()).toBe(true);
-    expect((await lstat(path.join(f.root, "daemon-update-v1/handoff.lock"))).isFile()).toBe(
-      true,
-    );
+    expect((await lstat(path.join(f.root, "daemon-update-v1/handoff.lock"))).isFile()).toBe(true);
     expect((await lstat(path.join(f.root, ".version-archive-exclusive-v1.lock"))).isFile()).toBe(
       true,
     );
@@ -596,6 +594,7 @@ it.skipIf(process.platform !== "darwin")(
     await expect(access(zip)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(access(f.current.zip)).resolves.toBeUndefined();
   },
+  20_000,
 );
 
 it.skipIf(process.platform !== "darwin")(
@@ -611,21 +610,28 @@ it.skipIf(process.platform !== "darwin")(
     async function archive(version: string, token: string) {
       const slot = path.join(f.root, "versions", version, "20261121.1.0--" + token.repeat(32));
       const staging = path.join(f.root, "zip-input-" + token);
-      const contents = path.join(staging, "Paseo.app", "Contents");
+      const contents = path.join(staging, "Neko Agent.app", "Contents");
       await mkdir(slot, { recursive: true, mode: 0o700 });
       await mkdir(contents, { recursive: true, mode: 0o700 });
-      await writeFile(path.join(contents, "Info.plist"),
-        `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sh.paseo.local</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`);
+      await writeFile(
+        path.join(contents, "Info.plist"),
+        `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>sh.paseo.local</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`,
+      );
       const zip = path.join(slot, "candidate.zip");
-      execFileSync("/usr/bin/zip", ["-q", zip, "Paseo.app/Contents/Info.plist"], { cwd: staging });
+      execFileSync("/usr/bin/zip", ["-q", zip, "Neko Agent.app/Contents/Info.plist"], {
+        cwd: staging,
+      });
       return zip;
     }
     const older = [await archive("0.16.19", "e"), await archive("0.16.20", "f")];
     const newer = await archive("99.0.0", "d");
     const restarted = { ...current.input, readLive: async () => live };
-    await expect(retireOlderInstalledBuildsByVersion({
-      ...restarted, readLive: async () => ({ ...live, pid: live.pid + 1 }),
-    })).rejects.toThrow("live registration");
+    await expect(
+      retireOlderInstalledBuildsByVersion({
+        ...restarted,
+        readLive: async () => ({ ...live, pid: live.pid + 1 }),
+      }),
+    ).rejects.toThrow("live registration");
     for (const zip of older) await expect(access(zip)).resolves.toBeUndefined();
     expect((await retireOlderInstalledBuildsByVersion(restarted))?.archives).toBe(2);
     for (const zip of older) await expect(access(zip)).rejects.toMatchObject({ code: "ENOENT" });

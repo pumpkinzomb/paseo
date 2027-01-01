@@ -114,7 +114,7 @@ export async function initializeRegisteredDaemonConnection(): Promise<void> {
     registerColdStart: (expected, start) =>
       registerInstalledColdStart(os.homedir(), expected, start),
     authorizeColdStart: async () => {
-      const bundle = path.join(os.homedir(), "Documents", "Paseo", "Paseo.app");
+      const bundle = path.join(os.homedir(), "Documents", "Paseo", "Neko Agent.app");
       if (app.getAppPath() !== path.join(bundle, "Contents", "Resources", "app.asar"))
         throw Error("Cold server start requires the installed Neko Agent app");
       const signed = await verifySignedInstalledBundle(bundle, INSTALLED_MAINTENANCE_TRUST.teamId);

@@ -251,7 +251,7 @@ async function claimOwnedExtract(updaterRoot: string, retired: Eligibility["reti
   const spool = path.join(updaterRoot, "retention-scratch-v1");
   const entry = path.join(spool, retired.token);
   const extracted = path.join(entry, "extracted");
-  const bundle = path.join(extracted, "Paseo.app");
+  const bundle = path.join(extracted, "Neko Agent.app");
   const recordPath = path.join(entry, "owned-extract.json");
   const spoolStat = await privateDirectory(spool, root.dev);
   if (!spoolStat) return null;

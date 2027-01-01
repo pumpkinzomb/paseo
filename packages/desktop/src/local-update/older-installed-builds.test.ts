@@ -137,7 +137,7 @@ it.skipIf(process.platform !== "darwin")(
     const body = "app archive";
     const digest = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
     try {
-      const app = path.join(root, "Paseo.app", "Contents");
+      const app = path.join(root, "Neko Agent.app", "Contents");
       await mkdir(path.join(app, "Resources"), { recursive: true, mode: 0o700 });
       await writeFile(
         path.join(app, "Info.plist"),
@@ -155,7 +155,7 @@ it.skipIf(process.platform !== "darwin")(
         await mkdir(slot, { recursive: true, mode: 0o700 });
         await mkdir(journal, { recursive: true, mode: 0o700 });
         const zip = path.join(slot, "candidate.zip");
-        execFileSync("/usr/bin/zip", ["-q", "-r", zip, "Paseo.app"], { cwd: root });
+        execFileSync("/usr/bin/zip", ["-q", "-r", zip, "Neko Agent.app"], { cwd: root });
         const revision = "9".repeat(40);
         const plan = JSON.stringify({
           candidate: { revision, version: "0.20.3", asarSha256: expectedAsar },

@@ -176,7 +176,7 @@ beforeEach(async () => {
   state.signed = true;
   state.version = "1.0.0";
   state.home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "paseo-coordinator-")));
-  state.appPath = path.join(state.home, "Paseo.app", "Contents", "Resources", "app.asar");
+  state.appPath = path.join(state.home, "Neko Agent.app", "Contents", "Resources", "app.asar");
   await fs.mkdir(state.appPath, { recursive: true });
   const resources = path.dirname(state.appPath);
   Object.defineProperty(process, "resourcesPath", { configurable: true, value: resources });
@@ -863,8 +863,8 @@ it("official cold startup sends a verified offline native handoff through finali
   const f = await completedStartupFixture(false);
   const dir = path.join(state.home, "Documents", "Paseo");
   await fs.mkdir(dir, { recursive: true });
-  await fs.rename(path.join(state.home, "Paseo.app"), path.join(dir, "Paseo.app"));
-  state.appPath = path.join(dir, "Paseo.app", "Contents", "Resources", "app.asar");
+  await fs.rename(path.join(state.home, "Neko Agent.app"), path.join(dir, "Neko Agent.app"));
+  state.appPath = path.join(dir, "Neko Agent.app", "Contents", "Resources", "app.asar");
   state.read.mockResolvedValue(null);
   const binding = { token: f.c.token, planDigest: "d".repeat(64) };
   state.resolveOffline.mockImplementationOnce(async (input, token, ports) => {

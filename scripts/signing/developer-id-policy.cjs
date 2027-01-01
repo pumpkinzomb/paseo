@@ -113,12 +113,12 @@ function verifyBundle(appPath, settings, run = signatureCommand) {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
       });
-      const isMain = target === path.join(appPath, "Contents/MacOS/Paseo");
+      const isMain = target === path.join(appPath, "Contents/MacOS/Neko Agent");
       verifySignature(settings, result, { requireRuntime: isMain });
       if (isMain) mainVerified = true;
     }
   }
-  if (!fs.existsSync(path.join(appPath, "Contents/MacOS/Paseo")))
+  if (!fs.existsSync(path.join(appPath, "Contents/MacOS/Neko Agent")))
     throw new Error("Missing main executable");
   walk(appPath);
   if (!inspected || !mainVerified) throw new Error("No verified main Mach-O payload found");

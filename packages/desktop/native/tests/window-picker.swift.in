@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import ScreenCaptureKit
+let productName = "Neko Agent"
 // COMPONENT
 
 let application = NSApplication.shared
@@ -31,7 +32,25 @@ MainActor.assumeIsolated {
     precondition(prompts == 1 && settings == 1 && state.allowPreview && state.selectedIndex == 1)
     state.allowPreview = false
   }
-  state.control = true
+  precondition(state.control)
+  let selectedCard = state.cards[1]
+  state.accept(NSImage(size:NSSize(width:10,height:10)),for:selectedCard.id,from:state.generation,number:109)
+  precondition(state.confirmedNumber(for:selectedCard) == nil)
+  state.control = false
+  state.select(state.cards[0].id)
+  precondition(!state.control)
+  let binding = WindowSelection()
+  let ident = WindowIdentity(pid:42,frame:CGRect(x:0,y:0,width:900,height:600),title:"Studio")
+  let testCard = WindowCard(appName:"Browser",title:"Studio",subtitle:"",icon:nil,identity:ident,detail:"")
+  binding.cards = [testCard]
+  binding.select(testCard.id)
+  binding.accept(NSImage(size:NSSize(width:10,height:10)),for:testCard.id,from:binding.generation,number:64)
+  precondition(binding.control && binding.confirmedNumber(for:testCard) == 64)
+  binding.cards.append(WindowCard(appName:"Browser",title:"Studio",subtitle:"",icon:nil,identity:ident,detail:""))
+  precondition(binding.confirmedNumber(for:testCard) == nil)
+  binding.cards = [testCard]
+  binding.clearPreviews()
+  precondition(binding.confirmedNumber(for:testCard) == nil)
   let old = state.generation
   state.filter("Finder")
   precondition(state.visible.count == 1 && state.selectedIndex == nil && !state.control)
@@ -40,7 +59,8 @@ MainActor.assumeIsolated {
   state.filter(nil)
   state.select(state.cards[1].id)
   state.finish(.OK)
-  precondition(state.request == .OK && state.selectedIndex == 1)
+  precondition(state.request == .OK && state.selectedIndex == 1 && !state.control)
+  state.control = true
   state.request = nil
   state.finish(.cancel)
   precondition(state.request == .cancel)

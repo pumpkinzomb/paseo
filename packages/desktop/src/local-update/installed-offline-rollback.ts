@@ -23,11 +23,17 @@ import {
   isFinalized32StrandedScope,
 } from "./stranded-recovery-scope.js";
 
-import { atomicInterrupted0193, isAtomicInterrupted0193Scope } from "./atomic-interrupted-recovery-scope.js";
+import {
+  atomicInterrupted0193,
+  isAtomicInterrupted0193Scope,
+} from "./atomic-interrupted-recovery-scope.js";
 import { reviewAtomicInterrupted0193 } from "./atomic-interrupted-recovery.js";
 
 function isAtomic0193(plan: InstalledMaintenancePlan, digest: string) {
-  return isAtomicInterrupted0193Scope({ interruptedToken: plan.approval.capability.token, interruptedDigest: digest });
+  return isAtomicInterrupted0193Scope({
+    interruptedToken: plan.approval.capability.token,
+    interruptedDigest: digest,
+  });
 }
 
 const hex = z.string().regex(/^[0-9a-f]{64}$/);
@@ -165,17 +171,25 @@ function officialPredecessor(plan: InstalledMaintenancePlan, interruptedDigest: 
   const c = plan.approval.capability;
   const pinned = isFinalized32StrandedScope({ interruptedToken: c.token, interruptedDigest });
   const atomic = isAtomic0193(plan, interruptedDigest);
-  const versionsMatch = atomic
-    ? finalized && plan.precommit?.legacyFinalizedControl === true &&
-      plan.precommit.previousApproval === null && plan.appReplacement === "atomic-exchange-v1" &&
-      plan.installed.revision === atomicInterrupted0193.predecessorRevision &&
-      plan.candidate.revision === atomicInterrupted0193.failedRevision
-    : finalized
-    ? pinned &&
-      plan.installed.version === finalized32StrandedRecovery.predecessorVersion &&
-      plan.candidate.version === finalized32StrandedRecovery.interruptedVersion &&
-      plan.precommit?.previousApproval === null
-    : plan.installed.version === "0.16.12" && plan.candidate.version === "0.16.15";
+  const versionsMatch = (() => {
+    if (atomic)
+      return (
+        finalized &&
+        plan.precommit?.legacyFinalizedControl === true &&
+        plan.precommit.previousApproval === null &&
+        plan.appReplacement === "atomic-exchange-v1" &&
+        plan.installed.revision === atomicInterrupted0193.predecessorRevision &&
+        plan.candidate.revision === atomicInterrupted0193.failedRevision
+      );
+    if (finalized)
+      return (
+        pinned &&
+        plan.installed.version === finalized32StrandedRecovery.predecessorVersion &&
+        plan.candidate.version === finalized32StrandedRecovery.interruptedVersion &&
+        plan.precommit?.previousApproval === null
+      );
+    return plan.installed.version === "0.16.12" && plan.candidate.version === "0.16.15";
+  })();
   if (
     !plan.precommit ||
     (plan.appReplacement && !atomic) ||
@@ -343,7 +357,7 @@ function ownedInterruption(
     owner.activation.dev !== metadata.activation.dev ||
     !equal(owner.handoff, metadata.handoff) ||
     !equal(owner.provision, metadata.provision) ||
-    owner.executor.executable !== path.join(paths.p.candidate, "Contents/MacOS/Paseo") ||
+    owner.executor.executable !== path.join(paths.p.candidate, "Contents/MacOS/Neko Agent") ||
     marker.owner.executable !== owner.executor.executable ||
     marker.planDigest !== digest ||
     marker.candidateToken !== c.token ||
@@ -364,8 +378,11 @@ async function verifyFinalized(
 ) {
   const prior = await (ports.readArchivedApplied ?? readFinalizedInstalledHandoff)(userHome);
   const original = plan.approval.capability.original;
-  const restartedOriginal = isAtomic0193(plan, maintenancePlanDigest(plan)) &&
-    (["uid", "home", "serverId", "listen", "version"] as const).every(key => prior.receipt.instance[key] === original[key]);
+  const restartedOriginal =
+    isAtomic0193(plan, maintenancePlanDigest(plan)) &&
+    (["uid", "home", "serverId", "listen", "version"] as const).every(
+      (key) => prior.receipt.instance[key] === original[key],
+    );
   if (
     !prior.finalization ||
     prior.receipt.token !== plan.previous.token ||
@@ -410,10 +427,13 @@ async function verifyPublishedPrefix(paths: Paths, plan: InstalledMaintenancePla
     .strict()
     .parse(JSON.parse(phase.bytes));
   const priorGenerations =
-    plan.precommit?.finalized === true && !atomic ? [finalized32StrandedRecovery.priorGeneration] : [];
+    plan.precommit?.finalized === true && !atomic
+      ? [finalized32StrandedRecovery.priorGeneration]
+      : [];
   if (
     plan.precommit?.finalized === true &&
-    starting.generation !== (atomic ? atomicInterrupted0193.generation : finalized32StrandedRecovery.currentGeneration)
+    starting.generation !==
+      (atomic ? atomicInterrupted0193.generation : finalized32StrandedRecovery.currentGeneration)
   )
     throw Error("Reviewed finalized interruption generation changed");
   const { generationIntent, priorGenerationIntents, generationDirectories } =
@@ -491,7 +511,11 @@ async function verifyArchivedRollbackGenerations(
   const atomic = isAtomic0193(plan.interrupted, plan.interruptedDigest);
   const prior = finalized && !atomic ? [finalized32StrandedRecovery.priorGeneration] : [];
   if (
-    (finalized && current !== (atomic ? atomicInterrupted0193.generation : finalized32StrandedRecovery.currentGeneration)) ||
+    (finalized &&
+      current !==
+        (atomic
+          ? atomicInterrupted0193.generation
+          : finalized32StrandedRecovery.currentGeneration)) ||
     !equal(Object.keys(plan.priorGenerationIntents ?? {}), prior) ||
     Boolean(plan.generationDirectories) !== (finalized && !atomic)
   )
@@ -688,7 +712,11 @@ export async function assertRewoundOfflineRollback(
 }
 
 async function verifyArchivedTakeover(control: string, plan: InstalledOfflineRollbackPlan) {
-  if (Boolean(plan.takeover) !== (plan.interrupted.precommit?.finalized === true && !isAtomic0193(plan.interrupted, plan.interruptedDigest)))
+  if (
+    Boolean(plan.takeover) !==
+    (plan.interrupted.precommit?.finalized === true &&
+      !isAtomic0193(plan.interrupted, plan.interruptedDigest))
+  )
     throw Error("Interrupted executor takeover review changed");
   if (
     plan.takeover &&

@@ -42,7 +42,7 @@ function fixture() {
 
 it("resolves only a native-verified and approved renderer with unchanged runtime", async () => {
   const f = fixture();
-  const bundle = path.join(root, renderer, "Paseo.app");
+  const bundle = path.join(root, renderer, "Neko Agent.app");
   expect(await f.resolve({ renderer, baseRuntime })).toBe(
     path.join(bundle, "Contents", "Resources", "app-dist"),
   );

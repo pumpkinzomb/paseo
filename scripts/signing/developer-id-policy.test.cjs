@@ -57,7 +57,7 @@ test("notary preparation returns only keychain-profile commands, never submits",
   const plan = policy.notarizationPlan({
     profile: "paseo-personal",
     archive: "/tmp/Paseo.zip",
-    app: "/tmp/Paseo.app",
+    app: "/tmp/Neko Agent.app",
   });
   assert.deepEqual(plan[0], [
     "xcrun",
@@ -80,8 +80,8 @@ test("notary preparation returns only keychain-profile commands, never submits",
 test("verifies all nested Mach-O with same team and does not sign or launch", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-signing-"));
   try {
-    const app = path.join(root, "Paseo.app");
-    const main = path.join(app, "Contents/MacOS/Paseo");
+    const app = path.join(root, "Neko Agent.app");
+    const main = path.join(app, "Contents/MacOS/Neko Agent");
     const nested = path.join(app, "Contents/Frameworks/Helper.app/Contents/MacOS/Helper");
     for (const file of [main, nested]) {
       fs.mkdirSync(path.dirname(file), { recursive: true });

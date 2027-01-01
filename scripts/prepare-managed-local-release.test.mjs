@@ -48,7 +48,7 @@ async function fixture(t) {
   await fs.writeFile(live, "not ours to update");
   const attempt = path.join(root, ".lab", "developer-id-attempts", attemptId);
   const output = path.join(attempt, "output");
-  const original = path.join(output, "mac-arm64/Paseo.app");
+  const original = path.join(output, "mac-arm64/Neko Agent.app");
   const calls = [];
   const ports = {
     producerGuard: async (run) => run(null), // Unit build ports do not use the real home lock.
@@ -168,7 +168,7 @@ test(
     assert.equal(proposal.producerProofPath, done.receipt);
     assert.equal(
       proposal.extractedApp,
-      path.join(f.updaterRoot, "retention-scratch-v1", approvalToken, "extracted/Paseo.app"),
+      path.join(f.updaterRoot, "retention-scratch-v1", approvalToken, "extracted/Neko Agent.app"),
     );
     assert.equal(proposal.sourceRevision, request.nextRevision);
     const offer = {
@@ -519,7 +519,7 @@ test(
     assert.equal(probes, 3);
     assert.equal(waits, 2);
     const attempt = path.dirname(done.receipt);
-    assert.deepEqual(await fs.readdir(path.join(attempt, "verified-extract")), ["Paseo.app"]);
+    assert.deepEqual(await fs.readdir(path.join(attempt, "verified-extract")), ["Neko Agent.app"]);
     await assert.rejects(
       fs.access(path.join(attempt, "verification-extract-cleanup-intent.json")),
       { code: "ENOENT" },
@@ -623,7 +623,7 @@ test(
         }),
         (actual) => actual === expected,
       );
-      assert.deepEqual(await fs.readdir(path.join(attempt, "verified-extract")), ["Paseo.app"]);
+      assert.deepEqual(await fs.readdir(path.join(attempt, "verified-extract")), ["Neko Agent.app"]);
       await assert.rejects(
         fs.access(path.join(attempt, "verification-extract-cleanup-result.json")),
         { code: "ENOENT" },
@@ -650,7 +650,7 @@ test(
       attempt,
       "verified-extract",
       ".retired-verification.pending",
-      "Paseo.app",
+      "Neko Agent.app",
     );
     assert.equal(
       await fs.readFile(path.join(isolated, "sample"), "utf8"),

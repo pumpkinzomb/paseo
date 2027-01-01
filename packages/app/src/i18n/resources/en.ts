@@ -66,8 +66,6 @@ export const en = {
     next: "Add this tunnel as a private ChatGPT plugin. In your personal Dot, subscribe to neko.request using the code as pair. For each event call get_neko_request, then reply_to_neko once with the same request_id and your reply as text.",
   },
   macControl: {
-    limited:
-      "Access is limited to reading chats, sharing them with the model and sending messages in authorized apps.",
     screen: "Screen Recording",
     screenHint:
       "Only needed to send an image of the selected window to the model. No audio is recorded.",

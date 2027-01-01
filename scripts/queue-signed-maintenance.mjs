@@ -259,13 +259,59 @@ export async function refreshInstalledRegistration(app, candidate, runCommand = 
   return warnings;
 }
 
+export async function bookInstallation(home) {
+  const base = path.join(home, "Documents", "Paseo");
+  const app = path.join(base, "Neko Agent.app");
+  const legacy = path.join(base, "Paseo.app");
+  const inspect = async (file) => {
+    const stat = await fs.lstat(file).catch((err) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    if (!stat) return null;
+    if (!stat.isDirectory() || (await fs.realpath(file)) !== file || stat.uid !== process.getuid())
+      throw Error("Unexpected installation path");
+    return stat;
+  };
+  const previous = await inspect(legacy);
+  const current = await inspect(app);
+  if (!!current === !!previous) throw Error("Expected exactly one installed app");
+  const source = previous ? legacy : app;
+  const identity = previous ?? current;
+  return {
+    source,
+    app,
+    async migrateAfterQuit() {
+      const stat = await inspect(source);
+      if (stat?.ino !== identity.ino || stat.dev !== identity.dev)
+        throw Error("Installation changed during quit");
+      if (!previous) return;
+      if (await inspect(app)) throw Error("New installation already exists");
+      await exec("/bin/mv", ["-n", legacy, app]);
+      if ((await inspect(app))?.ino !== previous.ino || (await inspect(legacy)))
+        throw Error("Cannot confirm installed app rename");
+    },
+  };
+}
+
 async function run(token, digest) {
   const { home, root, control, plan, original } = await exactPlan(token, digest);
-  const app = path.join(home, "Documents", "Paseo", "Paseo.app");
+  const install = await bookInstallation(home);
+  const { app } = install;
+  let active = install.source;
   const candidate = path.join(root, "candidates", token, "candidate.app");
-  const executable = path.join(app, "Contents", "MacOS", "Paseo");
-  const cli = path.join(app, "Contents", "Resources", "bin", "paseo");
-  for (const bundle of [app, candidate]) {
+  const name = (
+    await exec("/usr/bin/plutil", [
+      "-extract",
+      "CFBundleExecutable",
+      "raw",
+      "-o",
+      "-",
+      path.join(active, "Contents/Info.plist"),
+    ])
+  ).stdout.trim();
+  if (!["Paseo", "Neko Agent"].includes(name)) throw Error("Unexpected installed executable");
+  const executable = path.join(active, "Contents", "MacOS", name);
+  for (const bundle of [active, candidate]) {
     await exec(
       "/usr/bin/codesign",
       ["--verify", "--strict", "--deep", "-R", teamRequirement, bundle],
@@ -275,10 +321,14 @@ async function run(token, digest) {
   const cliJson = async (...args) =>
     JSON.parse(
       (
-        await exec(cli, [...args, "--home", original.home, "--json"], {
-          timeout: 32000,
-          maxBuffer: 4 * 1024 * 1024,
-        })
+        await exec(
+          path.join(active, "Contents/Resources/bin/paseo"),
+          [...args, "--home", original.home, "--json"],
+          {
+            timeout: 32000,
+            maxBuffer: 4 * 1024 * 1024,
+          },
+        )
       ).stdout,
     );
   const fixtures = async () => {
@@ -296,7 +346,7 @@ async function run(token, digest) {
       .filter((match) => match && Number(match[2]) === original.uid && match[3] === executable)
       .map((match) => Number(match[1]));
   const deadline = Date.now() + 10 * 60_000;
-  const open = () => exec("/usr/bin/open", [app], { timeout: 15000 });
+  const open = () => exec("/usr/bin/open", [active], { timeout: 15000 });
   await finishQueuedMaintenance({
     report,
     async preflight() {
@@ -341,6 +391,8 @@ async function run(token, digest) {
     },
     open,
     async applyExactlyOnce() {
+      await install.migrateAfterQuit();
+      active = app;
       const done = new AbortController();
       const reopen = (async () => {
         for (let attempt = 0; attempt < 600; attempt++) {

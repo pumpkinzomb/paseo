@@ -26,10 +26,10 @@ module.exports = {
     if (context.electronPlatformName !== "darwin")
       throw new Error("Developer ID configuration is macOS only");
     require("./scripts/installed-dependencies.cjs").checkBundle(
-      path.join(context.appOutDir, "Paseo.app"),
+      path.join(context.appOutDir, "Neko Agent.app"),
     );
-    passkeys?.verify(path.join(context.appOutDir, "Paseo.app"));
-    policy.verifyBundle(path.join(context.appOutDir, "Paseo.app"), settings);
+    passkeys?.verify(path.join(context.appOutDir, "Neko Agent.app"));
+    policy.verifyBundle(path.join(context.appOutDir, "Neko Agent.app"), settings);
     await require("./scripts/after-sign.js").default(context);
   },
   // Submission is a separate owner-authorized action, never a build side effect.

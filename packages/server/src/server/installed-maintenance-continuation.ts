@@ -248,10 +248,14 @@ const finalizedStrandedScope = Object.freeze({
 const atomic0193Stranded = Object.freeze({
   interruptedToken: "2566a6eb30f6bbd96700039a76c2fb57",
   interruptedDigest: "89ab6fc3e9cdff50e0840ced65c3cfeaffcd22bcfece5940c5fb16956de1f6dd",
-  originalVersion: "0.19.1", correctedVersion: "0.19.3",
+  originalVersion: "0.19.1",
+  correctedVersion: "0.19.3",
 });
 function isAtomic0193Stranded(scope: z.infer<typeof strandedContinuation>) {
-  return scope.interruptedToken === atomic0193Stranded.interruptedToken && scope.interruptedDigest === atomic0193Stranded.interruptedDigest;
+  return (
+    scope.interruptedToken === atomic0193Stranded.interruptedToken &&
+    scope.interruptedDigest === atomic0193Stranded.interruptedDigest
+  );
 }
 function assertFinalizedStrandedScope(
   scope: z.infer<typeof strandedContinuation>,
@@ -311,7 +315,7 @@ async function verifyMaintenanceOwnerAndChild(
   invocationKind: MaintenanceInvocationKind,
 ) {
   const candidate = path.join(root, "candidates", marker.candidateToken, "candidate.app");
-  const executable = path.join(candidate, "Contents", "MacOS", "Paseo");
+  const executable = path.join(candidate, "Contents", "MacOS", "Neko Agent");
   if (executor.executable !== executable || (await realpath(executable)) !== executable)
     throw Error("Maintenance executable changed");
   const { stdout: processInfo } = await exec(
@@ -333,7 +337,7 @@ async function verifyMaintenanceOwnerAndChild(
   const asarIndex = modulePath.indexOf("/Contents/Resources/app.asar/");
   if (asarIndex < 0) throw Error("Maintenance child must use sealed packaged source");
   const childBundle = modulePath.slice(0, asarIndex);
-  const installed = path.join(userHome, "Documents", "Paseo", "Paseo.app");
+  const installed = path.join(userHome, "Documents", "Paseo", "Neko Agent.app");
   if (childBundle !== candidate && childBundle !== installed)
     throw Error("Unapproved maintenance child bundle");
   const requirement = `=anchor apple generic and identifier "sh.paseo.local" and certificate leaf[subject.OU] = "${INSTALLED_MAINTENANCE_TRUST.teamId}" and certificate leaf[subject.CN] = "${INSTALLED_MAINTENANCE_TRUST.authority}"`;
@@ -408,8 +412,10 @@ export async function assertContinuationPlan(bytes: string, marker: InstalledMai
             .passthrough(),
         })
         .passthrough(),
-      installed: z.object({ revision: z.string(), asarSha256: z.string(), version: z.string() })
-        .passthrough().optional(),
+      installed: z
+        .object({ revision: z.string(), asarSha256: z.string(), version: z.string() })
+        .passthrough()
+        .optional(),
       candidate: z
         .object({ revision: z.string(), asarSha256: z.string(), version: z.string().optional() })
         .passthrough(),
@@ -417,30 +423,38 @@ export async function assertContinuationPlan(bytes: string, marker: InstalledMai
     .passthrough()
     .parse(JSON.parse(bytes));
   const c = plan.approval.capability;
-  if (
-    c.original.uid !== process.getuid!() ||
-    c.original.home !== marker.home ||
-    c.original.serverId !== marker.serverId ||
-    c.token !== marker.candidateToken ||
-    c.nextRevision !== marker.sourceRevision ||
-    plan.candidate.revision !== marker.sourceRevision ||
-    plan.candidate.asarSha256 !== marker.candidateAsarSha256 ||
-    (await record(path.join(marker.home, "server-id"))).bytes.trim() !== marker.serverId
-  )
-    throw Error("Maintenance continuation plan identity mismatch");
-  if (
-    plan.precommit?.legacyFinalizedControl &&
-    (!plan.precommit.finalized ||
-      plan.precommit.previousApproval !== null ||
-      (plan.stranded && !isAtomic0193Stranded(plan.stranded)) ||
-      c.oldRevision !== "212754dfedb49d7b933aa7c63618a04fad96360d" ||
-      c.original.version !== "0.19.1" ||
-      plan.installed?.revision !== c.oldRevision ||
-      plan.installed.version !== "0.19.1" ||
-      plan.installed.asarSha256 !== "6de6511857d283abaed563321a5b1e20cd59451455ef959b69700a262836bebb" ||
-      c.nextVersion !== "0.19.3" ||
-      plan.candidate.version !== c.nextVersion)
-  ) throw Error("Legacy finalized control continuation scope changed");
+  const verifyContinuationIdentity = async () => {
+    if (
+      c.original.uid !== process.getuid!() ||
+      c.original.home !== marker.home ||
+      c.original.serverId !== marker.serverId ||
+      c.token !== marker.candidateToken ||
+      c.nextRevision !== marker.sourceRevision ||
+      plan.candidate.revision !== marker.sourceRevision ||
+      plan.candidate.asarSha256 !== marker.candidateAsarSha256 ||
+      (await record(path.join(marker.home, "server-id"))).bytes.trim() !== marker.serverId
+    )
+      throw Error("Maintenance continuation plan identity mismatch");
+  };
+  await verifyContinuationIdentity();
+  const verifyLegacyPlan = () => {
+    if (
+      plan.precommit?.legacyFinalizedControl &&
+      (!plan.precommit.finalized ||
+        plan.precommit.previousApproval !== null ||
+        (plan.stranded && !isAtomic0193Stranded(plan.stranded)) ||
+        c.oldRevision !== "212754dfedb49d7b933aa7c63618a04fad96360d" ||
+        c.original.version !== "0.19.1" ||
+        plan.installed?.revision !== c.oldRevision ||
+        plan.installed.version !== "0.19.1" ||
+        plan.installed.asarSha256 !==
+          "6de6511857d283abaed563321a5b1e20cd59451455ef959b69700a262836bebb" ||
+        c.nextVersion !== "0.19.3" ||
+        plan.candidate.version !== c.nextVersion)
+    )
+      throw Error("Legacy finalized control continuation scope changed");
+  };
+  verifyLegacyPlan();
   // Finalized-predecessor plans carry the precommit-shaped archival evidence,
   // but the signed desktop owner uses the ordinary apply/recover invocation.
   if (plan.precommit?.finalized) {

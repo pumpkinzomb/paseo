@@ -34,7 +34,7 @@ async function verifiedProof(attemptId, expectedToken) {
   const dir = path.dirname(verification);
   const paths = {
     zip: path.join(dir, "candidate.zip"),
-    original: path.join(dir, "output/mac-arm64/Paseo.app"),
+    original: path.join(dir, "output/mac-arm64/Neko Agent.app"),
   };
   const receipt = JSON.parse(fs.readFileSync(path.join(dir, "managed-release-proof.json"), "utf8"));
   const { archive } = await readReleaseArchiveProof(paths.zip);
@@ -51,7 +51,7 @@ async function notarize([attempt, token, recoverId], call) {
   if (head !== receipt.request.nextRevision) throw Error("Use the exact signed checkout");
   const build = receipt.request.buildVersion;
   const state = folder(path.join(path.dirname(root), "build-" + build + "-" + attempt.slice(8)));
-  const app = path.join(folder(path.join(state, "stapled")), "Paseo.app");
+  const app = path.join(folder(path.join(state, "stapled")), "Neko Agent.app");
   const verify = async (file) => {
     if (
       fs.realpathSync(file) !== file ||
@@ -62,7 +62,7 @@ async function notarize([attempt, token, recoverId], call) {
   await verify(paths.original);
   if (!fs.existsSync(app)) {
     const stage = fs.mkdtempSync(path.join(state, "copy-"));
-    const copy = path.join(stage, "Paseo.app");
+    const copy = path.join(stage, "Neko Agent.app");
     try {
       execFileSync("/usr/bin/ditto", [paths.original, copy]);
       await verify(copy);

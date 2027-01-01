@@ -214,7 +214,7 @@ async function finalizeUnderLease(request, producer, root) {
   if (process.platform !== "darwin") throw Error("Native macOS maintenance required");
   const home = await fs.realpath(os.userInfo().homedir);
   const deploymentRoot = path.join(home, ".paseo-installed");
-  const installed = path.join(home, "Documents/Paseo/Paseo.app");
+  const installed = path.join(home, "Documents/Paseo/Neko Agent.app");
   const attempt = path.join(root, ".lab/developer-id-attempts", attemptId);
   const proof = path.join(attempt, "managed-release-proof.json");
   const verificationRoot = path.join(attempt, ".paseo-installed");

@@ -69,7 +69,7 @@ export async function runInstalledDaemonLauncher() {
   if (
     !home ||
     !grant ||
-    process.execPath !== path.join(user, "Documents/Paseo/Paseo.app/Contents/MacOS/Paseo")
+    process.execPath !== path.join(user, "Documents/Paseo/Neko Agent.app/Contents/MacOS/Neko Agent")
   )
     throw Error("Expected installed Paseo launcher");
   await verifyInstalledMaintenanceContinuation(home, grant);

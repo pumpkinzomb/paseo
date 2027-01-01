@@ -44,7 +44,13 @@ export function findDesktopApp(
 
   let candidates: string[] = [];
   if (platform === "darwin") {
-    candidates = ["/Applications/Paseo.app", path.join(home, "Applications", "Paseo.app")];
+    candidates = [
+      path.join(home, "Documents/Paseo/Neko Agent.app"),
+      "/Applications/Neko Agent.app",
+      path.join(home, "Applications/Neko Agent.app"),
+      "/Applications/Paseo.app",
+      path.join(home, "Applications", "Paseo.app"),
+    ];
   } else if (platform === "linux") {
     candidates = [
       "/usr/bin/Paseo",

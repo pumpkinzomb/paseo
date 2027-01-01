@@ -108,7 +108,8 @@ async function assertSignedBundleRoot(bundle: string, teamId: string, systemBase
   if (process.platform !== "darwin" || teamId !== INSTALLED_MAINTENANCE_TRUST.teamId)
     throw Error("Signed macOS bundle required");
   const root = await lstat(bundle);
-  const allowedRootOwner = systemBase && bundle === "/Applications/Paseo.app" && root.uid === 0;
+  const allowedRootOwner =
+    systemBase && bundle === "/Applications/Neko Agent.app" && root.uid === 0;
   if (
     !root.isDirectory() ||
     root.isSymbolicLink() ||
@@ -134,7 +135,10 @@ export async function verifyInstalledRendererBase(bundle: string, teamId: string
 export async function inspectSignedInstalledBundle(
   bundle: string,
   teamId: string,
-  { allowRendererArtifact = false, rendererSystemBase = false }: {
+  {
+    allowRendererArtifact = false,
+    rendererSystemBase = false,
+  }: {
     allowRendererArtifact?: boolean;
     rendererSystemBase?: boolean;
   } = {},
@@ -146,11 +150,26 @@ export async function inspectSignedInstalledBundle(
 }> {
   // System ownership is opt-in for the read-only base only. Staged update
   // wrappers and full-maintenance bundles keep their original owner rules.
-  const root = await assertSignedBundleRoot(bundle, teamId, rendererSystemBase && !allowRendererArtifact);
+  const root = await assertSignedBundleRoot(
+    bundle,
+    teamId,
+    rendererSystemBase && !allowRendererArtifact,
+  );
   await exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", requirement, bundle], {
     timeout: 30000,
     maxBuffer: 16384,
   });
+  const main = (
+    await exec("/usr/bin/plutil", [
+      "-extract",
+      "CFBundleExecutable",
+      "raw",
+      "-o",
+      "-",
+      path.join(bundle, "Contents/Info.plist"),
+    ])
+  ).stdout.trim();
+  if (main !== "Paseo" && main !== "Neko Agent") throw Error("Unexpected signed executable");
   const tree = createHash("sha256");
   const rendererEvidence = createRendererUpdateEvidence();
   let mainVerified = false,
@@ -158,12 +177,7 @@ export async function inspectSignedInstalledBundle(
   const rendererManifestPath = "Contents/Resources/neko-renderer-artifact-v1.json";
   let rendererArtifactBase: string | null = null;
   async function inspectFile(file: string, relative: string, before: Stats) {
-    if (
-      !before.isFile() ||
-      before.nlink !== 1 ||
-      before.uid !== root.uid ||
-      before.mode & 0o022
-    )
+    if (!before.isFile() || before.nlink !== 1 || before.uid !== root.uid || before.mode & 0o022)
       throw Error("Untrusted signed bundle payload");
     const { content, header } = await hashPhysicalBundleFile(file, before);
     tree.update(JSON.stringify(["file", content]));
@@ -200,7 +214,7 @@ export async function inspectSignedInstalledBundle(
         !listing.split("\n").includes(`Authority=${INSTALLED_MAINTENANCE_TRUST.authority}`)
       )
         throw Error("Nested signature team changed");
-      if (relative === "Contents/MacOS/Paseo") {
+      if (relative === "Contents/MacOS/" + main) {
         if (!/flags=0x[0-9a-f]+\([^\n]*runtime/.test(listing))
           throw Error("Installed main requires hardened runtime");
         mainVerified = true;
@@ -227,8 +241,7 @@ export async function inspectSignedInstalledBundle(
           target,
         });
       } else if (before.isDirectory()) {
-        if (root.uid === 0 && rendererSystemBase &&
-            (before.uid !== 0 || before.mode & 0o022))
+        if (root.uid === 0 && rendererSystemBase && (before.uid !== 0 || before.mode & 0o022))
           throw Error("Untrusted system bundle directory");
         tree.update("directory");
         rendererEvidence.record({ path: relative, mode: before.mode & 0o777, kind: "directory" });

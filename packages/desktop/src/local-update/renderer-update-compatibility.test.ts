@@ -58,7 +58,7 @@ describe("renderer-only update evidence", () => {
     "Contents/Resources/builtin-plugins/connector.mjs",
     "Contents/Resources/bin/paseo",
     "Contents/Resources/app-dist-other/index.html",
-    "Contents/MacOS/Paseo",
+    "Contents/MacOS/Neko Agent",
     "Contents/Info.plist",
   ])("requires a full update when %s changes alongside the UI", (path) => {
     expect(

@@ -13,14 +13,14 @@ const {
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "neko-check-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const app = path.join(dir, "Paseo.app");
+  const app = path.join(dir, "Neko Agent.app");
   const file = (name) => path.join(app, "Contents", name);
   for (const name of required) {
     fs.mkdirSync(path.dirname(file(name)), { recursive: true });
     fs.writeFileSync(file(name), "fixture", { mode: executables.includes(name) ? 0o700 : 0o600 });
   }
   const zip = () => {
-    execFileSync("/usr/bin/zip", ["-qr", "candidate.zip", "Paseo.app"], { cwd: dir });
+    execFileSync("/usr/bin/zip", ["-qr", "candidate.zip", "Neko Agent.app"], { cwd: dir });
     return path.join(dir, "candidate.zip");
   };
   return { dir, app, file, zip };

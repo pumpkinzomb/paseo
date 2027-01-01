@@ -136,7 +136,7 @@ export async function verifyLocalBundle(app, request) {
       const secureTimestamp = output.split("\n").find((line) => /^Timestamp=\S/.test(line));
       if (!secureTimestamp) throw Error("Code object has no Apple timestamp");
       ++nestedMachOCount;
-      if (file === path.join(app, "Contents/MacOS/Paseo")) mainTimestamp = secureTimestamp;
+      if (file === path.join(app, "Contents/MacOS/Neko Agent")) mainTimestamp = secureTimestamp;
     }
     return output;
   });
@@ -200,7 +200,7 @@ export async function extractZip(zip, extracted) {
     timeout: 240000,
     env: { PATH: "/usr/bin:/bin", TMPDIR: path.dirname(extracted) },
   });
-  if (JSON.stringify(await fs.readdir(extracted)) !== JSON.stringify(["Paseo.app"]))
+  if (JSON.stringify(await fs.readdir(extracted)) !== JSON.stringify(["Neko Agent.app"]))
     throw Error("Unexpected extraneous ZIP payload");
 }
 
@@ -208,7 +208,7 @@ export async function smokeLocalBundle(app, parent, expectedAsar) {
   await fs.mkdir(parent, { mode: 0o700 });
   const logPath = path.join(parent, "runtime-smoke.log");
   const childOut = await execFile(
-    path.join(app, "Contents/MacOS/Paseo"),
+    path.join(app, "Contents/MacOS/Neko Agent"),
     [`--paseo-runtime-smoke=${parent}`],
     {
       env: { HOME: parent, TMPDIR: parent, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },

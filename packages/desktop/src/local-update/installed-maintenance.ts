@@ -238,41 +238,48 @@ function assertCompletedMaintenanceBinding(
   // The archived installation receipt is immutable. A later app-open can
   // start a new server process; finalized live maintenance still requires an
   // exact registered original and live worker challenge, not the old PID.
-  const registeredRestart = plan.precommit?.finalized === true &&
-    !plan.originalOffline && (!plan.stranded || isAtomicInterrupted0193Scope(plan.stranded)) &&
+  const registeredRestart =
+    plan.precommit?.finalized === true &&
+    !plan.originalOffline &&
+    (!plan.stranded || isAtomicInterrupted0193Scope(plan.stranded)) &&
     (["uid", "home", "serverId", "listen", "version"] as const).every(
       (key) => receipt.instance[key] === c.original[key],
     );
-  if (
+  const invalidOriginal =
     plan.originalWorkerPid === c.original.pid ||
     c.original.uid !== process.getuid!() ||
     !path.isAbsolute(c.original.home) ||
-    path.resolve(c.original.home) !== c.original.home ||
-    c.oldRevision === c.nextRevision ||
-    c.token === hold.token ||
-    hold.oldRevision === hold.nextRevision ||
-    c.oldRevision !== plan.installed.revision ||
-    c.nextRevision !== plan.candidate.revision ||
-    c.nextVersion !== plan.candidate.version ||
-    c.original.version !== plan.installed.version ||
-    plan.previous.token !== hold.token ||
-    receipt.token !== hold.token ||
-    receipt.revision !== hold.nextRevision ||
-    hold.nextRevision !== c.oldRevision ||
-    hold.nextVersion !== c.original.version ||
-    (!equal(receipt.instance, c.original) && !registeredRestart) ||
-    !equal(JSON.parse(plan.previous.files["stopped.json"]), {
-      schemaVersion: 1,
-      token: hold.token,
-      original: hold.original,
-    }) ||
-    !equal(JSON.parse(plan.previous.files["native-commit.json"]), {
-      schemaVersion: 1,
-      token: hold.token,
-      revision: hold.nextRevision,
-    })
-  )
-    throw Error("Maintenance plan is not bound to a completed exact handoff");
+    path.resolve(c.original.home) !== c.original.home;
+  const verifyCompletedBinding = () => {
+    if (
+      invalidOriginal ||
+      c.oldRevision === c.nextRevision ||
+      c.token === hold.token ||
+      hold.oldRevision === hold.nextRevision ||
+      c.oldRevision !== plan.installed.revision ||
+      c.nextRevision !== plan.candidate.revision ||
+      c.nextVersion !== plan.candidate.version ||
+      c.original.version !== plan.installed.version ||
+      plan.previous.token !== hold.token ||
+      receipt.token !== hold.token ||
+      receipt.revision !== hold.nextRevision ||
+      hold.nextRevision !== c.oldRevision ||
+      hold.nextVersion !== c.original.version ||
+      (!equal(receipt.instance, c.original) && !registeredRestart) ||
+      !equal(JSON.parse(plan.previous.files["stopped.json"]), {
+        schemaVersion: 1,
+        token: hold.token,
+        original: hold.original,
+      }) ||
+      !equal(JSON.parse(plan.previous.files["native-commit.json"]), {
+        schemaVersion: 1,
+        token: hold.token,
+        revision: hold.nextRevision,
+      })
+    )
+      throw Error("Maintenance plan is not bound to a completed exact handoff");
+  };
+  verifyCompletedBinding();
 }
 function assertMaintenanceEndpoint(listen: string) {
   const endpoint = new URL(`http://${listen}`);
@@ -299,25 +306,31 @@ const legacyMissingControl = {
 function assertLegacyFinalizedControl(plan: InstalledMaintenancePlan) {
   if (!plan.precommit?.legacyFinalizedControl) return;
   if (
-    !plan.precommit.finalized || plan.originalOffline || (plan.stranded && !isAtomicInterrupted0193Scope(plan.stranded)) ||
+    !plan.precommit.finalized ||
+    plan.originalOffline ||
+    (plan.stranded && !isAtomicInterrupted0193Scope(plan.stranded)) ||
     plan.approval.capability.oldRevision !== legacyMissingControl.revision ||
     plan.installed.revision !== legacyMissingControl.revision ||
     plan.installed.version !== legacyMissingControl.version ||
     plan.installed.asarSha256 !== legacyMissingControl.asarSha256 ||
     plan.candidate.version !== "0.19.3" ||
     plan.precommit.previousApproval !== null
-  ) throw Error("Legacy finalized control repair is not bound to the reviewed signed predecessor");
+  )
+    throw Error("Legacy finalized control repair is not bound to the reviewed signed predecessor");
 }
 
 function assertStrandedPlanBinding(plan: InstalledMaintenancePlan) {
   if (!plan.stranded) return;
-  const versionsMatch = plan.precommit?.finalized
-    ? isAtomicInterrupted0193Scope(plan.stranded)
-      ? plan.precommit?.legacyFinalizedControl === true && plan.installed.revision === legacyMissingControl.revision &&
-        plan.installed.version === "0.19.1" && plan.candidate.version === "0.19.3"
-      : isFinalized32StrandedScope(plan.stranded) &&
+  const finalizedMatch = isAtomicInterrupted0193Scope(plan.stranded)
+    ? plan.precommit?.legacyFinalizedControl === true &&
+      plan.installed.revision === legacyMissingControl.revision &&
+      plan.installed.version === "0.19.1" &&
+      plan.candidate.version === "0.19.3"
+    : isFinalized32StrandedScope(plan.stranded) &&
       plan.installed.version === finalized32StrandedRecovery.predecessorVersion &&
-      plan.candidate.version === finalized32StrandedRecovery.correctedVersion
+      plan.candidate.version === finalized32StrandedRecovery.correctedVersion;
+  const versionsMatch = plan.precommit?.finalized
+    ? finalizedMatch
     : plan.installed.version === "0.16.12" && plan.candidate.version === "0.16.15";
   if (
     !plan.precommit ||
@@ -411,7 +424,7 @@ export function maintenancePaths(userHome: string, token: string) {
     root,
     control: path.join(root, "maintenance-transactions-v1", token),
     transaction: path.join(root, "daemon-update-v1"),
-    installed: path.join(parent, "Paseo.app"),
+    installed: path.join(parent, "Neko Agent.app"),
     staged: path.join(parent, `.Paseo-next-${token}.app`),
     backup: path.join(parent, `.Paseo-previous-${token}.app`),
     candidate: path.join(root, "candidates", token, "candidate.app"),
@@ -534,14 +547,26 @@ async function inspectPrecommit(
     throw Error("Active installed offer is not strictly precommit");
   const staged = await readOptionalRecord(path.join(p.transaction, "approval.json"));
   const offer = approval.parse(JSON.parse(previousOffer.bytes));
-  if (legacyFinalizedControl && (!finalized || (newScope && !isAtomicInterrupted0193Scope(newScope)) || staged ||
-      currentOriginal.version !== legacyMissingControl.version ||
-      offer.capability.nextRevision !== legacyMissingControl.revision))
-    throw Error("Legacy finalized control requires the exact completed offer and empty transaction");
-  if (finalized && (names.length || !equal(offer.capability, prior.hold)))
-    throw Error("Finalized predecessor requires an empty transaction and its exact applied offer");
-  if (staged && !equal(JSON.parse(staged.bytes), pendingApproval(offer)))
-    throw Error("Active staged approval does not match its signed offer");
+  const verifyPrecommitOffer = () => {
+    if (
+      legacyFinalizedControl &&
+      (!finalized ||
+        (newScope && !isAtomicInterrupted0193Scope(newScope)) ||
+        staged ||
+        currentOriginal.version !== legacyMissingControl.version ||
+        offer.capability.nextRevision !== legacyMissingControl.revision)
+    )
+      throw Error(
+        "Legacy finalized control requires the exact completed offer and empty transaction",
+      );
+    if (finalized && (names.length || !equal(offer.capability, prior.hold)))
+      throw Error(
+        "Finalized predecessor requires an empty transaction and its exact applied offer",
+      );
+    if (staged && !equal(JSON.parse(staged.bytes), pendingApproval(offer)))
+      throw Error("Active staged approval does not match its signed offer");
+  };
+  verifyPrecommitOffer();
   await assertFirstStrandedAudit(
     p,
     previousOffer,
@@ -565,10 +590,21 @@ async function inspectPrecommit(
     finalization: finalizationDigest(prior),
     previousApproval: staged,
     control: legacyFinalizedControl
-      ? await inspectRetiredEmptyInstalledMailbox(p.root, offer.capability.original, currentOriginal, workerPid, {
-          directory: maintenancePrivateDirectory, record: maintenanceRecord,
-        })
-      : await inspectQuietInstalledMailbox(p.root, finalized ? currentOriginal : offer.capability.original, workerPid),
+      ? await inspectRetiredEmptyInstalledMailbox(
+          p.root,
+          offer.capability.original,
+          currentOriginal,
+          workerPid,
+          {
+            directory: maintenancePrivateDirectory,
+            record: maintenanceRecord,
+          },
+        )
+      : await inspectQuietInstalledMailbox(
+          p.root,
+          finalized ? currentOriginal : offer.capability.original,
+          workerPid,
+        ),
   };
 }
 
@@ -743,7 +779,10 @@ async function promoteReviewedPrecommit(
       throw Error("Installed precommit transaction or offer changed");
     const currentControl = evidence.legacyFinalizedControl
       ? await inspectRetiredEmptyInstalledMailbox(
-          p.root, prior.hold.original, c.original, plan.originalWorkerPid,
+          p.root,
+          prior.hold.original,
+          c.original,
+          plan.originalWorkerPid,
           { directory: maintenancePrivateDirectory, record: maintenanceRecord },
         )
       : await inspectQuietInstalledMailbox(p.root, c.original, plan.originalWorkerPid);
@@ -835,7 +874,9 @@ export async function inspectInstalledMaintenance(
   ports: Pick<InstalledMaintenancePorts, "verifyBundle" | "readArchivedApplied"> & {
     useAtomicAppExchange?: true;
     legacyFinalizedControl?: true;
-    assertOriginal(original: z.infer<typeof identity>): Promise<{ workerPid: number; offline?: true }>;
+    assertOriginal(
+      original: z.infer<typeof identity>,
+    ): Promise<{ workerPid: number; offline?: true }>;
   },
   precommit = false,
   stranded?: {
@@ -857,10 +898,20 @@ export async function inspectInstalledMaintenance(
   const previousOffer = await maintenanceRecord(path.join(p.root, "approved-update.json"));
   const current = await maintenanceRecord(path.join(p.root, "daemon.json"));
   const before = await ports.assertOriginal(next.capability.original);
-  if (ports.legacyFinalizedControl && (before.offline || !archived || !finalized || precommit || (stranded && !isAtomicInterrupted0193Scope(stranded.scope))))
-    throw Error("Legacy finalized control requires a live reviewed predecessor");
-  if (before.offline && (!finalized || precommit || stranded))
-    throw Error("Offline upgrade requires an empty transaction and a finalized predecessor");
+  const verifyPredecessorMode = () => {
+    if (
+      ports.legacyFinalizedControl &&
+      (before.offline ||
+        !archived ||
+        !finalized ||
+        precommit ||
+        (stranded && !isAtomicInterrupted0193Scope(stranded.scope)))
+    )
+      throw Error("Legacy finalized control requires a live reviewed predecessor");
+    if (before.offline && (!finalized || precommit || stranded))
+      throw Error("Offline upgrade requires an empty transaction and a finalized predecessor");
+  };
+  verifyPredecessorMode();
   const abandoned = archived
     ? await inspectPrecommit(
         p,

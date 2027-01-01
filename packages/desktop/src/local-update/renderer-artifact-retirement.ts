@@ -50,11 +50,11 @@ export async function retireRendererArtifacts(
       equal(anchor, await identity(root)) &&
       equal(before, await identity(location)) &&
       equal(rollback, await identity(path.join(root, previous.renderer))) &&
-      equal((await physical.readdir(location)).sort(), ["Paseo.app", "approval.json"]) &&
+      equal((await physical.readdir(location)).sort(), ["Neko Agent.app", "approval.json"]) &&
       !(await ports.inUse(location)) &&
       !(await ports.protectedIds()).has(renderer);
     if (!(await unused(dir))) continue;
-    const expected = path.join(dir, "Paseo.app", "Contents", "Resources", "app-dist");
+    const expected = path.join(dir, "Neko Agent.app", "Contents", "Resources", "app-dist");
     const verified = await ports.verify({ ...previous, renderer }).catch(() => null);
     if (verified !== expected || !(await unused(dir))) continue;
     const held = path.join(root, ".retiring-" + randomUUID());

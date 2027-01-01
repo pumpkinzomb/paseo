@@ -461,7 +461,7 @@ export async function createInstalledUpdateCoordinator({
         await finalizeCompleted(false, true);
         return;
       }
-      if (!live && bundle === path.join(home, "Documents", "Paseo", "Paseo.app")) {
+      if (!live && bundle === path.join(home, "Documents", "Paseo", "Neko Agent.app")) {
         const ports = {
           assertRecoverySafe: async () => {
             if (await readDaemonInstance(c.original.home))

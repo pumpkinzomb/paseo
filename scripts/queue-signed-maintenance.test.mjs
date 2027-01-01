@@ -183,3 +183,28 @@ test("dependency failure leaves both daemon and application running", async () =
   await assert.rejects(() => finishQueuedMaintenance(f.port), /missing dependency/);
   assert.deepEqual(f.calls, []);
 });
+
+test("book migration preserves the signed directory, repeats safely and refuses collisions", async () => {
+  const { bookInstallation } = await import("./queue-signed-maintenance.mjs");
+  const home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "neko migration-")));
+  try {
+    const old = path.join(home, "Documents/Paseo/Paseo.app");
+    await fs.mkdir(old, { recursive: true });
+    const before = await fs.lstat(old);
+    const plan = await bookInstallation(home);
+    assert.equal(plan.source, old);
+    await fs.mkdir(plan.app);
+    await assert.rejects(bookInstallation(home), /exactly one/);
+    await assert.rejects(plan.migrateAfterQuit(), /already exists/);
+    await fs.rmdir(plan.app);
+    await plan.migrateAfterQuit();
+    const next = await bookInstallation(home);
+    assert.equal(next.source, path.join(home, "Documents/Paseo/Neko Agent.app"));
+    await next.migrateAfterQuit();
+    assert.equal((await fs.lstat(next.app)).ino, before.ino);
+    await fs.symlink(next.app, old);
+    await assert.rejects(bookInstallation(home), /Unexpected installation/);
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});

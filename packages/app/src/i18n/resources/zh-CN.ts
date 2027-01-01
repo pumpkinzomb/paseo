@@ -62,7 +62,6 @@ export const zhCN: TranslationResources = {
     next: "将此隧道添加为 ChatGPT 私有插件。在个人 Dot 中，用配对码作为 pair 的值订阅 neko.request。每次收到事件时，先调用 get_neko_request，再用相同的 request_id 调用一次 reply_to_neko，并将回复填入 text。",
   },
   macControl: {
-    limited: "仅可在已授权的应用中读取对话、与模型共享内容和发送消息。",
     screen: "屏幕录制",
     screenHint: "仅在向模型发送所选窗口的截图时需要。不会录音。",
     setup: "允许辅助功能访问",

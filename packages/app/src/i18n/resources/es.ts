@@ -7,8 +7,6 @@ export const es: TranslationResources = {
   permissionCenter: en.permissionCenter,
   dotLink: en.dotLink,
   macControl: {
-    limited:
-      "Solo se pueden leer conversaciones, compartirlas con el modelo y enviar mensajes en las apps autorizadas.",
     screen: "Grabación de pantalla",
     screenHint: "Para enviar una imagen de la ventana seleccionada al modelo. No se graba audio.",
     setup: "Permitir accesibilidad",

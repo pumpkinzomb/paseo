@@ -11,6 +11,7 @@ let productName: String = {
   let bundle = url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
   return Bundle(url:bundle)?.object(forInfoDictionaryKey:"NekoProductName") as? String ?? "Neko Agent"
 }()
+ProcessInfo.processInfo.processName = productName
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 func send(_ result: [String: Any]) {
@@ -596,14 +597,41 @@ struct WindowIdentity {
   let pid: pid_t
   let frame: CGRect
   let title: String
-  // Local thumbnails only. Chrome can append its profile name to one of the two titles.
-  // Never use the relaxed match for selecting a window or sharing it with an agent.
+  var number: CGWindowID? = nil
+
+  // Keep the displayed window binding. A missing ID must never fall through
+  // to a newly opened window in the same place.
+  func resolve(in rows: [WindowIdentity?]) -> (index:Int?, reason:String) {
+    let owned = rows.indices.filter { rows[$0]?.pid == pid }
+    guard !owned.isEmpty else { return (nil,"owner_not_visible") }
+    let identified = owned.filter { number == nil || rows[$0]?.number == number }
+    guard !identified.isEmpty else { return (nil,"window_id_changed") }
+    let near = identified.filter { i in
+      guard let row = rows[i] else { return false }
+      return sameBounds(row.frame)
+    }
+    guard !near.isEmpty else { return (nil,"bounds_mismatch") }
+    if number != nil {
+      return near.count == 1 ? (near[0],"matched_id") : (nil,"duplicate_id")
+    }
+    let titled = near.filter { i in
+      guard let other = rows[i]?.title else { return false }
+      return title.isEmpty || other.isEmpty || other == title
+    }
+    guard !titled.isEmpty else { return (nil,"title_mismatch") }
+    return titled.count == 1 ? (titled[0],"matched") : (nil,"multiple_windows")
+  }
+  func sameBounds(_ other:CGRect) -> Bool {
+    abs(other.minX-frame.minX) <= 1 && abs(other.maxX-frame.maxX) <= 1
+      && abs(other.minY-frame.minY) <= 1 && abs(other.maxY-frame.maxY) <= 1
+  }
+  // For picker UI only. The user must confirm the card before capture.
+  // Chrome may append its profile name to just one of the two titles.
   func previewMatch(in rows: [WindowIdentity?]) -> Int? {
     if let exact = match(in:rows) { return exact }
     let matches = rows.indices.filter { i in
       guard let row = rows[i], row.pid == pid else { return false }
-      return abs(row.frame.minX-frame.minX) <= 1 && abs(row.frame.maxX-frame.maxX) <= 1
-        && abs(row.frame.minY-frame.minY) <= 1 && abs(row.frame.maxY-frame.maxY) <= 1
+      return sameBounds(row.frame)
     }
     return matches.count == 1 ? matches[0] : nil
   }
@@ -630,7 +658,7 @@ final class DirectWindowPicker: NSObject, SCContentSharingPickerObserver {
     DispatchQueue.main.async {
       let windows = filter.includedWindows
       if windows.count == 1, let win = windows.first, let pid = win.owningApplication?.processID {
-        self.picked = WindowIdentity(pid:pid,frame:win.frame,title:win.title ?? "")
+        self.picked = WindowIdentity(pid:pid,frame:win.frame,title:win.title ?? "",number:win.windowID)
       }
       self.finished = true
     }
@@ -673,9 +701,19 @@ struct WindowCard: Identifiable {
   @Published var cards = [WindowCard]()
   @Published var group: String? = nil
   @Published var selected: UUID?
-  @Published var control = false
+  @Published var control = true
   @Published var notice = ""
   @Published var images = [UUID:NSImage]()
+  private var previewNumbers = [UUID:CGWindowID]()
+  func confirmedNumber(for card:WindowCard) -> CGWindowID? {
+    guard let identity = card.identity else { return nil }
+    // A local preview is evidence only when it belongs to a single AX card.
+    let same = cards.filter { item in
+      guard let row = item.identity else { return false }
+      return identity.pid == row.pid && identity.sameBounds(row.frame)
+    }
+    return same.count == 1 ? previewNumbers[card.id] : nil
+  }
   var visible: [WindowCard] { cards.filter { group == nil || $0.appName == group } }
   var selectedIndex: Int? { cards.firstIndex { $0.id == selected && (group == nil || group == $0.appName) } }
   var request: NSApplication.ModalResponse?
@@ -731,13 +769,11 @@ struct WindowCard: Identifiable {
 
   func filter(_ name: String?) {
     selected = nil
-    control = false
     group = name
     notice = ""
     reloadPreviews()
   }
   func select(_ id: UUID) {
-    if selected != id { control = false }
     selected = id
     notice = ""
   }
@@ -749,9 +785,11 @@ struct WindowCard: Identifiable {
     loading?.cancel()
     generation = UUID()
     images.removeAll()
+    previewNumbers.removeAll()
   }
-  func accept(_ image:NSImage, for id:UUID, from batch:UUID) {
+  func accept(_ image:NSImage, for id:UUID, from batch:UUID, number:CGWindowID? = nil) {
     guard generation == batch else { return }
+    previewNumbers[id] = number
     images[id] = image
   }
   func reloadPreviews() {
@@ -770,7 +808,7 @@ struct WindowCard: Identifiable {
       let windows = content.windows.filter { $0.isOnScreen && $0.windowLayer == 0 }
       let identities: [WindowIdentity?] = windows.map { win in
         guard let pid = win.owningApplication?.processID else { return nil }
-        return WindowIdentity(pid:pid,frame:win.frame,title:win.title ?? "")
+        return WindowIdentity(pid:pid,frame:win.frame,title:win.title ?? "",number:win.windowID)
       }
       // One small, local still per window. Never send preview pixels over the broker.
       for item in items {
@@ -786,7 +824,7 @@ struct WindowCard: Identifiable {
         let filter = SCContentFilter(desktopIndependentWindow:target)
         guard let cg = try? await SCScreenshotManager.captureImage(contentFilter:filter, configuration:config),
           !Task.isCancelled else { continue }
-        self?.accept(NSImage(cgImage:cg,size:.zero),for:item.id,from:batch)
+        self?.accept(NSImage(cgImage:cg,size:.zero),for:item.id,from:batch,number:target.windowID)
       }
       guard let self, self.generation == batch else { return }
       self.previewStatus = self.images.isEmpty ? "미리보기를 불러오지 못했어요. 새로고침해 주세요." : ""
@@ -844,6 +882,7 @@ struct WindowGrid: View {
     VStack(spacing:0) {
       HStack(spacing:12) {
         Text("공유할 창 선택").font(.system(size:18,weight:.semibold))
+        Text(productName).font(.system(size:12)).foregroundStyle(.secondary)
         Spacer()
         if #available(macOS 15.2, *) {
           Button { model.finish(.continue) } label: { Label("화면에서 선택",systemImage:"cursorarrow.click") }
@@ -891,7 +930,7 @@ struct WindowGrid: View {
       Divider()
       HStack(spacing:12) {
         HStack(spacing:0) {
-          ForEach([false,true],id:\.self) { mode in
+          ForEach([true,false],id:\.self) { mode in
             Button { model.control = mode } label: {
               Text(mode ? "제어 허용" : "보기만")
                 .font(.system(size:12,weight:.medium))
@@ -905,8 +944,8 @@ struct WindowGrid: View {
         Spacer()
         Button("취소") { model.finish(.cancel) }.keyboardShortcut(.cancelAction)
         Button { model.finish(.OK) } label: {
-          Text("공유").font(.system(size:13,weight:.semibold)).foregroundStyle(.white)
-            .frame(width:76,height:30).background(Capsule().fill(green)).opacity(model.selectedIndex == nil ? 0.4 : 1)
+          Text(model.control ? "제어 허용" : "보기만 공유").font(.system(size:13,weight:.semibold)).foregroundStyle(.white)
+            .frame(width:96,height:30).background(Capsule().fill(green)).opacity(model.selectedIndex == nil ? 0.4 : 1)
         }.buttonStyle(.plain)
           .keyboardShortcut(.defaultAction).disabled(model.selectedIndex == nil)
       }.controlSize(.large).padding(.top,14)
@@ -919,8 +958,10 @@ struct WindowGrid: View {
 
 @MainActor final class WindowChooser {
   let model = WindowSelection()
+  var directSelection: (UUID,CGWindowID)?
   var rows: [(AXUIElement,String)] = []
   func refresh(_ identity: WindowIdentity? = nil) {
+    directSelection = nil
     rows = windowList()
     let displays = NSScreen.screens.map { screen -> CGRect in
       let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
@@ -944,7 +985,11 @@ struct WindowGrid: View {
     }
     if #available(macOS 14.0, *) { model.allowPreview = CGPreflightScreenCaptureAccess() }
     if let identity {
-      if let i = identity.match(in:model.cards.map(\.identity)) {
+      // The system picker identifies the exact SC window. Bind it to an AX
+      // card only when the reverse mapping is unique.
+      let cards = model.cards.map(\.identity)
+      if let i = identity.previewMatch(in:cards) {
+        if let number = identity.number { directSelection = (model.cards[i].id,number) }
         model.filter(model.cards[i].appName)
         model.select(model.cards[i].id)
       } else {
@@ -955,9 +1000,9 @@ struct WindowGrid: View {
       model.filter(model.cards.contains(where:{$0.appName == model.group}) ? model.group : nil)
     }
   }
-  func run() -> (AXUIElement,String,Bool) {
+  func run() -> (AXUIElement,String,Bool,CGWindowID?) {
     let panel = NSWindow(contentRect:NSRect(x:0,y:0,width:746,height:574),styleMask:[.titled,.fullSizeContentView],backing:.buffered,defer:false)
-    panel.title = "공유할 창 선택"
+    panel.title = "\(productName) · 공유할 창 선택"
     panel.titleVisibility = .hidden
     panel.titlebarAppearsTransparent = true
     panel.isMovableByWindowBackground = true
@@ -989,7 +1034,9 @@ struct WindowGrid: View {
       let row = rows[index]
       model.prepareSharedWindow()
       if windowList().contains(where:{CFEqual($0.0,row.0) && $0.1 == row.1}) {
-        return (row.0,row.1,model.control)
+        let card = model.cards[index]
+        let number = directSelection?.0 == card.id ? directSelection?.1 : model.confirmedNumber(for:card)
+        return (row.0,row.1,model.control,number)
       }
       refresh()
       model.notice = "창이 변경됐어요. 다시 선택해 주세요."
@@ -997,6 +1044,7 @@ struct WindowGrid: View {
   }
 }
 
+var selectedCaptureNumber: CGWindowID?
 let canPress: Bool
 var window: AXUIElement
 let menuLanguage = Locale.preferredLanguages.first?.split(separator:"-").first.map(String.init) ?? "en"
@@ -1061,6 +1109,7 @@ if directDot {
     window = choice.0
     windowName = choice.1
     canPress = choice.2
+    selectedCaptureNumber = choice.3
     hasWindow = true
   } else {
     let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 340, height: 26))
@@ -1444,27 +1493,34 @@ var refs = [String: Item]()
     }
     guard permitted(), valid(), AXIsProcessTrusted(),
       snapshotTitle == string(window, kAXTitleAttribute),
-      let frame = bounds(window), frame.width > 0, frame.height > 0,
-      let title = attr(window, kAXTitleAttribute) as? String, !title.isEmpty
+      let frame = bounds(window), frame.width > 0, frame.height > 0
     else { send(["capture":"select_window"]); return }
     let selected = window
+    let title = attr(selected,kAXTitleAttribute) as? String ?? ""
     var pid: pid_t = 0
     guard AXUIElementGetPid(selected, &pid) == .success else { send(["capture":"select_window"]); return }
     func unchanged() -> Bool {
       !ending && !Task.isCancelled && permitted() && AXIsProcessTrusted() && valid() && CFEqual(selected,window)
-        && bounds(selected) == frame && attr(selected,kAXTitleAttribute) as? String == title
+        && bounds(selected) == frame && (attr(selected,kAXTitleAttribute) as? String ?? "") == title
     }
     func execute() async -> [String:Any] {
       guard unchanged(), CGPreflightScreenCaptureAccess() else { return ["capture":"window_changed"] }
       do {
         let list = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly:true)
-        let matches = list.windows.filter { candidate in
-          candidate.owningApplication?.processID == pid && candidate.title == title &&
-            candidate.frame.integral == frame.integral && candidate.isOnScreen
+        guard unchanged() else { return ["capture":"window_changed","reason":"selection_changed"] }
+        // Window layers filter thumbnail clutter, not the user's selected capture.
+        let windows = list.windows.filter { $0.isOnScreen }
+        let rows: [WindowIdentity?] = windows.map { win in
+          guard let owner = win.owningApplication?.processID else { return nil }
+          return WindowIdentity(pid:owner,frame:win.frame,title:win.title ?? "",number:win.windowID)
         }
-        guard unchanged(), matches.count == 1, let target = matches.first else {
-          return ["capture":"window_changed_or_ambiguous"]
+        let identity = WindowIdentity(pid:pid,frame:frame,title:title,number:selectedCaptureNumber)
+        let resolution = identity.resolve(in:rows)
+        guard let index = resolution.index else {
+          return ["capture":"window_changed_or_ambiguous","reason":resolution.reason]
         }
+        let target = windows[index]
+        selectedCaptureNumber = target.windowID
         let filter = SCContentFilter(desktopIndependentWindow:target)
         let config = SCStreamConfiguration()
         let scale = min(2.0, 1600 / max(frame.width,frame.height))
@@ -1523,6 +1579,7 @@ var refs = [String: Item]()
       windowList().contains(where: { CFEqual($0.0, selected.0) && $0.1 == selected.1 })
     {
       window = selected.0
+      selectedCaptureNumber = nil
       hasWindow = true
       available.removeAll()
       label.title = selected.1

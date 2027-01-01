@@ -84,7 +84,7 @@ func swapApps(_ home: String, _ token: String, _ root: String, _ control: String
   _ = try identity(transaction + "/handoff.lock", handoff)
   guard access(control + "/app-exchange-committed.json", F_OK) != 0, errno == ENOENT
     else { try fail("An app exchange commit already exists") }
-  let parent = home + "/Documents/Paseo", installed = "Paseo.app", staged = ".Paseo-next-" + token + ".app"
+  let parent = home + "/Documents/Paseo", installed = "Neko Agent.app", staged = ".Paseo-next-" + token + ".app"
   let parentBefore = try directory(parent, privateMode: false)
   let old = try directory(parent + "/" + installed, privateMode: false), next = try directory(parent + "/" + staged, privateMode: false)
   guard old.st_dev == parentBefore.st_dev, next.st_dev == parentBefore.st_dev,

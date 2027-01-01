@@ -12,15 +12,23 @@ expected_old="$5"
 unset PYTHONOPTIMIZE
 test ! -L "$stage"
 test "$(stat -f '%Su:%Lp' "$stage")" = "$(id -un):700"
-app=/Applications/Paseo.app
-new="$stage/Paseo.app"
+target="/Applications/Neko Agent.app"
+app="$target"
+if test -e /Applications/Paseo.app; then
+  test ! -e "$target" && test ! -L "$target" || exit 5
+  app=/Applications/Paseo.app
+fi
+test ! -L "$app"
+exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+[[ "$exe" == "Paseo" || "$exe" == "Neko Agent" ]]
+new="$stage/Neko Agent.app"
 cli="$app/Contents/Resources/bin/paseo"
 home="$HOME/.paseo"
 team=$(/usr/bin/codesign -dv --verbose=4 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
 test "$team" = 3S673N48Y4
 requirement='=anchor apple generic and identifier "sh.paseo.local" and certificate leaf[subject.OU] = "3S673N48Y4"'
 version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$1/Contents/Info.plist"; }
-pids() { /bin/ps -axo pid=,uid=,comm= | awk -v u="$(id -u)" -v exe="$app/Contents/MacOS/Paseo" '$2==u && $3==exe{ print $1 }'; }
+pids() { /bin/ps -axo pid=,uid=,comm= | awk -v u="$(id -u)" -v exe="$app/Contents/MacOS/$exe" '$2==u && substr($0,index($0,"/"))==exe{ print $1 }'; }
 check_health() { "$cli" daemon status --home "$home" --no-providers --json; }
 sessions() { "$cli" agent ls --home "$home" --global --all --json; }
 ptys() { "$cli" terminal ls --home "$home" --all --json; }
@@ -72,13 +80,18 @@ echo "checked app exit"
 test -z "$(pids)"
 test ! -e "$home/paseo.pid"
 if /usr/bin/pgrep -x 'Paseo Daemon|Neko Agent Daemon|Neko Agent Daem' >/dev/null; then /usr/bin/open -g "$app"; exit 5; fi
-python3 - "$app" "$new" <<'PY'
+python3 - "$app" "$new" "$target" <<'PY'
 import ctypes,os,sys
 if os.stat(sys.argv[1]).st_dev!=os.stat(sys.argv[2]).st_dev: raise SystemExit('Not the same volume')
 lib=ctypes.CDLL(None,use_errno=True)
 rc=lib.renameatx_np(-2,os.fsencode(sys.argv[1]),-2,os.fsencode(sys.argv[2]),2)
 if rc: raise OSError(ctypes.get_errno(),'App atomic exchange failed')
+if sys.argv[1]!=sys.argv[3]:
+    if lib.renamex_np(os.fsencode(sys.argv[1]),os.fsencode(sys.argv[3]),4):
+        raise OSError(ctypes.get_errno(),'App rename failed')
 PY
+app="$target"
+cli="$app/Contents/Resources/bin/paseo"
 test "$(version "$app")" = "$expected_new"
 /usr/bin/codesign --verify --deep --strict -R "$requirement" "$app"
 test "$(version "$new")" = "$expected_old"

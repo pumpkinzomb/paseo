@@ -31,7 +31,7 @@ vi.mock("./installed-maintenance.js", () => ({
   maintenanceRecord: mocks.record,
 }));
 
-const installed = path.join(os.homedir(), "Documents/Paseo/Paseo.app");
+const installed = path.join(os.homedir(), "Documents/Paseo/Neko Agent.app");
 const lock = { pid: 12345, startedAt: "now" };
 const grant = Buffer.from(JSON.stringify({ payload: { generation: "test" } })).toString("base64");
 describe("installed daemon handoff", () => {
@@ -76,9 +76,9 @@ describe("installed daemon handoff", () => {
     vi.stubEnv("PASEO_HOME", "/home");
     vi.stubEnv("PASEO_INSTALLED_MAINTENANCE_GRANT", grant);
     try {
-      process.execPath = "/candidate.app/Contents/MacOS/Paseo";
+      process.execPath = "/candidate.app/Contents/MacOS/Neko Agent";
       await expect(runInstalledDaemonLauncher()).rejects.toThrow("Expected installed");
-      process.execPath = installed + "/Contents/MacOS/Paseo";
+      process.execPath = installed + "/Contents/MacOS/Neko Agent";
       mocks.record.mockResolvedValueOnce({
         bytes: '{"phase":"started","generation":"test"}',
       });

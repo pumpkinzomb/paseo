@@ -7,13 +7,16 @@ import type { z } from "zod";
 import type { ConnectedHosts } from "../connected-hosts/index.js";
 
 type Operation = z.infer<typeof DelegatedOperationControlRequestSchema.shape.operation>;
-type Request = Extract<Operation, { kind: "issue" | "issue-workspace-task" | "revoke" | "native_card" }>;
+type Request = Extract<
+  Operation,
+  { kind: "issue" | "issue-workspace-task" | "revoke" | "native_card" }
+>;
 const responseSchema = DelegatedOperationControlResponseSchema.shape.payload.shape.result;
 
 // Fixed helper only. User text and credentials are not shell arguments.
 // The remote local helper authenticates the destination account independently.
 const macOwnerHelper =
-  'if test -x /Applications/Paseo.app/Contents/Resources/bin/paseo; then exec /Applications/Paseo.app/Contents/Resources/bin/paseo permit delegation destination-stdin; elif test -x "$HOME/Documents/Paseo/Paseo.app/Contents/Resources/bin/paseo"; then exec "$HOME/Documents/Paseo/Paseo.app/Contents/Resources/bin/paseo" permit delegation destination-stdin; else exit 127; fi';
+  'if test -x "/Applications/Neko Agent.app/Contents/Resources/bin/paseo"; then exec "/Applications/Neko Agent.app/Contents/Resources/bin/paseo" permit delegation destination-stdin; elif test -x "$HOME/Documents/Paseo/Neko Agent.app/Contents/Resources/bin/paseo"; then exec "$HOME/Documents/Paseo/Neko Agent.app/Contents/Resources/bin/paseo" permit delegation destination-stdin; elif test -x /Applications/Paseo.app/Contents/Resources/bin/paseo; then exec /Applications/Paseo.app/Contents/Resources/bin/paseo permit delegation destination-stdin; elif test -x "$HOME/Documents/Paseo/Paseo.app/Contents/Resources/bin/paseo"; then exec "$HOME/Documents/Paseo/Paseo.app/Contents/Resources/bin/paseo" permit delegation destination-stdin; else exit 127; fi';
 
 export async function exchangeOwnerDelegation(
   hosts: ConnectedHosts,
@@ -67,17 +70,15 @@ export async function exchangeOwnerDelegation(
       if (code !== 0) return refuse();
       try {
         const parsed = responseSchema.parse(JSON.parse(output));
-        if (
-          !parsed ||
-          (operation.kind === "issue"
-            ? !("credential" in parsed)
-            : operation.kind === "issue-workspace-task"
-              ? !("grants" in parsed)
-              : operation.kind === "native_card"
-                ? !("cardResolved" in parsed)
-                : !("removed" in parsed))
-        )
-          return refuse();
+        const expected = {
+          issue: "credential",
+          "issue-workspace-task": "grants",
+          native_card: "cardResolved",
+        };
+        const field = Object.hasOwn(expected, operation.kind)
+          ? expected[operation.kind as keyof typeof expected]
+          : "removed";
+        if (!parsed || !(field in parsed)) return refuse();
         // The caller must recheck live owner authority and revoke if custody fails.
         resolve(parsed);
       } catch {

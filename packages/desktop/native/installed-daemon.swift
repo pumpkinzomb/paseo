@@ -4,7 +4,7 @@ import AppKit
 // Launch the installed app via Launch Services, with no candidate paths
 // or maintenance grants in argv. The caller verifies the signed bundle first.
 let home = FileManager.default.homeDirectoryForCurrentUser
-let installed = home.appendingPathComponent("Documents/Paseo/Paseo.app")
+let installed = home.appendingPathComponent("Documents/Paseo/Neko Agent.app")
 let env = ProcessInfo.processInfo.environment
 guard CommandLine.arguments.count == 1,
       installed.resolvingSymlinksInPath().path == installed.path,

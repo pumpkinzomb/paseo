@@ -166,7 +166,7 @@ let chromiumHelper: { file: string; hash: string } | undefined;
 async function witnessMaintenanceChromium(ownBundle: string) {
   const file = path.join(
     ownBundle,
-    "Contents/Frameworks/Paseo Helper.app/Contents/MacOS/Paseo Helper",
+    "Contents/Frameworks/Neko Agent Helper.app/Contents/MacOS/Neko Agent Helper",
   );
   const info = await physicalFs.lstat(file);
   const hash = (await hashPhysicalBundleFile(file, info)).content;
@@ -338,7 +338,7 @@ async function stageBundle(plan: InstalledMaintenancePlan) {
   const scratch = await mkdtemp(
     path.join(parent, `.Paseo-stage-${plan.approval.capability.token}-`),
   );
-  const temporary = path.join(scratch, "Paseo.app");
+  const temporary = path.join(scratch, "Neko Agent.app");
   await exec("/usr/bin/ditto", ["--noqtn", p.candidate, temporary], {
     timeout: 120000,
     maxBuffer: 16384,
@@ -536,7 +536,14 @@ export async function runInstalledMaintenanceElectron(
   await maintenancePrivateDirectory(root);
   if (mode.operation === "inspect") {
     const candidateOrigin = path.resolve(app.getAppPath(), "../../..");
-    const installed = path.join(home, "Documents", "Paseo", "Paseo.app");
+    const installed = path.join(home, "Documents", "Paseo", "Neko Agent.app");
+    const current = await physicalFs.lstat(installed).then(
+      () => installed,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return path.join(path.dirname(installed), "Paseo.app");
+      },
+    );
     const result = await inspectInstalledMaintenance(
       home,
       await inputJson(),
@@ -545,7 +552,7 @@ export async function runInstalledMaintenanceElectron(
         // into the installed home. Apply later requires the exact same tree at the
         // fixed private candidate path, never this caller-selected source location.
         verifyBundle: (bundle, team) =>
-          verifySignedInstalledBundle(bundle === installed ? installed : candidateOrigin, team),
+          verifySignedInstalledBundle(bundle === installed ? current : candidateOrigin, team),
         assertOriginal:
           mode.precommit || mode.legacyFinalizedControl
             ? assertOriginal
