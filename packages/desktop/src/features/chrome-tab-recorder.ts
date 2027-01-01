@@ -35,7 +35,7 @@ recordButton.onclick=async()=>{
  const mime=["video/mp4;codecs=avc1.42E01F","video/webm;codecs=vp8","video/webm"].find(type=>MediaRecorder.isTypeSupported(type));
  if(!mime){recordInfo.textContent=copy.unsupported;return}
  const type=mime.split(";")[0],ext="."+type.split("/")[1];
- let writer;
+ let writer,recordTrack;
  choosingFile=true;
  recordButton.disabled=true;
  window.addEventListener("beforeunload",guardMovie);
@@ -46,9 +46,13 @@ recordButton.onclick=async()=>{
   });
   if(!file.name.toLowerCase().endsWith(ext))throw Error();
   writer=await file.createWritable();
-  const original=source.getConstraints();
-  const restore=()=>{if(source.readyState==="live")void source.applyConstraints(original).catch(()=>{})};
-  const encoder=new MediaRecorder(new MediaStream([source]),{mimeType:mime,videoBitsPerSecond:4000000});
+  // Keep the encoder geometry stable from the first sample. Changing constraints
+  // on a live recorder can leave an MP4 with incompatible H.264 parameter sets.
+  recordTrack=source.clone();
+  const {width,height}=source.getSettings();
+  const size=width&&height?{width:{exact:width},height:{exact:height}}:{};
+  await recordTrack.applyConstraints({...size,frameRate:{ideal:24,max:30}});
+  const encoder=new MediaRecorder(new MediaStream([recordTrack]),{mimeType:mime,videoBitsPerSecond:4000000});
   const current={encoder,finishing:false,failed:false};
   let writes=Promise.resolve(),bytes=0,pendingBytes=0;
   encoder.ondataavailable=({data})=>{
@@ -63,7 +67,7 @@ recordButton.onclick=async()=>{
   encoder.onerror=()=>{current.failed=true;finishRecording()};
   encoder.onstop=async()=>{
     finishRecording();
-    restore();
+    recordTrack.stop();
     await writes;
     try{
       if(current.failed||!bytes)throw Error();
@@ -82,10 +86,11 @@ recordButton.onclick=async()=>{
   if(ended||!canRecord||source!==track||source.readyState!=="live"||source.muted)throw Error();
   encoder.start(1000);
   movie=current;
-  void source.applyConstraints({frameRate:{ideal:24,max:30}}).catch(()=>{});
+
   recordButton.textContent=copy.finish;
   recordInfo.textContent=copy.recording;
  }catch(error){
+   recordTrack?.stop();
    if(writer)await writer.abort().catch(()=>{});
    if(error?.name!=="AbortError")recordInfo.textContent=copy.saveFailed;
    window.removeEventListener("beforeunload",guardMovie);

@@ -71,7 +71,23 @@ it.each([false, true])(
         }, 60);
         const stream = canvas.captureStream(15);
         const track = stream.getVideoTracks()[0]!;
-        Object.assign(track, { getSettings: () => ({ displaySurface: "browser" }) });
+        const settings = track.getSettings.bind(track);
+        Object.assign(track, { getSettings: () => ({ ...settings(), displaySurface: "browser" }) });
+        const create = window.MediaRecorder;
+        Object.assign(window, {
+          MediaRecorder: class extends create {
+            constructor(input: MediaStream, options?: MediaRecorderOptions) {
+              super(input, options);
+              const video = input.getVideoTracks()[0]!;
+              if (
+                video === track ||
+                video.getConstraints().width === undefined ||
+                video.getConstraints().height === undefined
+              )
+                throw Error("Recording requires an independent fixed-size track");
+            }
+          },
+        });
         Object.assign(navigator.mediaDevices, {
           getDisplayMedia: async () => stream,
           getUserMedia: async () => stream,
