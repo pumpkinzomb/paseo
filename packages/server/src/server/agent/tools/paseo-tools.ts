@@ -307,6 +307,7 @@ export interface PaseoToolHostDependencies {
 
   organizeOwnMemory?: (
     agentId: string,
+    input?: import("../owner-memory.js").MemoryMaintenance,
   ) => ReturnType<import("../owner-memory.js").OwnerMemory["organize"]>;
   resolveMemorySynthesis?: (agentId: string, input: Decision) => Promise<{ saved: boolean }>;
   projectRetrospectives?: () => ProjectRetrospectives;
@@ -7160,10 +7161,55 @@ function createToolCatalog(
       {
         title: "Organize this conversation's memory",
         description:
-          "For an active lead or coordinator. When this room has missing or stale memory links, review its admitted history, consolidate supported evidence and refresh local suggestions. No ticket needed. Preserves manual notes and links. Returns counts only. No other room can be specified. Missing targets are not invented. Do not poll or call every turn.",
-        inputSchema: z.object({}).strict(),
+          "Active lead or coordinator, current notebook only. inspect reports gaps by time and provider, 12 per page (offset starts at 0). retry with gapId replays one gap on the original provider; never switch providers or retry in a loop. inspect is read-only and reports diagnostics; include an exact automatic note key to compare current and previous values as untrusted data. repair rescans eligible history and refreshes links, preserving manual notes and deletion boundaries. Counts are not proof that a missing fact was recovered. Only on explicit user request, restore pins the previous automatic value as a manual note and clears automatic history for that key. Inspect first and pass its key and revision. Empty input runs incremental organization. Never poll.",
+        inputSchema: z
+          .object({
+            action: z.enum(["inspect", "repair", "restore", "retry"]).optional(),
+            offset: z.number().int().nonnegative().optional(),
+            gapId: z
+              .string()
+              .regex(/^[a-f0-9]{64}$/)
+              .optional(),
+            key: z.string().trim().min(1).max(60).optional(),
+            revision: z.number().int().nonnegative().optional(),
+          })
+          .strict(),
         outputSchema: {
-          status: z.enum(["organized", "disabled", "unavailable"]),
+          status: z.enum([
+            "organized",
+            "disabled",
+            "unavailable",
+            "inspected",
+            "restored",
+            "stale",
+            "provider_mismatch",
+            "pending",
+            "saved",
+            "skipped",
+          ]),
+          revision: z.number().optional(),
+          gapCount: z.number().optional(),
+          gaps: z
+            .array(
+              z.object({
+                id: z.string(),
+                provider: z.string(),
+                reason: z.enum(["failed", "empty", "invalid", "pending"]),
+                from: z.string(),
+                to: z.string(),
+              }),
+            )
+            .max(12)
+            .optional(),
+          legacy: z.number().optional(),
+          examined: z.number().optional(),
+          ruleCandidates: z.number().optional(),
+          ruleSaved: z.number().optional(),
+          experiences: z.number().optional(),
+          conflicts: z.number().optional(),
+          restorable: z.boolean().optional(),
+          current: z.string().optional(),
+          previous: z.string().optional(),
           notes: z.number().optional(),
           direct: z.number().optional(),
           suggested: z.number().optional(),
@@ -7172,10 +7218,23 @@ function createToolCatalog(
           semantic: z.boolean().optional(),
         },
       },
-      async () => ({
-        content: [],
-        structuredContent: ensureValidJson(await organize(callerAgentId)),
-      }),
+      async (input) => {
+        if (
+          (input.action === "retry") !== !!input.gapId ||
+          (input.action === "restore"
+            ? !input.key || input.revision === undefined
+            : input.revision !== undefined ||
+              (input.key !== undefined && input.action !== "inspect"))
+        )
+          throw Error("Inspect an exact memory key before restoring its revision.");
+        const result = input.action
+          ? await organize(callerAgentId, input)
+          : await organize(callerAgentId);
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(result) }],
+          structuredContent: ensureValidJson(result),
+        };
+      },
     );
   }
   builtinNames.add("consolidate_own_memory");

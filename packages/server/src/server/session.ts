@@ -1,3 +1,4 @@
+import { memoryGenerator } from "./agent/memory-provider.js";
 import { paseoCheckpointCeiling, COMPACTION_KEY } from "./agent/context-compaction-policy.js";
 import { managementRecord, sessionRole } from "./agent/session-role.js";
 import { conversationNotebook, recallTerms, searchLocal } from "./agent/linked-memory.js";
@@ -16798,7 +16799,16 @@ export class Session {
               if (captured)
                 await memory.consolidateCandidates("conversation", active, destinationAgentId);
               await memory.recoverHistory(scoped.ids, active);
-              await memory.consolidateLocally(destinationAgentId, active, scoped.ids);
+              await memory.consolidateLocally(
+                destinationAgentId,
+                active,
+                scoped.ids,
+                memoryGenerator(
+                  this.agentManager,
+                  this.providerSnapshotManager,
+                  destinationAgentId,
+                ),
+              );
               await memory.refreshNetwork(active);
               return 0;
             })

@@ -114,6 +114,7 @@ interface FakeAgentSessionOptions {
   sessionId?: string;
   memoryMarker?: string | null;
   closeSession?: () => Promise<void>;
+  assistantReply?: (prompt: string, config: AgentSessionConfig) => string | undefined;
   onStartTurn?: (
     prompt: AgentPromptInput,
     config: AgentSessionConfig,
@@ -130,6 +131,7 @@ export interface TestAgentClientOptions {
   beforeCreateSession?: (config: AgentSessionConfig) => Promise<void>;
   beforeResumeSession?: (handle: AgentPersistenceHandle) => Promise<void>;
   closeSession?: () => Promise<void>;
+  assistantReply?: (prompt: string, config: AgentSessionConfig) => string | undefined;
   onStartTurn?: (
     prompt: AgentPromptInput,
     config: AgentSessionConfig,
@@ -421,6 +423,7 @@ class FakeAgentSession implements AgentSession {
   private readonly onInterrupt: (() => void) | undefined;
   private readonly beforeSetMode: ((modeId: string) => Promise<void>) | undefined;
   private readonly closeSession: (() => Promise<void>) | undefined;
+  private readonly assistantReply: TestAgentClientOptions["assistantReply"];
   private readonly onStartTurn: TestAgentClientOptions["onStartTurn"];
   private readonly beforeTurnComplete:
     | ((prompt: AgentPromptInput) => Promise<void | false>)
@@ -441,6 +444,7 @@ class FakeAgentSession implements AgentSession {
     this.onInterrupt = options.onInterrupt;
     this.beforeSetMode = options.beforeSetMode;
     this.closeSession = options.closeSession;
+    this.assistantReply = options.assistantReply;
     this.onStartTurn = options.onStartTurn;
     this.beforeTurnComplete = options.beforeTurnComplete;
     this.historyEvents = options.historyEvents;
@@ -935,7 +939,8 @@ class FakeAgentSession implements AgentSession {
       }
 
       if (textPrompt !== "Run echo hello without replying") {
-        const assistantText = this.buildAssistantText(textPrompt);
+        const assistantText =
+          this.assistantReply?.(textPrompt, this.config) ?? this.buildAssistantText(textPrompt);
         const assistantChunkA: AgentStreamEvent = {
           type: "timeline",
           provider: this.providerName,
@@ -1391,6 +1396,7 @@ class FakeAgentClient implements AgentClient {
       config: { ...config },
       supportsMcpServers: this.options.supportsMcpServers,
       closeSession: this.options.closeSession,
+      assistantReply: this.options.assistantReply,
       onStartTurn: this.options.onStartTurn,
       beforeTurnComplete: this.options.beforeTurnComplete,
       steerActiveTurn: this.options.steerActiveTurn,
@@ -1423,6 +1429,7 @@ class FakeAgentClient implements AgentClient {
       sessionId: handle.sessionId,
       memoryMarker: typeof marker === "string" ? marker : null,
       closeSession: this.options.closeSession,
+      assistantReply: this.options.assistantReply,
       onStartTurn: this.options.onStartTurn,
       beforeTurnComplete: this.options.beforeTurnComplete,
       steerActiveTurn: this.options.steerActiveTurn,

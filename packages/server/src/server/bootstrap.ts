@@ -2539,9 +2539,9 @@ async function assemblePaseoDaemon({
     agentSubscriptions: () => agentSubscriptions,
     finishSubscriptions: () => finishSubscriptions,
     onOriginRemoteAssignmentStaged: (record) => remoteManagementOutcomes.staged(record),
-    organizeOwnMemory: async (agentId) => {
+    organizeOwnMemory: async (agentId, input) => {
       if (!wsServer) return { status: "unavailable" as const };
-      return wsServer.organizeOwnMemory(agentId);
+      return wsServer.organizeOwnMemory(agentId, input);
     },
     resolveMemorySynthesis: (agentId, input) => {
       if (!wsServer) throw Error("Memory service unavailable");

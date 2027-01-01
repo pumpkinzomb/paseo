@@ -218,11 +218,12 @@ test("personal memory follows provider changes but never reaches project or uncr
   }
 });
 
-test("proactive follow-up comes from a normal owner chat, not an extra agent turn or a guest", async () => {
+test("proactive follow-up comes from a normal owner chat, not an extra lead turn or a guest", async () => {
   let turns = 0;
   const server = await createTestPaseoDaemon({
     agentClients: createTestAgentClients({
-      onStartTurn: () => {
+      onStartTurn: (prompt, config) => {
+        if (config.internal && String(prompt).includes("MemoryObservation")) return;
         turns++;
       },
     }),
@@ -293,7 +294,8 @@ test("coordinator preferences accumulate before compaction and ignore failed com
   let turns = 0;
   const server = await createTestPaseoDaemon({
     agentClients: createTestAgentClients({
-      onStartTurn: () => {
+      onStartTurn: (prompt, config) => {
+        if (config.internal && String(prompt).includes("MemoryObservation")) return;
         turns++;
       },
     }),
@@ -413,7 +415,8 @@ test("coordinator daily review survives provider handoff and restart without a m
       workDir,
       cleanup: false,
       agentClients: createTestAgentClients({
-        onStartTurn: (prompt) => {
+        onStartTurn: (prompt, config) => {
+          if (config.internal && String(prompt).includes("MemoryObservation")) return;
           prompts.push(String(prompt));
         },
       }),
@@ -476,13 +479,28 @@ test("coordinator daily review survives provider handoff and restart without a m
 }, 60_000);
 
 test(
-  "the daemon saves supported preferences without prompting the lead or starting an extra turn",
+  "the daemon saves supported preferences without prompting the lead or starting an extra lead turn",
   { timeout: 30000 },
   async () => {
+    const preference = "영상 편집 검수는 원본 해상도를 선호한다.";
+    const synthesis: string[] = [];
     const prompts: string[] = [];
     const host = await createTestPaseoDaemon({
       agentClients: createTestAgentClients({
-        onStartTurn: (prompt) => {
+        assistantReply: (_, config) =>
+          config.internal
+            ? JSON.stringify({
+                action: "create",
+                key: "영상 편집 검수",
+                sources: [0, 1],
+                observation: preference,
+              })
+            : undefined,
+        onStartTurn: (prompt, config) => {
+          if (config.internal) {
+            synthesis.push(String(prompt));
+            return;
+          }
           prompts.push(String(prompt));
         },
       }),
@@ -501,8 +519,8 @@ test(
         await owner.sendAgentMessage(agent.id, text, { messageId: randomUUID() });
         await owner.waitForFinish(agent.id);
       };
-      const preference = "영상 편집 검수는 원본 해상도를 선호해";
-      await send(preference);
+      const request = "영상 편집 검수는 원본 해상도를 선호해";
+      await send(request);
       await send("평소 영상 편집 검수는 원본 해상도를 더 선호해");
       await expect
         .poll(
@@ -513,6 +531,9 @@ test(
           { timeout: 10000 },
         )
         .toContain(preference);
+      expect(synthesis).toHaveLength(1);
+      expect(synthesis[0]).toContain(request);
+      expect(synthesis[0]).toContain("MemoryObservation");
       expect(prompts).toHaveLength(2);
       await send("영상 편집 검수 기준을 알려줘");
       expect(prompts[2]).toContain(preference);
@@ -534,7 +555,8 @@ test(
     const prompts: string[] = [];
     const host = await createTestPaseoDaemon({
       agentClients: createTestAgentClients({
-        onStartTurn: (prompt) => {
+        onStartTurn: (prompt, config) => {
+          if (config.internal && String(prompt).includes("MemoryObservation")) return;
           prompts.push(String(prompt));
         },
       }),

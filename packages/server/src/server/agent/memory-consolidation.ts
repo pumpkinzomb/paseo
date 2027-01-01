@@ -548,6 +548,9 @@ export class ConversationConsolidator {
     };
     return describe(this.pending);
   }
+  release(ticket: string) {
+    if (this.pending?.ticket === ticket) this.pending = undefined;
+  }
   owns(agentId: string, ticket: string) {
     return this.pending?.agentId === agentId && this.pending.ticket === ticket;
   }

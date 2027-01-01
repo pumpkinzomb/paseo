@@ -84,7 +84,7 @@ function targetTier(role: PipelineRole, task?: Task): Tier {
   if (role === "worker" || task?.scope === "broad" || task?.failedAttempts) return "medium";
   return "low";
 }
-function modelTier(model: AgentModelDefinition): Tier | undefined {
+export function modelTier(model: AgentModelDefinition): Tier | undefined {
   for (const name of [model.id, model.label, ...(model.aliases ?? [])]) {
     if (family.low.test(name)) return "low";
     if (family.medium.test(name)) return "medium";

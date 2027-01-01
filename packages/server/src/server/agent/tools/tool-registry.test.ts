@@ -1023,6 +1023,20 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
           suggested: 1,
         });
         expect(deps.organizeOwnMemory).toHaveBeenLastCalledWith(actor.id);
+        for (const args of [
+          { action: "inspect" },
+          { action: "repair" },
+          { action: "restore", key: "Reply length", revision: 3 },
+        ]) {
+          const response = await client.callTool({ name: "organize_own_memory", arguments: args });
+          expect(response.isError).not.toBe(true);
+          expect(deps.organizeOwnMemory).toHaveBeenLastCalledWith(actor.id, args);
+        }
+        const bad = await client.callTool({
+          name: "organize_own_memory",
+          arguments: { action: "restore", key: "Reply length" },
+        });
+        expect(bad.isError).toBe(true);
         const listed = (await client.listTools()).tools;
         expect(
           listed

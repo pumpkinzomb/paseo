@@ -70,6 +70,14 @@ export function parseOwnerMemoryCommand(text: string): MemoryCommand | "help" | 
   return /^\/memory(?:\s|$)|^기억해\s*줘\s*[:：]/iu.test(input) ? "help" : null;
 }
 
+export interface MemoryMaintenance {
+  action?: "inspect" | "repair" | "restore" | "retry";
+  gapId?: string;
+  offset?: number;
+  key?: string;
+  revision?: number;
+}
+
 interface CaptureSource {
   agentId: string;
   messageId?: string;
@@ -239,6 +247,14 @@ const CandidateStateSchema = z
     legacyReceipts: z.array(receiptSchema).max(472).optional(),
     reviewedSources: z.array(z.string()).max(96).optional(),
     outstanding: z.array(synthesisWork).max(12).optional(),
+    gaps: z
+      .array(
+        synthesisWork.extend({
+          provider: z.string(),
+          reason: z.enum(["failed", "empty", "invalid", "pending"]),
+        }),
+      )
+      .optional(),
     offeredThrough: z.number().optional(),
     lastOffer: z.number().optional(),
     references: z
@@ -406,11 +422,115 @@ export class OwnerMemory {
     }
   }
 
-  async consolidateLocally(agentId: string, active: () => boolean, ids: string[] = [agentId]) {
+  private gapSummary(ids: string[], after: number, enabled = true, offset = 0) {
+    if (!enabled) return { gapCount: 0, gaps: [] };
+    const gaps = (this.candidateState?.gaps ?? []).filter((g) =>
+      g.refs.every((r) => ids.includes(r.agentId) && r.at > after),
+    );
+    return {
+      gapCount: gaps.length,
+      gaps: gaps.slice(offset, offset + 12).map((g) => ({
+        id: g.id,
+        provider: g.provider,
+        reason: g.reason,
+        from: new Date(g.refs[0]!.at).toISOString(),
+        to: new Date(g.refs.at(-1)!.at).toISOString(),
+      })),
+    };
+  }
+  private async markGap(
+    work: SynthesisWork,
+    provider: string,
+    reason: "pending" | "failed" | "empty" | "invalid" | undefined,
+    active: () => boolean,
+  ) {
+    await this.withCandidates(async (state) => {
+      if (!active() || this.closed) return;
+      const snapshot = await this.currentSnapshot();
+      if (
+        !snapshot.enabled ||
+        !active() ||
+        (!state.gaps?.some((g) => g.id === work.id) &&
+          !state.outstanding?.some((w) => w.id === work.id))
+      )
+        return;
+      state.outstanding = state.outstanding?.filter((w) => w.id !== work.id);
+      state.gaps = (state.gaps ?? []).filter((g) => g.id !== work.id);
+      if (reason) state.gaps.push({ ...work, provider, reason });
+      await this.saveCandidates(state);
+    });
+  }
+  private async generateNote(
+    agentId: string,
+    request: SynthesisRequest,
+    work: SynthesisWork,
+    active: () => boolean,
+    generate: import("./memory-provider.js").BoundGenerator,
+  ) {
+    const valid = () => active() && !this.closed && this.engine.owns(agentId, request.ticket);
+    await this.markGap(work, generate.provider, "pending", active);
+    let reason: "failed" | "empty" | "invalid" | undefined = "failed";
+    try {
+      const output = await generate(request, valid);
+      if (!valid()) return "unavailable" as const;
+      if (!output || (output.action !== "skip" && !output.observation?.trim())) {
+        reason = "empty";
+        return "pending" as const;
+      }
+      const result = await this.resolveSynthesis(agentId, { ...output, ticket: request.ticket });
+      reason = undefined;
+      return result.saved ? ("saved" as const) : ("skipped" as const);
+    } catch (error) {
+      if (error instanceof SynthesisSkipped) reason = "invalid";
+      return "pending" as const;
+    } finally {
+      this.engine.release(request.ticket);
+      await this.markGap(work, generate.provider, reason, active);
+    }
+  }
+  private async retryGap(
+    agentId: string,
+    ids: string[],
+    active: () => boolean,
+    gapId: string | undefined,
+    generate?: import("./memory-provider.js").BoundGenerator,
+  ) {
+    const unavailable = { status: "unavailable" as const };
+    const catalog = this.catalog;
+    if (!catalog || !generate || !gapId) return unavailable;
+    const work = await this.withCandidates(async (state) =>
+      state.gaps?.find((g) => g.id === gapId),
+    );
+    const snapshot = await this.currentSnapshot();
+    if (!work || !active() || !snapshot.enabled) return unavailable;
+    if (work.provider !== generate.provider) return { status: "provider_mismatch" as const };
+    const after = await this.recoveryBoundary(snapshot);
+    if (!work.refs.every((r) => ids.includes(r.agentId) && r.at > after)) return unavailable;
+    const facts = catalog.admittedExcerpts(work.refs);
+    const valid = () =>
+      active() && !this.closed && catalog.admittedExcerpts(work.refs).length === work.refs.length;
+    const request = this.engine.reissue(
+      { ...work, revision: snapshot.revision },
+      agentId,
+      snapshot,
+      facts,
+      valid,
+    );
+    if (!request) return unavailable;
+    return { status: await this.generateNote(agentId, request, work, valid, generate) };
+  }
+  async consolidateLocally(
+    agentId: string,
+    active: () => boolean,
+    ids: string[] = [agentId],
+    generate?: import("./memory-provider.js").BoundGenerator,
+  ) {
     if (!active() || this.closed) return false;
     const request = await this.prepareSynthesis(agentId, await this.read(), active, ids, 15000);
     if (!request) return false;
     const work = this.engine.checkpoint(request.ticket);
+    if (generate && work)
+      return (await this.generateNote(agentId, request, work, active, generate)) === "saved";
     try {
       return (await this.resolveSynthesis(agentId, localDecision(request))).saved;
     } catch (error) {
@@ -630,10 +750,102 @@ export class OwnerMemory {
     };
   }
 
-  async organize(agentId: string, ids: string[], active: () => boolean) {
+  private recoveryPreview(initial: OwnerMemorySnapshot, key?: string) {
+    if (!key) return {};
+    const entry = key && initial.entries.find((e) => e.key === key && !isLegacyMemoryTopic(e));
+    const previous = entry ? this.catalog?.previousInference(entry) : undefined;
+    const safe = (text: string) => !containsCredential(text) && !credentialLabel(text);
+    if (!entry || !previous || !safe(entry.text) || !safe(previous)) return { restorable: false };
+    return { restorable: true, current: entry.text, previous };
+  }
+  private async inspectNotebook(
+    initial: OwnerMemorySnapshot,
+    allowed: () => boolean,
+    key?: string,
+  ) {
+    const recovery = await this.withCandidates(async (state) => state.recovery);
+    if (!allowed() || (await this.currentSnapshot()).revision !== initial.revision || !allowed())
+      return { status: "unavailable" as const };
+    return {
+      status: "inspected" as const,
+      revision: initial.revision,
+      legacy: initial.entries.filter(isLegacyMemoryTopic).length,
+      examined: recovery?.examined ?? 0,
+      ruleCandidates: recovery?.eligible ?? 0,
+      ruleSaved: recovery?.saved ?? 0,
+      experiences: recovery?.episodes?.length ?? 0,
+      conflicts: recovery?.groups.filter((g) => g.conflict).length ?? 0,
+      semantic: this.network?.revision === initial.revision,
+      ...networkSummary(initial.entries, this.insights(initial)),
+      ...this.recoveryPreview(initial, key),
+    };
+  }
+  private async restoreNote(
+    initial: OwnerMemorySnapshot,
+    allowed: () => boolean,
+    { key, revision }: MemoryMaintenance,
+  ) {
+    if (!key || revision !== initial.revision) return { status: "stale" as const };
+    const entry = initial.entries.find((e) => e.key === key && !isLegacyMemoryTopic(e));
+    const prior = entry && this.catalog?.previousInference(entry);
+    if (!prior || containsCredential(prior) || credentialLabel(prior))
+      return { status: "unavailable" as const };
+    const restored = await this.apply({ kind: "save", key, text: prior, revision }, allowed);
+    await this.forgetCandidates(allowed, key);
+    return { status: "restored" as const, revision: restored.revision };
+  }
+  private async resetRecoveryCursor(allowed: () => boolean) {
+    // Re-run the admitted history from the existing privacy boundary, including
+    // when the normal incremental cursor is already at the end of the timeline.
+    if (this.recovering) await this.recovering;
+    await this.withCandidates(async (state) => {
+      if (!allowed()) return;
+      const snapshot = await this.currentSnapshot();
+      if (!snapshot.enabled || !allowed()) return;
+      const after = await this.recoveryBoundary(snapshot);
+      const used = state.recovery?.after === after ? state.recovery.patterns?.used : undefined;
+      state.recovery = initialRecovery(after);
+      if (used) state.recovery.patterns = { fingerprint: "", pair: [], used };
+      if (allowed()) await this.saveCandidates(state);
+    });
+    this.network = undefined;
+    if (this.recovering) await this.recovering;
+  }
+  async organize(
+    agentId: string,
+    ids: string[],
+    active: () => boolean,
+    input: MemoryMaintenance = {},
+    generate?: import("./memory-provider.js").BoundGenerator,
+  ) {
     const allowed = () => !this.closed && active();
     if (!allowed() || !ids.includes(agentId)) return { status: "unavailable" as const };
-    if (!(await this.currentSnapshot()).enabled) return { status: "disabled" as const };
+    const initial = await this.currentSnapshot();
+    if (!initial.enabled) return { status: "disabled" as const };
+    if (!allowed()) return { status: "unavailable" as const };
+    const { action, key, revision } = input;
+    if (action === "retry") return this.retryGap(agentId, ids, allowed, input.gapId, generate);
+    if (action === "inspect") {
+      const after = await this.recoveryBoundary(initial);
+      const result = await this.inspectNotebook(initial, allowed, key);
+      return result.status === "inspected"
+        ? { ...result, ...this.gapSummary(ids, after, true, input.offset) }
+        : result;
+    }
+    if (action === "restore") return this.restoreNote(initial, allowed, input);
+    if (key !== undefined || revision !== undefined) throw Error("Unexpected memory target");
+    if (action === "repair") {
+      if (!this.catalog) return { status: "unavailable" as const };
+      await this.resetRecoveryCursor(allowed);
+    }
+    return this.finishMaintenance(agentId, ids, allowed, action);
+  }
+  private async finishMaintenance(
+    agentId: string,
+    ids: string[],
+    allowed: () => boolean,
+    action?: "repair",
+  ) {
     await this.recoverHistory(ids, allowed);
     await this.consolidateCandidates("conversation", allowed, agentId);
     await this.consolidateLocally(agentId, allowed, ids);
@@ -642,6 +854,13 @@ export class OwnerMemory {
     if (!allowed() || !snapshot.enabled) return { status: "unavailable" as const };
     return {
       status: "organized" as const,
+      revision: snapshot.revision,
+      ...(action === "repair"
+        ? {
+            examined: this.candidateState?.recovery?.examined ?? 0,
+            ruleSaved: this.candidateState?.recovery?.saved ?? 0,
+          }
+        : {}),
       semantic: this.network?.revision === snapshot.revision,
       ...networkSummary(snapshot.entries, this.insights(snapshot)),
     };
@@ -833,6 +1052,7 @@ export class OwnerMemory {
       : undefined) ?? { episodes: [], compactions: [] };
     return {
       pending,
+      ...this.gapSummary(ids, after, snapshot.enabled),
       ...(this.candidateState?.recovery && this.candidateState.recovery.after === after
         ? {
             recovery: {
@@ -1088,6 +1308,16 @@ export class OwnerMemory {
       this.patternIndex.clear();
       state.reviewedSources = undefined;
       state.outstanding = undefined;
+      const current = await this.currentSnapshot();
+      const after = await this.recoveryBoundary(current);
+      state.gaps =
+        key && current.enabled
+          ? state.gaps?.filter(
+              (g) =>
+                g.refs.every((r) => r.at > after) &&
+                !g.related.some((k) => k.toLowerCase() === key.toLowerCase()),
+            )
+          : undefined;
       state.lastOffer = undefined;
       state.offeredThrough = undefined;
       state.recovery = undefined;

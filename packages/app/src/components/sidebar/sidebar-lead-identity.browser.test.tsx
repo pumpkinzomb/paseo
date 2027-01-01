@@ -326,6 +326,16 @@ it("addresses a single lead and separates missing provider summaries from actual
     context: {
       scope: "conversation",
       pending: 1,
+      gapCount: 1,
+      gaps: [
+        {
+          id: "a".repeat(64),
+          provider: "codex",
+          from: "2026-01-01T00:00:00Z",
+          to: "2026-01-01T00:01:00Z",
+          reason: "failed",
+        },
+      ],
       recovery: { examined: 88, eligible: 4, saved: 1, conflicts: 1 },
       episodes: [{ at: "2026-01-01T00:00:00Z", requests: ["recent example"] }],
       compactions: [
@@ -344,6 +354,8 @@ it("addresses a single lead and separates missing provider summaries from actual
     />,
   );
   await screen.findByText("leadIdentity.history.restored");
+  expect(screen.getByText(/codex.*leadIdentity.history.gap_failed/)).toBeTruthy();
+  expect(screen.getByText("leadIdentity.history.retryHint")).toBeTruthy();
   expect(screen.getByText("leadIdentity.history.recovery")).toBeTruthy();
   expect(state.memory).toHaveBeenCalledWith({ kind: "read" }, "lead-1");
   expect(screen.getByText(/recent example/)).toBeTruthy();

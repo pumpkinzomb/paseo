@@ -4881,6 +4881,12 @@ export const ko: TranslationResources = {
       previous: "이전 기억",
       recovery:
         "메시지 {{examined}}건 검토 · 결정·경험 후보 {{experiences}}건 · 취향·사실 후보 {{eligible}}건 · 기억 {{saved}}개 복구 · 내용 충돌 {{conflicts}}개",
+      gaps: "기억 정리 대기 {{total}}건",
+      gap_failed: "생성 실패",
+      gap_empty: "결과 없음",
+      gap_invalid: "근거 재검토 필요",
+      gap_pending: "처리 중 또는 중단됨",
+      retryHint: "이 대화에서 “빠진 기억 복구해 줘”라고 요청할 수 있어요.",
       mapExcluded: "지도에서 제외한 단어 기록 {{total}}개",
       map: "기억 지도",
       explicit: "직접 연결",

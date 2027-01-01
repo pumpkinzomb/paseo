@@ -1,3 +1,4 @@
+import { memoryGenerator } from "./memory-provider.js";
 import { memoryTokens, memoryTokenBudget } from "./memory-budget.js";
 import { timelineSchema } from "./timeline/index.js";
 import { credentialLabel, containsCredential } from "./memory-facts.js";
@@ -1819,3 +1820,216 @@ test("large notebooks bound each semantic neighborhood and exclude unrelated vec
     expect(targets.every((t) => t !== key && Number(t) % 2 === Number(key) % 2)).toBe(true);
   }
 });
+
+test("memory inspection is read-only and restore pins only an exact current inferred version", async () => {
+  const { memory, capture, review, accept, history } = await fixture();
+  for (const id of ["a", "b"]) await capture("짧은 답변이 좋아", id);
+  await review();
+  const prior = (await memory.read()).entries[0]!;
+  for (const id of ["a", "b", "c"]) await capture("자세한 설명이 좋아", id);
+  await review();
+  const before = await memory.read();
+  const target = { key: prior.key, revision: before.revision, action: "restore" as const };
+  expect(
+    await memory.organize("a", ["a", "b", "c"], accept, { action: "inspect", key: prior.key }),
+  ).toMatchObject({
+    status: "inspected",
+    restorable: true,
+    previous: prior.text,
+    revision: before.revision,
+  });
+  expect(await memory.organize("a", ["a"], accept, { ...target, revision: 0 })).toEqual({
+    status: "stale",
+  });
+  expect(await memory.organize("a", ["b"], accept, target)).toEqual({ status: "unavailable" });
+  expect(await memory.read()).toEqual(before);
+  expect(await memory.organize("a", ["a", "b", "c"], accept, target)).toMatchObject({
+    status: "restored",
+  });
+  expect((await memory.read()).entries[0]).toMatchObject({
+    text: prior.text,
+    source: { kind: "settings" },
+  });
+  expect(history()).toEqual([]);
+  expect(
+    await memory.organize("a", ["a"], accept, {
+      ...target,
+      revision: (await memory.read()).revision,
+    }),
+  ).toEqual({ status: "unavailable" });
+});
+
+test("repair revisits only this room's eligible evidence and never replays removed notes", async () => {
+  const { memory, db, accept } = await fixture();
+  seedHistory(db, "a", 1, ["나는 깔끔한 UI를 선호해", "나는 깔끔한 UI를 선호해"]);
+  seedHistory(db, "other", 2, ["나는 React 웹 개발자야", "나는 React 웹 개발자야"]);
+  const repair = () => memory.organize("a", ["a"], accept, { action: "repair" });
+  expect(await repair()).toMatchObject({ status: "organized", examined: 2 });
+  const original = await memory.read();
+  expect(original.entries).toHaveLength(1);
+  await repair();
+  expect((await memory.read()).entries).toEqual(original.entries);
+  await memory.apply({ kind: "remove", key: original.entries[0]!.key }, accept);
+  await repair();
+  expect((await memory.read()).entries).toEqual([]);
+  await memory.apply({ kind: "toggle", enabled: false }, accept);
+  expect(await repair()).toEqual({ status: "disabled" });
+});
+
+test.each([
+  ["codex", "gpt-5-mini"],
+  ["claude", "claude-haiku"],
+  ["opencode", "google/gemini-flash"],
+  ["cursor", "gpt-mini"],
+])(
+  "background memory uses only a small %s model and releases the ephemeral agent",
+  async (provider, model) => {
+    const { memory, capture, accept } = await fixture();
+    await capture("영상 검수 단계에서 프레임 속도는 24로 맞추자", "a");
+    await capture("영상 검수 단계에서 프레임 속도는 24로 유지하고 자막도 보자", "b");
+    const observation = "영상 검수 단계에서 프레임 속도는 24로 유지하고 자막도 확인한다.";
+    const manager = {
+      getAgent: () => ({ provider, config: {}, cwd: "/project" }),
+      createAgent: vi.fn(async () => ({ id: "memory-worker" })),
+      runAgent: vi.fn(async () => ({
+        finalText: JSON.stringify({
+          action: "create",
+          sources: [0, 1],
+          key: "영상 검수",
+          observation,
+        }),
+      })),
+      closeAgent: vi.fn(async () => {}),
+      deleteAgentState: vi.fn(async () => {}),
+    };
+    const listModels = vi.fn(async () => [
+      { id: "foreign-mini", label: "mini", provider: "other" },
+      { id: "legacy-mini", label: "mini", legacy: true, provider },
+      { id: "disabled-mini", label: "mini", isSelectable: false, provider },
+      { id: "opus", label: "opus", provider, isDefault: true },
+      { id: model, label: model, provider },
+    ]);
+    const generate = memoryGenerator(
+      manager as unknown as Parameters<typeof memoryGenerator>[0],
+      { listModels },
+      "lead",
+    );
+    expect(await memory.consolidateLocally("lead", accept, ["a", "b"], generate)).toBe(true);
+    expect((await memory.read()).entries[0]?.text).toBe(observation);
+    expect(manager.createAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider,
+        model,
+        internal: true,
+        toolPolicy: { preapproved: [], unmatched: "deny" },
+      }),
+      undefined,
+      expect.objectContaining({ persistSession: false }),
+    );
+    expect(manager.runAgent).toHaveBeenCalledTimes(1);
+    expect(manager.deleteAgentState).toHaveBeenCalledWith("memory-worker");
+  },
+);
+test("no eligible provider model or revoked ownership never launches a background agent", async () => {
+  const manager = {
+    getAgent: () => ({ provider: "claude", config: {}, cwd: "/project" }),
+    createAgent: vi.fn(),
+  };
+  const listModels = vi.fn(async () => [{ id: "opus", label: "Opus", provider: "claude" }]);
+  const generate = memoryGenerator(
+    manager as unknown as Parameters<typeof memoryGenerator>[0],
+    { listModels },
+    "lead",
+  )!;
+  const request = { ticket: "secret-ticket", evidence: [], related: [], instruction: "test" };
+  expect(await generate(request, () => false)).toBeUndefined();
+  expect(listModels).not.toHaveBeenCalled();
+  expect(await generate(request, () => true)).toBeUndefined();
+  expect(manager.createAgent).not.toHaveBeenCalled();
+});
+test("a provider memory guess with an invented number cannot become a saved note", async () => {
+  const { memory, capture, accept } = await fixture();
+  await capture("영상 검수 단계에서 프레임 속도는 24로 맞추자", "a");
+  await capture("영상 검수 단계에서 프레임 속도는 24로 유지하고 자막도 보자", "b");
+  expect(
+    await memory.consolidateLocally(
+      "lead",
+      accept,
+      ["a", "b"],
+      Object.assign(
+        async () => ({
+          action: "create" as const,
+          key: "영상 검수",
+          observation: "영상 검수 단계에서 프레임 속도는 99로 설정한다.",
+          sources: [0, 1],
+        }),
+        { provider: "claude" },
+      ),
+    ),
+  ).toBe(false);
+  expect((await memory.read()).entries).toHaveLength(0);
+});
+test.each(["failed", "empty", "skip"])(
+  "memory gap %s survives restart and retries only with original provider",
+  async (reason) => {
+    const { memory, db, accept, restart } = await fixture();
+    const messages = [
+      "영상 검수 단계에서 프레임 속도는 24로 맞추자",
+      "영상 검수 단계에서 프레임 속도는 24로 유지하고 자막도 보자",
+    ];
+    seedHistory(db, "a", 1, messages);
+    for (const [i, text] of messages.entries())
+      await memory.captureFromConversation(text, accept, {
+        agentId: "a",
+        messageId: "a-" + (i + 1),
+      });
+    const generate = Object.assign(
+      async () => {
+        if (reason === "failed") throw new Error("offline");
+        return reason === "skip" ? { action: "skip" as const, sources: [] } : undefined;
+      },
+      { provider: "codex" },
+    );
+    await memory.consolidateLocally("a", accept, ["a"], generate);
+    await memory.forgetCandidates(accept, "Unrelated setting");
+    const store = restart();
+    const context = await store.context(["a"]);
+    if (reason === "skip") {
+      expect(context.gapCount).toBe(0);
+      return;
+    }
+    expect(context.gapCount).toBe(1);
+    const gap = context.gaps?.[0];
+    if (!gap) throw Error("Expected a persisted gap");
+    expect(gap).toMatchObject({ reason, provider: "codex" });
+    expect(JSON.stringify(gap)).not.toContain("영상");
+    const retry = { action: "retry" as const, gapId: gap.id };
+    const complete = vi.fn(async () => ({
+      action: "create" as const,
+      key: "영상 검수",
+      observation: "영상 검수 단계에서 프레임 속도는 24로 유지하고 자막도 확인한다.",
+      sources: [0, 1],
+    }));
+    expect(
+      await store.organize(
+        "a",
+        ["a"],
+        accept,
+        retry,
+        Object.assign(complete, { provider: "claude" }),
+      ),
+    ).toEqual({ status: "provider_mismatch" });
+    expect(complete).not.toHaveBeenCalled();
+    expect(
+      await store.organize(
+        "a",
+        ["a"],
+        accept,
+        retry,
+        Object.assign(complete, { provider: "codex" }),
+      ),
+    ).toMatchObject({ status: "saved" });
+    expect((await store.context(["a"])).gapCount).toBe(0);
+    expect((await store.read()).entries).toHaveLength(1);
+  },
+);

@@ -51,6 +51,7 @@ import { permitsWorkspaceWrite } from "./agent/project-worker-delegation.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { ProjectLeadReports } from "./agent/project-lead-reports.js";
 import { OwnerMemory } from "./agent/owner-memory.js";
+import { memoryGenerator } from "./agent/memory-provider.js";
 import { ProactiveSuggestions } from "./agent/proactive-suggestions.js";
 import { ProjectRetrospectives } from "./agent/project-retrospectives.js";
 import { ProjectRetrospectiveStore } from "./agent/project-retrospective-store.js";
@@ -877,7 +878,10 @@ export class VoiceAssistantWebSocketServer {
   readonly remoteOutcomePublisher: RemoteWorkspaceTaskOutcomes;
   remoteWorkspaceTaskOutcomes?: RemoteWorkspaceTaskOutcomeJournal;
   private readonly ownerMemory: OwnerMemory;
-  async organizeOwnMemory(agentId: string) {
+  async organizeOwnMemory(
+    agentId: string,
+    input?: import("./agent/owner-memory.js").MemoryMaintenance,
+  ) {
     const selection = defaultAssistantSelection(this.agentManager, this.paseoHome);
     const current = () => {
       const agent = this.agentManager.getAgent(agentId);
@@ -900,7 +904,17 @@ export class VoiceAssistantWebSocketServer {
     );
     if (!notebook) return unavailable;
     const { store, ids } = notebook;
-    return selection.withActiveMessageSegment(agentId, () => store.organize(agentId, ids, current));
+    return selection.withActiveMessageSegment(agentId, () =>
+      store.organize(
+        agentId,
+        ids,
+        current,
+        input,
+        input?.action === "retry"
+          ? memoryGenerator(this.agentManager, this.providerSnapshotManager, agentId)
+          : undefined,
+      ),
+    );
   }
   resolveMemorySynthesis(
     agentId: string,

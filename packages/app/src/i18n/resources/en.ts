@@ -4978,6 +4978,12 @@ export const en = {
       previous: "Previous memory",
       recovery:
         "Reviewed {{examined}} messages · {{experiences}} possible decisions or experiences · {{eligible}} preference or fact signals · {{saved}} memories recovered · {{conflicts}} conflicts",
+      gaps: "Memory gaps · {{total}}",
+      gap_failed: "Generation failed",
+      gap_empty: "No result",
+      gap_invalid: "Check evidence",
+      gap_pending: "In progress or interrupted",
+      retryHint: "Ask this conversation to recover missing memories.",
       mapExcluded: "Keyword notes excluded: {{total}}",
       map: "Memory map",
       explicit: "Direct links",

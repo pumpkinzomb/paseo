@@ -4767,6 +4767,12 @@ export const zhCN: TranslationResources = {
       previous: "上一条记忆",
       recovery:
         "已检查 {{examined}} 条消息 · 可能的决定或经历 {{experiences}} 条 · 偏好或事实线索 {{eligible}} 条 · 已恢复 {{saved}} 条记忆 · {{conflicts}} 处冲突",
+      gaps: "待整理的记忆 · {{total}}",
+      gap_failed: "生成失败",
+      gap_empty: "没有结果",
+      gap_invalid: "需要核对依据",
+      gap_pending: "处理中或已中断",
+      retryHint: "可在此对话中请求恢复缺失的记忆。",
       mapExcluded: "已排除 {{total}} 条关键词记录",
       map: "记忆图谱",
       explicit: "直接连接",

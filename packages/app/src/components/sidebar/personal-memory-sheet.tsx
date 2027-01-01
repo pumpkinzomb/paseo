@@ -484,6 +484,20 @@ function ConversationHistory({
         <Text style={styles.detail}>
           {t("leadIdentity.history.pending", { total: context.pending })}
         </Text>
+        {context.gaps?.length ? (
+          <View>
+            <Text style={styles.heading}>
+              {t("leadIdentity.history.gaps", { total: context.gapCount ?? context.gaps.length })}
+            </Text>
+            {context.gaps.map((gap) => (
+              <Text selectable key={gap.id} style={styles.detail}>
+                {date(gap.from)} – {date(gap.to)} · {gap.provider} ·{" "}
+                {t(`leadIdentity.history.gap_${gap.reason}` as const)}
+              </Text>
+            ))}
+            <Text style={styles.detail}>{t("leadIdentity.history.retryHint")}</Text>
+          </View>
+        ) : null}
         {context.recovery && (
           <Text selectable style={styles.detail}>
             {t("leadIdentity.history.recovery", { experiences: 0, ...context.recovery })}

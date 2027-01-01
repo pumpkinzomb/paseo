@@ -2474,6 +2474,19 @@ export const OwnerMemorySnapshotSchema = z
             experiences: z.number().optional(),
           })
           .optional(),
+        gapCount: z.number().optional(),
+        gaps: z
+          .array(
+            z.object({
+              id: z.string(),
+              provider: z.string(),
+              reason: z.enum(["failed", "empty", "invalid", "pending"]),
+              from: z.string(),
+              to: z.string(),
+            }),
+          )
+          .max(12)
+          .optional(),
         pending: z.number().int().nonnegative(),
         episodes: z
           .array(z.object({ at: z.string(), requests: z.array(z.string().max(480)).max(3) }))
