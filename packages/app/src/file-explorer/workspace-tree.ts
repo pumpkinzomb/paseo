@@ -53,7 +53,11 @@ export function updateWorkspaceExplorerState(
 export function listWorkspaceExplorerDirectory(
   tree: WorkspaceFileTree,
   path: string,
-  options?: { recordHistory?: boolean; setCurrentPath?: boolean },
+  options?: {
+    recordHistory?: boolean;
+    setCurrentPath?: boolean;
+    onMissing?: (path: string) => void;
+  },
 ): Promise<DirectoryListingResult> {
   const normalizedPath = path && path.length > 0 ? path : ".";
   return loadExplorerDirectory({

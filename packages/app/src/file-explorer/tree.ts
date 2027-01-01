@@ -289,13 +289,19 @@ export async function refreshExplorerDirectories({
   showHiddenFiles,
   requestDirectoryListing,
   invalidateDirectoryListings,
+  onMissing,
 }: {
+  onMissing?: (path: string) => void;
   hasWorkspaceScope: boolean;
   expandedPaths: Set<string>;
   showHiddenFiles: boolean;
   requestDirectoryListing: (
     path: string,
-    opts?: { recordHistory?: boolean; setCurrentPath?: boolean },
+    opts?: {
+      recordHistory?: boolean;
+      setCurrentPath?: boolean;
+      onMissing?: (path: string) => void;
+    },
   ) => Promise<DirectoryListingResult>;
   invalidateDirectoryListings: (retainedPaths: readonly string[]) => void;
 }): Promise<null> {
@@ -312,6 +318,7 @@ export async function refreshExplorerDirectories({
   await Promise.all(
     directoryPaths.map((path) =>
       requestDirectoryListing(path, {
+        ...(onMissing ? { onMissing } : {}),
         recordHistory: false,
         setCurrentPath: false,
       }),

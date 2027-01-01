@@ -50,7 +50,11 @@ export function useFileExplorerActions({
   const requestDirectoryListing = useCallback(
     async (
       path: string,
-      options?: { recordHistory?: boolean; setCurrentPath?: boolean },
+      options?: {
+        recordHistory?: boolean;
+        setCurrentPath?: boolean;
+        onMissing?: (path: string) => void;
+      },
     ): Promise<DirectoryListingResult> => listWorkspaceExplorerDirectory(tree, path, options),
     [tree],
   );

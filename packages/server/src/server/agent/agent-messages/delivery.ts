@@ -424,7 +424,7 @@ interface DispatchBoundary {
 function travelsAlone(entry: DispatchBoundary): boolean {
   return (
     Boolean(entry.providerSwitch || entry.recoveredBinding || entry.requiresDispatchGuard) ||
-    (!entry.source && isCommand(entry.prompt))
+    isCommand(entry.prompt)
   );
 }
 
@@ -438,7 +438,7 @@ function hasConflictingSessionMode(input: {
 }
 
 /**
- * Provider switches, explicitly conflicting session modes and non-agent commands require
+ * Provider switches, explicitly conflicting session modes and commands require
  * separate, ordered dispatches.
  */
 function dispatchGroups<Entry>(input: {
@@ -1092,7 +1092,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   /**
    * Dispatch what the latest steer or interrupt releases: it does not jump the queue, so
    * everything admitted before it goes first. The first compatible boundary group runs now
-   * (respecting provider switches, conflicting session modes and non-agent commands), and
+   * (respecting provider switches, conflicting session modes and commands), and
    * later groups follow as turns end. False when nothing may go into the running turn.
    */
   async function release(
@@ -1915,12 +1915,18 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     },
     async waitForDispatch(recipientId, signal) {
       signal.throwIfAborted();
-      const waiting = Array.from(inboxes.get(recipientId)?.messages ?? [], (message) =>
-        message.receipt.dispatched.catch((error) => {
-          if (message.state !== "withdrawn") throw error;
-          return undefined;
-        }),
-      );
+      let rejectedMode: AgentModeUnavailableError | undefined;
+      let delivered = false;
+      const waiting = Array.from(inboxes.get(recipientId)?.messages ?? [], async (message) => {
+        try {
+          await message.receipt.dispatched;
+          delivered = true;
+        } catch (error) {
+          if (message.state === "withdrawn") return;
+          if (!(error instanceof AgentModeUnavailableError)) throw error;
+          rejectedMode = error;
+        }
+      });
       let unsubscribeCheckpoint: (() => void) | undefined;
       let onChange: ((agentId: string) => void) | undefined;
       const checkpoint = new Promise<void>((resolve) => {
@@ -1945,6 +1951,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           cancellation,
           checkpoint,
         ]);
+        // A hold or permission checkpoint can end the wait before a retry dispatches.
+        if (rejectedMode && !delivered) throw rejectedMode;
       } finally {
         signal.removeEventListener("abort", aborted);
         unsubscribeCheckpoint?.();

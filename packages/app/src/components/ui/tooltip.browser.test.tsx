@@ -3,12 +3,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { Text } from "react-native";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { ToolbarButton } from "./pane-content-toolbar";
+import { DropdownMenu } from "./dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 
 let root: Root;
 let container: HTMLDivElement;
 
 const scrollerStyle = { height: 160, overflowY: "auto" } as const;
+const focusScrollerStyle = { ...scrollerStyle, marginTop: 60 };
 const spacerStyle = { height: 300 };
 const shortSpacerStyle = { height: 50 };
 const stageStyle = { height: 600, overflow: "hidden" } as const;
@@ -31,7 +34,8 @@ it("keeps a focused tooltip anchored while its trigger is visible", async () => 
     root.render(
       <>
         <button type="button">Before trigger</button>
-        <div ref={scrollerRef} style={scrollerStyle}>
+        {/* Leave space for the tooltip above the scroll container at every tested offset. */}
+        <div ref={scrollerRef} style={focusScrollerStyle}>
           <div style={spacerStyle} />
           <Tooltip>
             <TooltipTrigger accessibilityRole="button">
@@ -215,4 +219,18 @@ it("keeps a tooltip closed after disabling and re-enabling it under the pointer"
   await expect.element(tooltip).not.toBeInTheDocument();
   renderTooltip(true, recordChange);
   await expect.element(tooltip).not.toBeInTheDocument();
+});
+
+it("measures a menu toolbar trigger and opens its tooltip on hover", async () => {
+  act(() =>
+    root.render(
+      <DropdownMenu>
+        <ToolbarButton label="New tab" kind="menu">
+          <Text>+</Text>
+        </ToolbarButton>
+      </DropdownMenu>,
+    ),
+  );
+  await page.getByRole("button", { name: "New tab" }).hover();
+  await expect.element(page.getByRole("tooltip")).toHaveTextContent("New tab");
 });

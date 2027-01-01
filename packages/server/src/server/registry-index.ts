@@ -184,6 +184,15 @@ export const workspaceRegistrySchema: SchemaModule = {
   migrations: [{ up: (sql) => sql.exec(WORKSPACE_V1) }],
 };
 
+function parseIndexRecord(value: string): StoredAgentRecord | null {
+  try {
+    const result = JSON.parse(value);
+    return result && typeof result === "object" && !Array.isArray(result) ? result : null;
+  } catch {
+    return null;
+  }
+}
+
 function upsertAgent(sql: WriteSql, record: StoredAgentRecord, json: string): boolean {
   const owner = record.owner?.kind === "daemon" ? record.owner : null;
   const columns = [
@@ -342,15 +351,43 @@ export class RegistryIndex {
   }
   private writeAgent(sql: WriteSql, record: StoredAgentRecord) {
     const json = JSON.stringify(record);
+    const prior = sql.get<{ record_json: string }>(
+      "SELECT record_json FROM neko_idx_agents WHERE id=?",
+      record.id,
+    )?.record_json;
+    if (prior === json) return;
+    // The durable JSON stays authoritative. Compare only the inputs that generate
+    // provider mappings, retaining the old rows across status and title changes.
+    const previous = prior ? parseIndexRecord(prior) : null;
+    const mappingChanged =
+      !previous ||
+      JSON.stringify(previous.persistence) !== JSON.stringify(record.persistence) ||
+      JSON.stringify(previous.previousSessions) !== JSON.stringify(record.previousSessions);
     if (
-      sql.get<{ record_json: string }>(
-        "SELECT record_json FROM neko_idx_agents WHERE id=?",
+      previous &&
+      previous.provider === record.provider &&
+      previous.cwd === record.cwd &&
+      previous.workspaceId === record.workspaceId &&
+      previous.internal === record.internal &&
+      previous.background === record.background &&
+      previous.createdAt === record.createdAt &&
+      previous.archivedAt === record.archivedAt &&
+      JSON.stringify(previous.owner) === JSON.stringify(record.owner)
+    ) {
+      sql.run(
+        "UPDATE neko_idx_agents SET title=?, last_status=?, updated_at=?, last_activity_at=?, last_user_message_at=?, record_json=? WHERE id=?",
+        record.title ?? null,
+        record.lastStatus,
+        record.updatedAt,
+        record.lastActivityAt ?? null,
+        record.lastUserMessageAt ?? null,
+        json,
         record.id,
-      )?.record_json === json
-    )
-      return;
-    upsertAgent(sql, record, json);
-    replaceProviderSessions(sql, record);
+      );
+    } else {
+      upsertAgent(sql, record, json);
+    }
+    if (mappingChanged) replaceProviderSessions(sql, record);
   }
   saveAgent(record: StoredAgentRecord) {
     this.attempt(() =>

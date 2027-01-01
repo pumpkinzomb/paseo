@@ -1285,6 +1285,18 @@ func personalSendCandidate(_ role: String, _ text: String, _ hasDraft: Bool, _ s
   hasDraft && sameWindow && role == "AXButton" &&
     ["Send", "Send message", "Send Message", "메시지 보내기", "보내기"].contains(text)
 }
+// Never upscale a one-point-per-pixel source to the screenshot ceiling.
+func movieSize(_ size: CGSize, scale: CGFloat) -> CGSize {
+  guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return .zero }
+  let ratio = min(max(1,scale), 1600 / max(size.width,size.height))
+  return CGSize(width:max(2,floor(size.width * ratio / 2)*2),
+                height:max(2,floor(size.height * ratio / 2)*2))
+}
+func webPressResult(_ ref:String, dispatched:Bool, changed:Bool) -> [String:Any] {
+  // A navigation signal is evidence, never a claim that the requested task succeeded.
+  ["ref":ref,"dispatched":dispatched,"navigationObserved":dispatched && changed,
+   "unconfirmed":true,"refreshRequired":true,"retryAutomatically":false]
+}
 struct Item {
   let node: AXUIElement
   let role: String
@@ -1442,6 +1454,75 @@ var refs = [String: Item]()
   }
   static var draft: (AXUIElement, String)?
   static var available = [String: (AXUIElement, String)]()
+  // Chrome can acknowledge AXPress without delivering a DOM event. Send exactly
+  // one targeted pair only if the same web control is in the selected window. Never hit-test the user's foreground app.
+  static func ancestor(_ node:AXUIElement, matches:(AXUIElement)->Bool) -> Bool {
+    var current = node
+    for _ in 0..<32 {
+      if matches(current) { return true }
+      if CFEqual(current,window) { break }
+      guard let parent = attr(current,kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+      current = parent as! AXUIElement
+    }
+    return false
+  }
+  static func chromeWindowNumber(_ pid:pid_t) -> CGWindowID? {
+    guard let frame = bounds(window),
+      let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], kCGNullWindowID) as? [[String:Any]]
+      else { return nil }
+    let candidates = rows.compactMap { row -> WindowIdentity? in
+      guard row[kCGWindowOwnerPID as String] as? pid_t == pid,
+        row[kCGWindowLayer as String] as? Int == 0,
+        let id = row[kCGWindowNumber as String] as? CGWindowID,
+        let raw = row[kCGWindowBounds as String] as? NSDictionary,
+        let rect = CGRect(dictionaryRepresentation:raw) else { return nil }
+      return WindowIdentity(pid:pid,frame:rect,title:"",number:id)
+    }
+    let target = WindowIdentity(pid:pid,frame:frame,title:"",number:selectedCaptureNumber)
+    guard let index = target.resolve(in:candidates).index else { return nil }
+    return candidates[index].number
+  }
+  static func handleChromePress(_ item: Item, _ ref:String) -> Bool {
+    var pid:pid_t = 0
+    guard !conversationOnly, AXUIElementGetPid(window,&pid) == .success,
+      let app = NSRunningApplication(processIdentifier:pid),
+      ["com.google.Chrome","org.chromium.Chromium"].contains(app.bundleIdentifier ?? ""),
+      ancestor(item.node,matches:{string($0,kAXRoleAttribute) == "AXWebArea"}) else { return false }
+    refs.removeAll()
+    let before = webDocument(window)
+    let point = CGPoint(x:item.rect.midX,y:item.rect.midY)
+    var hit: AXUIElement?
+    guard valid(), !item.rect.isEmpty, let number = chromeWindowNumber(pid),
+      attr(item.node,kAXEnabledAttribute) as? Bool != false,
+      AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid),Float(point.x),Float(point.y),&hit) == .success,
+      let hit, ancestor(hit,matches:{CFEqual($0,item.node)}),
+      let owner = attr(item.node,kAXWindowAttribute), CFEqual(owner,window),
+      bounds(item.node) == item.rect,
+      let down = CGEvent(mouseEventSource:nil,mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),
+      let up = CGEvent(mouseEventSource:nil,mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left),
+      valid(), chromeWindowNumber(pid) == number, string(window,kAXTitleAttribute) == snapshotTitle else {
+        var result = webPressResult(ref,dispatched:false,changed:false)
+        result["reason"] = "web_window_or_control_changed"
+        send(result); return true
+    }
+    for event in [down,up] {
+      event.setIntegerValueField(.mouseEventClickState,value:1)
+      event.flags = []
+      event.setIntegerValueField(.mouseEventWindowUnderMousePointer,value:Int64(number))
+      event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,value:Int64(number))
+      event.postToPid(pid)
+    }
+    let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+    var changed = false
+    repeat {
+      RunLoop.current.run(until:Date(timeIntervalSinceNow:0.08))
+      guard valid() else { break }
+      if string(window,kAXTitleAttribute) != snapshotTitle { changed = true; break }
+      if let before, let after = webDocument(window), before != after { changed = true; break }
+    } while ProcessInfo.processInfo.systemUptime < deadline
+    send(webPressResult(ref,dispatched:true,changed:changed))
+    return true
+  }
   static func list() {
     refs.removeAll()
     available.removeAll()
@@ -1540,6 +1621,11 @@ var refs = [String: Item]()
         config.ignoreShadowsSingleWindow = true
         if record {
           guard #available(macOS 15.0, *) else { return ["recording":"requires_macos_15"] }
+          let size = movieSize(filter.contentRect.size, scale:CGFloat(filter.pointPixelScale))
+          guard size != .zero else { return ["recording":"invalid_content_size"] }
+          config.width = Int(size.width)
+          config.height = Int(size.height)
+          config.scalesToFit = true
           let recording = WindowMovie()
           let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies/Neko Agent",isDirectory:true)
           do {
@@ -1579,7 +1665,9 @@ var refs = [String: Item]()
       refs.removeAll()
       available.removeAll()
       hasWindow = false
-      NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) {
+      let options = NSWorkspace.OpenConfiguration()
+      options.activates = false
+      NSWorkspace.shared.openApplication(at: url, configuration: options) {
         running, error in
         send(["opened": running != nil && error == nil, "refreshRequired": true])
       }
@@ -1593,7 +1681,7 @@ var refs = [String: Item]()
       hasWindow = true
       available.removeAll()
       label.title = selected.1
-      _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+      // Selecting a capture target must not reorder the user’s windows.
       snapshot()
       return true
     }
@@ -1847,9 +1935,13 @@ var refs = [String: Item]()
       if conversationOnly && verified { draft = (item.node, text); draftMinimized = snapshotMinimized }
       send(["filled": verified, "refreshRequired": true])
     } else if action == "press", pressable(item), valid(), (!conversationOnly || canOperateChat()),
-      string(window, kAXTitleAttribute) == snapshotTitle,
-      AXUIElementPerformAction(item.node, kAXPressAction as CFString) == .success
+      string(window, kAXTitleAttribute) == snapshotTitle
     {
+      if !conversationOnly && handleChromePress(item,ref) { return }
+      guard AXUIElementPerformAction(item.node,kAXPressAction as CFString) == .success else {
+        refs.removeAll()
+        send(["unconfirmed":true,"refreshRequired":true,"retryAutomatically":false]); return
+      }
       refs.removeAll()
       let pendingDraft = draft
       draft = nil

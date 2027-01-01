@@ -80,13 +80,11 @@ vi.mock("@/panels/file-panel", () => ({
 }));
 vi.mock("@/git/diff-pane", () => ({
   ChangesSurface: ({
-    serverId,
+    workspace: { serverId, workspaceId },
     cwd,
-    workspaceId,
   }: {
-    serverId: string;
+    workspace: { serverId: string; workspaceId?: string };
     cwd: string;
-    workspaceId?: string;
   }) => (
     <section>
       Git target: {serverId}:{cwd}:{workspaceId}
@@ -95,8 +93,7 @@ vi.mock("@/git/diff-pane", () => ({
 }));
 vi.mock("@/panels/pane-context", () => ({
   usePaneContext: () => ({
-    serverId: "book",
-    workspaceId: mocks.paneRoom(),
+    workspace: { serverId: "book", workspaceId: mocks.paneRoom() },
     target: { kind: "files" },
     openPreferredTarget: vi.fn(),
   }),
@@ -320,13 +317,11 @@ describe("right-panel recovery for a Git working folder", () => {
     await vi.waitFor(() =>
       expect(host.textContent).toContain(`Git target: mini:${plain}:another-agent-room`),
     );
-    await act(async () => {
-      const earlier = Array.from(host.querySelectorAll("button")).find(
-        (element) => element.getAttribute("aria-label") === `Mac mini: ${directory}`,
-      );
-      if (!earlier) throw Error("First connected folder was not retained");
-      earlier.click();
-    });
+    const earlier = Array.from(host.querySelectorAll("button")).find(
+      (element) => element.getAttribute("aria-label") === `Mac mini: ${directory}`,
+    );
+    if (!earlier) throw Error("First connected folder was not retained");
+    await act(async () => earlier.click());
     expect(host.textContent).toContain(`Files from mini:${directory}`);
     await click("Disconnect");
     expect(mocks.navigateToWorkspace).not.toHaveBeenCalled();

@@ -460,23 +460,16 @@ export function TooltipTrigger({
     [clearOpenTimer, close, ctx, disabled, onPress],
   );
 
+  const mouseFallback = isWeb && typeof PointerEvent === "undefined";
   const triggerProps = {
     ...props,
     disabled,
-    onHoverIn: handleHoverIn,
-    onHoverOut: handleHoverOut,
     onFocus: handleFocus,
     onBlur: handleBlur,
     onPress: handlePress,
-    ...(isWeb
-      ? ({
-          // RN Web's hover handling can vary across environments; pointer events are the most reliable.
-          onPointerEnter: handleHoverIn,
-          onPointerLeave: handleHoverOut,
-          onMouseEnter: handleHoverIn,
-          onMouseLeave: handleHoverOut,
-        } as object)
-      : null),
+    onPointerEnter: handleHoverIn,
+    onPointerLeave: handleHoverOut,
+    ...(mouseFallback ? { onMouseEnter: handleHoverIn, onMouseLeave: handleHoverOut } : {}),
   };
 
   if (asChild) {
@@ -493,15 +486,23 @@ export function TooltipTrigger({
       ...Object.assign({}, rawProps),
       ...triggerProps,
       disabled: Reflect.get(rawProps, "disabled") || disabled,
-      onHoverIn: composeEventHandlers(Reflect.get(rawProps, "onHoverIn"), handleHoverIn),
-      onHoverOut: composeEventHandlers(Reflect.get(rawProps, "onHoverOut"), handleHoverOut),
       onFocus: composeEventHandlers(Reflect.get(rawProps, "onFocus"), handleFocus),
       onBlur: composeEventHandlers(Reflect.get(rawProps, "onBlur"), handleBlur),
       onPress: composeEventHandlers(Reflect.get(rawProps, "onPress"), handlePress),
       onPointerEnter: composeEventHandlers(Reflect.get(rawProps, "onPointerEnter"), handleHoverIn),
       onPointerLeave: composeEventHandlers(Reflect.get(rawProps, "onPointerLeave"), handleHoverOut),
-      onMouseEnter: composeEventHandlers(Reflect.get(rawProps, "onMouseEnter"), handleHoverIn),
-      onMouseLeave: composeEventHandlers(Reflect.get(rawProps, "onMouseLeave"), handleHoverOut),
+      ...(mouseFallback
+        ? {
+            onMouseEnter: composeEventHandlers(
+              Reflect.get(rawProps, "onMouseEnter"),
+              handleHoverIn,
+            ),
+            onMouseLeave: composeEventHandlers(
+              Reflect.get(rawProps, "onMouseLeave"),
+              handleHoverOut,
+            ),
+          }
+        : {}),
     };
 
     const existingRefProp = Reflect.get(rawProps, triggerRefProp);

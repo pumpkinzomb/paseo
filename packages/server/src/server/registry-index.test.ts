@@ -46,6 +46,27 @@ test("file-only rollback, upgrade, provider handover and an unavailable index pr
     expect((await warm.listByProviderSession("codex", "one")).map((r) => r.id)).toEqual(["a"]);
     expect(agentRead.mock.results.some((result) => result.value?.id === "a")).toBe(true);
     agentRead.mockRestore();
+    db.write((sql) =>
+      sql.exec(
+        "CREATE TEMP TRIGGER unexpected_mapping_delete BEFORE DELETE ON neko_idx_agent_provider_sessions BEGIN SELECT RAISE(ABORT,'unchanged provider mapping'); END;",
+      ),
+    );
+    db.write((sql) =>
+      sql.exec(
+        "CREATE TEMP TRIGGER unexpected_provider_update BEFORE UPDATE OF provider,cwd ON neko_idx_agents BEGIN SELECT RAISE(ABORT,'unchanged provider'); END;",
+      ),
+    );
+    await upgraded.upsert({ ...first, title: "Renamed" });
+    expect(registryIndex.bySession("codex", "one", false)).toEqual(["a"]);
+    expect(
+      db.read(
+        (sql) =>
+          sql.get<{ title: string }>("SELECT title FROM neko_idx_agents WHERE id='a'")?.title,
+      ),
+    ).toBe("Renamed");
+    db.write((sql) => sql.exec("DROP TRIGGER unexpected_mapping_delete"));
+    db.write((sql) => sql.exec("DROP TRIGGER unexpected_provider_update"));
+
     const second = {
       ...first,
       provider: "claude",

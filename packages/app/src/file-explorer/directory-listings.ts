@@ -23,7 +23,11 @@ export async function loadExplorerDirectory({
   fallbackError,
 }: {
   path: string;
-  options?: { recordHistory?: boolean; setCurrentPath?: boolean };
+  options?: {
+    recordHistory?: boolean;
+    setCurrentPath?: boolean;
+    onMissing?: (path: string) => void;
+  };
   updateState: UpdateExplorerState;
   listDirectory: () => Promise<ExplorerDirectory>;
   fallbackError: string;
@@ -53,15 +57,30 @@ export async function loadExplorerDirectory({
       accepted = true;
       const directories = new Map(state.directories);
       directories.set(directory.path, directory);
-      return { ...state, directories, isLoading: false, lastError: null, pendingRequest: null };
+      return { ...state, directories, isLoading: false, pendingRequest: null };
     });
     return accepted ? directory : DIRECTORY_LISTING_INVALIDATED;
   } catch (error) {
     let invalidated = false;
+    let missing = false;
     updateState((state) => {
       if (state.listingGeneration !== generation) {
         invalidated = true;
         return state;
+      }
+      if (
+        options?.onMissing &&
+        path !== "." &&
+        !shouldSetCurrentPath &&
+        error instanceof Error &&
+        (error.message.startsWith("ENOENT:") || ("code" in error && error.code === "ENOENT"))
+      ) {
+        if (state.directories.get(path) !== initial.directories.get(path)) return state;
+        missing = true;
+        const directories = new Map(state.directories);
+        for (const key of directories.keys())
+          if (key === path || key.startsWith(path + "/")) directories.delete(key);
+        return { ...state, directories, isLoading: false, pendingRequest: null };
       }
       return {
         ...state,
@@ -70,6 +89,7 @@ export async function loadExplorerDirectory({
         pendingRequest: null,
       };
     });
+    if (missing) options?.onMissing?.(path);
     return invalidated ? DIRECTORY_LISTING_INVALIDATED : null;
   }
 }

@@ -53,13 +53,13 @@ function explorer() {
   };
   return {
     state: () => state,
-    load: (path: string, result: Promise<ExplorerDirectory>) =>
+    load: (path: string, result: Promise<ExplorerDirectory>, onMissing?: (path: string) => void) =>
       loadExplorerDirectory({
         path,
         updateState,
         listDirectory: () => result,
         fallbackError: "Directory listing failed",
-        options: { recordHistory: false, setCurrentPath: false },
+        options: { recordHistory: false, setCurrentPath: false, onMissing },
       }),
     refresh: (retained: readonly string[]) =>
       invalidateExplorerDirectoryListings(updateState, retained),
@@ -67,6 +67,24 @@ function explorer() {
 }
 
 describe("directory listings across Refresh", () => {
+  it("prunes vanished expanded folders without hiding root and permission errors", async () => {
+    const model = explorer();
+    const missing: string[] = [];
+    await model.load("docs", Promise.resolve(directory("docs", ["file"])));
+    for (const key of ["docs", "."]) {
+      await model.load(key, Promise.reject(new Error("ENOENT: gone")), (path) =>
+        missing.push(path),
+      );
+      expect(model.state().lastError).toBe(key === "." ? "ENOENT: gone" : null);
+    }
+    expect(missing).toEqual(["docs"]);
+    expect(model.state().directories.has("docs")).toBe(false);
+    expect(model.state().directories.has(".")).toBe(true);
+    await model.load("docs", Promise.reject(new Error("EACCES: denied")), (path) =>
+      missing.push(path),
+    );
+    expect(model.state().lastError).toBe("EACCES: denied");
+  });
   it("ignores an earlier reply for a collapsed folder while the fresh root is loading", async () => {
     const model = explorer();
     const old = deferred<ExplorerDirectory>();

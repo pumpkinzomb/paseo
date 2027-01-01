@@ -144,6 +144,17 @@ it.skipIf(process.platform !== "darwin")(
     const input = `import Foundation
 import CoreGraphics
 ${logic}
+precondition(movieSize(CGSize(width:1400,height:795),scale:1) == CGSize(width:1400,height:794))
+precondition(movieSize(CGSize(width:1400,height:795),scale:2) == CGSize(width:1600,height:908))
+precondition(movieSize(.zero,scale:1) == .zero)
+for sent in [true,false] {
+  for changed in [true,false] {
+    let result = webPressResult("test",dispatched:sent,changed:changed)
+    precondition(result["pressed"] == nil && result["unconfirmed"] as? Bool == true)
+    precondition(result["navigationObserved"] as? Bool == (sent && changed))
+    precondition(result["retryAutomatically"] as? Bool == false)
+  }
+}
 let frame = CGRect(x: 0,y: 0,width: 200,height: 200)
 let button = CGRect(x: 10,y: 10,width: 20,height: 20)
 precondition(conversationRect(background:true,sameWindow:true,hidden:false,frame:nil,rect:nil) == CGRect.zero)
@@ -228,7 +239,7 @@ it.skipIf(process.platform !== "darwin")(
     );
     const fn = swift.slice(
       swift.indexOf("func personalSendCandidate("),
-      swift.indexOf("struct Item {"),
+      swift.indexOf("func movieSize("),
     );
     const input = `${fn}
 precondition(personalSendCandidate("AXButton","보내기",true,true))
@@ -444,3 +455,21 @@ dispatchMain()
     );
   },
 );
+
+it("keeps Chrome window selection and recording controls behind the user's work", () => {
+  const source = readFileSync(new URL("../../native/window-assist.swift", import.meta.url), "utf8");
+  const desktop = source.slice(
+    source.indexOf("static func desktop("),
+    source.indexOf("static var chats"),
+  );
+  expect(desktop).toContain("options.activates = false");
+  expect(desktop).not.toMatch(/kAXRaiseAction|activate\(|kAXFrontmostAttribute/);
+  const chrome = source.slice(
+    source.indexOf("static func handleChromePress"),
+    source.indexOf("static func list()"),
+  );
+  expect(chrome).toContain("AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid)");
+  expect(chrome).toContain("chromeWindowNumber(pid) == number");
+  expect(chrome).toContain("event.postToPid(pid)");
+  expect(chrome).not.toMatch(/isActive|activate\(|CreateSystemWide|warpMouse|event\.post\(/);
+});

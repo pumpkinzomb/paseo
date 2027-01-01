@@ -112,6 +112,9 @@ if orbit {
 
 func windowCaptureStatus() -> String { fatalError("Chat cannot request a screenshot") }
 // PART 3
+static func handleChromePress(_ item:Item, _ ref:String) -> Bool {
+  fatalError("Personal conversations must never dispatch Chrome input")
+}
 
 static func input(_ input:[String:String]){
  let action=input["action"]!

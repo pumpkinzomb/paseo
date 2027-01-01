@@ -191,6 +191,25 @@ it.each(["start", "desktop"] as const)(
           : { recording: "saved", bytes: 1234, seconds: 1, path: "Window.mp4" };
       child.stdout.write(JSON.stringify(response) + "\n");
       expect(await request).toEqual(response);
+      if (cmd === "record_start") {
+        const ref = "12345678-1234-4234-8234-123456789012";
+        const press = broker(owner, { action: "press", ref });
+        expect(JSON.parse(child.stdin.read().toString())).toEqual({ action: "press", ref });
+        const outcome = {
+          dispatched: true,
+          unconfirmed: true,
+          retryAutomatically: false,
+          refreshRequired: true,
+        };
+        child.stdout.write(JSON.stringify(outcome) + "\n");
+        expect(await press).toEqual(outcome);
+        const snapshot = broker(owner, { action: "snapshot" });
+        expect(JSON.parse(child.stdin.read().toString())).toEqual({ action: "snapshot" });
+        child.stdout.write('{"title":"Social channels"}\n');
+        expect(await snapshot).toEqual({ title: "Social channels" });
+        expect(child.stdin.readableLength).toBe(0);
+        expect(child.kill).not.toHaveBeenCalled();
+      }
     }
     await broker(owner, { action: "stop" });
   },
