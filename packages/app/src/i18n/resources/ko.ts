@@ -65,7 +65,7 @@ export const ko: TranslationResources = {
     next: "ChatGPT에서 이 터널을 개인 플러그인으로 추가하세요. 개인 닷에 연결 코드를 pair로 지정해 neko.request를 구독하고, 이벤트마다 get_neko_request로 요청을 읽은 뒤 같은 request_id와 답변 text로 reply_to_neko를 한 번 호출해 달라고 해 주세요.",
   },
   macControl: {
-    dot: "리드와 코디네이터가 개인 Dot 대화를 읽고 모델에 전달하며 메시지를 보낼 수 있어요. 직접 해제할 때까지 유지돼요.",
+    limited: "허용한 앱에서만 대화를 읽고 모델에 전달하거나 메시지를 보낼 수 있어요.",
     screen: "화면 기록",
     screenHint: "선택한 창을 캡처해 모델에 보낼 때만 필요해요. 소리는 녹음하지 않아요.",
     setup: "손쉬운 사용 허용",
@@ -76,7 +76,7 @@ export const ko: TranslationResources = {
     drag: "손쉬운 사용 목록에서 Neko Agent를 켜세요.\n목록에 없으면 위 항목을 끌어다 놓으세요.",
     coordinator: "리드와 코디네이터의 Mac 제어",
     full: "앱 열기, 화면 내용의 모델 전달, 메시지 전송과 파일 수정을 허용해요. 직접 해제할 때까지 유지돼요.",
-    chat: "리드와 코디네이터가 Claude 대화와 개인 Duet을 읽고 모델에 전달하며 메시지를 보낼 수 있어요. 해제할 때까지 유지돼요.",
+    chat: "리드와 코디네이터가 Claude 일반 대화를 읽고 모델에 전달하며 메시지를 보낼 수 있어요. 해제할 때까지 유지돼요.",
     allow: "허용",
     revoke: "허용 해제",
     error: "권한 상태를 확인할 수 없어요. 새로고침해 주세요.",

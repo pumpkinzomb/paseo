@@ -7,7 +7,7 @@ export const ja: TranslationResources = {
   permissionCenter: en.permissionCenter,
   dotLink: en.dotLink,
   macControl: {
-    dot: "リードとコーディネーターは、許可を取り消すまで個人の Dot の会話を読み、モデルと共有し、メッセージを送信できます。",
+    limited: "許可したアプリでのみ、会話の読み取り、モデルとの共有、メッセージの送信ができます。",
     screen: "画面収録",
     screenHint: "選択したウインドウの画像をモデルに送るときだけ必要です。音声は録音しません。",
     setup: "アクセシビリティを許可",
@@ -18,7 +18,7 @@ export const ja: TranslationResources = {
     drag: "アイコンをアクセシビリティのリストにドラッグして Neko Agent をオンにします。リストにある場合はオンにするだけです。",
     coordinator: "リードとコーディネーターによる Mac の操作",
     full: "許可を取り消すまで、アプリを開く、画面の内容をモデルに送る、メッセージを送信する、ファイルを編集する操作ができます。",
-    chat: "リードとコーディネーターは、許可を取り消すまで、Claude と個人の Duet の会話を読み、モデルと共有し、メッセージを送信できます。",
+    chat: "リードとコーディネーターは、許可を取り消すまで、Claude の会話を読み、モデルと共有し、メッセージを送信できます。",
     allow: "許可",
     revoke: "許可を取り消す",
     error: "権限を確認できません。更新してください。",

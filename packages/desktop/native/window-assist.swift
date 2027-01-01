@@ -4,6 +4,13 @@ import AppKit
 import ScreenCaptureKit
 import ApplicationServices
 
+// The helper lives in Contents/Helpers. Never derive the product name from a
+// staging directory or the compatibility executable filename.
+let productName: String = {
+  guard let url = Bundle.main.executableURL else { return "Neko Agent" }
+  let bundle = url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+  return Bundle(url:bundle)?.object(forInfoDictionaryKey:"NekoProductName") as? String ?? "Neko Agent"
+}()
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 func send(_ result: [String: Any]) {
@@ -296,7 +303,7 @@ if globalControl || claudeApp || directDot {
     executable.deletingLastPathComponent().lastPathComponent == "Helpers",
     parent.path.hasPrefix(
       executable.deletingLastPathComponent().deletingLastPathComponent().path + "/")
-  else { end("Launch Mac control from the installed Neko Agent daemon.") }
+  else { end("Launch Mac control from the installed \(productName) daemon.") }
 }
 let desktopKey = "NekoDesktopControl.v1"
 let claudeKey = "NekoClaudeApp.v1"
@@ -321,10 +328,19 @@ func permitsControl(_ store: UserDefaults, _ scope: String, _ pin: String, perso
   if personal { return scope == "dot" || scope == "claude" }
   return hasGrant(store, scope, pin)
 }
+// Preserve explicit stops from builds that used one pause bit for Claude and Duet.
+let claudePausedKey = "NekoClaudePaused.v1"
+let duetPausedKey = "NekoDuetPaused.v1"
+func migrateDuetPause(_ store: UserDefaults) {
+  if store.object(forKey:duetPausedKey) == nil {
+    store.set(store.bool(forKey:claudePausedKey),forKey:duetPausedKey)
+  }
+}
 let prefs = UserDefaults(suiteName: "sh.paseo.local.desktop-control")!
 let owner = (globalControl || claudeApp || directDot) ? CommandLine.arguments[2] : ""
 let dotPausedKey = "NekoDotPaused.v1"
-let pausedKey = directDot ? dotPausedKey : "NekoClaudePaused.v1"
+migrateDuetPause(prefs)
+let pausedKey = directDot ? dotPausedKey : (directDuet ? duetPausedKey : claudePausedKey)
 let pendingKey = "NekoControlRequest.v1"
 func authorized() -> Bool {
   permitsControl(prefs, requestScope, owner, personal: directDot || directDuet, accessible: AXIsProcessTrusted())
@@ -374,7 +390,7 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access
     let dot = action == "open-dot"
     let id = dot ? "com.openai.codex" : "com.anthropic.claudefordesktop"
     func probe() -> String {
-      if prefs.bool(forKey:dot ? dotPausedKey : pausedKey) { return "paused" }
+      if prefs.bool(forKey:dot ? dotPausedKey : duetPausedKey) { return "paused" }
       guard trusted else { return "access" }
       var results = [String]()
       for program in NSRunningApplication.runningApplications(withBundleIdentifier:id) {
@@ -434,7 +450,7 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--mac-access
     if pending()?["scope"] == scope { prefs.removeObject(forKey:pendingKey) }
   } else if action == "revoke" {
     for key in [desktopKey, claudeKey, dotKey, pendingKey] { prefs.removeObject(forKey: key) }
-    for key in [pausedKey, dotPausedKey] { prefs.set(true, forKey: key) }
+    for key in [claudePausedKey, duetPausedKey, dotPausedKey] { prefs.set(true, forKey: key) }
   } else if action != "status" { end("Unknown access action") }
   let req = pending()
   var captureAvailable = false
@@ -456,7 +472,7 @@ if globalControl || claudeApp || directDot {
   guard owner.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { end("Missing coordinator") }
 }
 if directDot || directDuet {
-  guard trusted else { end("mac_access_required: Enable Accessibility for Neko Agent.") }
+  guard trusted else { end("mac_access_required: Enable Accessibility for \(productName).") }
   if resumeDot && prefs.bool(forKey: pausedKey) { end("Dot paused. Use connect_native to reconnect explicitly.") }
 }
 let needsGrant = (globalControl || (claudeApp && !directDuet)) && !hasGrant(prefs, requestScope, owner)
@@ -476,7 +492,7 @@ if !trusted || needsGrant {
     Thread.sleep(forTimeInterval: 0.5)
   }
   guard AXIsProcessTrusted(), !needsGrant || authorized() else {
-    end("Open Neko Agent settings to finish Mac control setup")
+    end("Open \(productName) settings to finish Mac control setup")
   }
 }
 // WindowServer is a discovery hint only. Only a real AX window can be selected.
@@ -678,13 +694,27 @@ struct WindowCard: Identifiable {
   }
   // A shared window grants images of this window only, never desktop control.
   // Ask macOS once from the user's Share action, never from a remote tool retry.
+  var openedSettings = false
+  func openSettings() {
+    if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+      NSWorkspace.shared.open(url)
+    }
+  }
   func prepareSharedWindow(preflight: () -> Bool = CGPreflightScreenCaptureAccess,
-                           request: () -> Bool = CGRequestScreenCaptureAccess) {
+                           request: () -> Bool = CGRequestScreenCaptureAccess,
+                           settings: (() -> Void)? = nil) {
     guard #available(macOS 14.0, *), selectedIndex != nil else { return }
     if preflight() { allowPreview = true; return }
-    guard !requestedAccess else { return }
-    requestedAccess = true
-    allowPreview = request()
+    if !requestedAccess {
+      requestedAccess = true
+      allowPreview = request()
+    } else {
+      allowPreview = false
+    }
+    if !allowPreview && !openedSettings {
+      openedSettings = true
+      if let settings { settings() } else { openSettings() }
+    }
   }
   func requestPreviews() {
     if !requestedAccess {
@@ -695,9 +725,8 @@ struct WindowCard: Identifiable {
         return
       }
     }
-    if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-      NSWorkspace.shared.open(url)
-    }
+    openedSettings = true
+    openSettings()
   }
 
   func filter(_ name: String?) {
@@ -998,7 +1027,7 @@ if directDot {
   window = AXUIElementCreateSystemWide()
   windowName = "Mac"
   if claudeApp {
-    if !resumeClaude { prefs.removeObject(forKey: pausedKey) }
+    if !resumeClaude { prefs.set(false,forKey: pausedKey) }
     let bundle = "com.anthropic.claudefordesktop"
     if !directDuet && !resumeClaude && NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty,
        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
@@ -1022,7 +1051,7 @@ if directDot {
   }
 } else {
   let dialog = NSAlert()
-  dialog.messageText = "Neko Agent · 창 한 개 공유"
+  dialog.messageText = "\(productName) · 창 한 개 공유"
   dialog.informativeText = "선택한 창의 텍스트와 화면을 공유합니다. 사진과 무음 녹화가 가능합니다. 최대 \(shareMinutes)분 동안 공유합니다."
   dialog.addButton(withTitle: "취소")
   dialog.addButton(withTitle: "보기와 위치 안내")
@@ -1079,7 +1108,7 @@ if directDot {
     let originals = choices.map { conversationOnly ? chatAddress($0.0) : nil }
     if conversationOnly {
       guard !choices.isEmpty else { end("앱이 대화의 고유 주소를 제공하지 않습니다. 연결되지 않았습니다.") }
-      dialog.messageText = "Neko Agent · 대화 한 개 연결"
+      dialog.messageText = "\(productName) · 대화 한 개 연결"
       dialog.informativeText =
         "선택한 대화에서만 화면 문구를 읽고, 입력을 허용하면 메시지도 보낼 수 있습니다. 시간 제한 없이 연결되며 대화가 바뀌거나 중지를 누르면 종료됩니다."
     }
@@ -1107,7 +1136,7 @@ if conversationOnly && boundChat == nil { end("대화가 변경되었습니다."
 var snapshotTitle = string(window, kAXTitleAttribute)
 let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 let menu = NSMenu()
-let connectionTitle = "Neko Agent"
+let connectionTitle = productName
 statusItem.button?.image = NSImage(systemSymbolName: conversationOnly ? "bubble.left.and.bubble.right" : "display", accessibilityDescription: connectionTitle)
 if statusItem.button?.image == nil { statusItem.button?.title = "N" }
 statusItem.button?.toolTip = connectionTitle
@@ -1133,7 +1162,7 @@ if claudeApp || directDot {
   stop.action = #selector(Revoke.pause)
 }
 if globalControl || claudeApp {
-  let configure = menu.addItem(withTitle: "Neko Agent…", action: #selector(Revoke.settings), keyEquivalent: "")
+  let configure = menu.addItem(withTitle: "\(productName)…", action: #selector(Revoke.settings), keyEquivalent: "")
   configure.target = revoker
 }
 statusItem.menu = menu
@@ -1365,12 +1394,12 @@ var refs = [String: Item]()
     send(["windows": rows, "desktop": true])
   }
   static var showedCaptureSetup = false
-  @MainActor static func waitForScreenAccess(_ unchanged: () -> Bool) async -> Bool {
-    if CGPreflightScreenCaptureAccess() { return true }
-    guard !showedCaptureSetup, let executable = Bundle.main.executableURL else { return false }
+  static func showCaptureSettings() async {
+    guard !Task.isCancelled, !showedCaptureSetup, let executable = Bundle.main.executableURL else { return }
     let id = UUID().uuidString
-    guard let url = URL(string:"paseo://capture-access/" + id) else { return false }
+    guard let url = URL(string:"paseo://capture-access/" + id) else { return }
     let bundle = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    // Only the one-shot Settings handoff expires here. Capture follows the share lifetime.
     let deadline = Date().addingTimeInterval(60)
     prefs.set(["id":id,"pin":owner,"until":String(deadline.timeIntervalSince1970),
       "pid":String(getpid())],forKey:captureKey)
@@ -1382,19 +1411,18 @@ var refs = [String: Item]()
       let config = NSWorkspace.OpenConfiguration()
       config.activates = false
       _ = try await NSWorkspace.shared.open([url], withApplicationAt:bundle, configuration:config)
-    } catch { showedCaptureSetup = false; return false }
-    while Date() < deadline && !Task.isCancelled && unchanged() {
-      if CGPreflightScreenCaptureAccess() { showedCaptureSetup = false; return true }
-      do { try await Task.sleep(nanoseconds:500_000_000) } catch { break }
+    } catch { showedCaptureSetup = false; return }
+    while Date() < deadline && !Task.isCancelled && !CGPreflightScreenCaptureAccess() {
+      do { try await Task.sleep(nanoseconds:1_000_000_000) } catch { break }
     }
-    return false
   }
-  // AX references and ScreenCaptureKit IDs are different. Never guess by title alone.
+  static let pending = PendingWindowCapture()
   static var movie: AnyObject?
   static var ending = false
   static func finishAndExit() {
     guard !ending else { return }
     ending = true
+    pending.cancel()
     if #available(macOS 15.0, *), let current = movie as? WindowMovie {
       Task { @MainActor in
         _ = try? await current.finish()
@@ -1423,53 +1451,54 @@ var refs = [String: Item]()
     var pid: pid_t = 0
     guard AXUIElementGetPid(selected, &pid) == .success else { send(["capture":"select_window"]); return }
     func unchanged() -> Bool {
-      permitted() && AXIsProcessTrusted() && valid() && CFEqual(selected,window)
+      !ending && !Task.isCancelled && permitted() && AXIsProcessTrusted() && valid() && CFEqual(selected,window)
         && bounds(selected) == frame && attr(selected,kAXTitleAttribute) as? String == title
     }
-    let granted = globalControl ? await waitForScreenAccess(unchanged) : CGPreflightScreenCaptureAccess()
-    guard unchanged() else { send(["capture":"window_changed"]); return }
-    guard granted else {
-      send(["capture":"permission_required","settings":"paseo://settings/mac-control"])
-      return
+    func execute() async -> [String:Any] {
+      guard unchanged(), CGPreflightScreenCaptureAccess() else { return ["capture":"window_changed"] }
+      do {
+        let list = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly:true)
+        let matches = list.windows.filter { candidate in
+          candidate.owningApplication?.processID == pid && candidate.title == title &&
+            candidate.frame.integral == frame.integral && candidate.isOnScreen
+        }
+        guard unchanged(), matches.count == 1, let target = matches.first else {
+          return ["capture":"window_changed_or_ambiguous"]
+        }
+        let filter = SCContentFilter(desktopIndependentWindow:target)
+        let config = SCStreamConfiguration()
+        let scale = min(2.0, 1600 / max(frame.width,frame.height))
+        config.width = max(1,Int(frame.width * scale))
+        config.height = max(1,Int(frame.height * scale))
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        if record {
+          guard #available(macOS 15.0, *) else { return ["recording":"requires_macos_15"] }
+          let recording = WindowMovie()
+          let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies/Neko Agent",isDirectory:true)
+          do {
+            try await recording.begin(filter,config,directory:folder)
+            guard unchanged(), CGPreflightScreenCaptureAccess() else {
+              await recording.discard(); return ["recording":"window_changed"]
+            }
+            movie = recording
+            return ["recording":"started","width":config.width,"height":config.height]
+          } catch { await recording.discard(); return ["recording":"start_failed"] }
+        }
+        let image = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
+        guard unchanged(), CGPreflightScreenCaptureAccess() else {
+          return ["capture":"window_changed"]
+        }
+        guard let bytes = NSBitmapImageRep(cgImage:image).representation(using:.jpeg,properties:[.compressionFactor:0.86]),
+          bytes.count <= 2_000_000 else { return ["capture":"encoding_failed"] }
+        return ["jpeg":bytes.base64EncodedString(),"width":image.width,"height":image.height]
+      } catch { return ["capture":"unavailable"] }
     }
-    do {
-      let list = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly:true)
-      let matches = list.windows.filter { candidate in
-        candidate.owningApplication?.processID == pid && candidate.title == title &&
-          candidate.frame.integral == frame.integral && candidate.isOnScreen
-      }
-      guard unchanged(), matches.count == 1, let target = matches.first else {
-        send(["capture":"window_changed_or_ambiguous"]); return
-      }
-      let filter = SCContentFilter(desktopIndependentWindow:target)
-      let config = SCStreamConfiguration()
-      let scale = min(2.0, 1600 / max(frame.width,frame.height))
-      config.width = max(1,Int(frame.width * scale))
-      config.height = max(1,Int(frame.height * scale))
-      config.showsCursor = false
-      config.ignoreShadowsSingleWindow = true
-      if record {
-        guard #available(macOS 15.0, *) else { send(["recording":"requires_macos_15"]); return }
-        let recording = WindowMovie()
-        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies/Neko Agent",isDirectory:true)
-        do {
-          try await recording.begin(filter,config,directory:folder)
-          guard unchanged(), CGPreflightScreenCaptureAccess() else {
-            await recording.discard(); send(["recording":"window_changed"]); return
-          }
-          movie = recording
-          send(["recording":"started","width":config.width,"height":config.height])
-        } catch { await recording.discard(); send(["recording":"start_failed"]) }
-        return
-      }
-      let image = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
-      guard unchanged(), CGPreflightScreenCaptureAccess() else {
-        send(["capture":"window_changed"]); return
-      }
-      guard let bytes = NSBitmapImageRep(cgImage:image).representation(using:.jpeg,properties:[.compressionFactor:0.86]),
-        bytes.count <= 2_000_000 else { send(["capture":"encoding_failed"]); return }
-      send(["jpeg":bytes.base64EncodedString(),"width":image.width,"height":image.height])
-    } catch { send(["capture":"unavailable"]) }
+    if CGPreflightScreenCaptureAccess() { send(await execute()); return }
+    pending.start(action:record ? "record_start" : "screenshot", valid:unchanged,
+      ready:CGPreflightScreenCaptureAccess, execute:execute)
+    send(pending.status())
+    if globalControl { await showCaptureSettings() }
   }
   static func desktop(_ action: String, _ input: [String: String]) -> Bool {
     guard globalControl else { return false }
@@ -1651,10 +1680,22 @@ var refs = [String: Item]()
     if directDuet && action == "windows" { end("Claude sidebar requires a separate connection.") }
     if claudeApp && action == "windows" { indexClaude(allowNavigation: input["catalog"] == "explicit"); return }
     if claudeApp && action == "select" { chooseClaude(input["ref"] ?? ""); return }
+    if action == "capture_status" && !conversationOnly { send(pending.status()); return }
     if action == "record_stop" && !conversationOnly {
+      if pending.action == "record_start" {
+        let waiting = pending.running
+        pending.cancel()
+        if waiting { send(["recording":"cancelled"]); return }
+      }
       if #available(macOS 15.0, *) { Task { @MainActor in await finishMovie() } }
       else { send(["recording":"requires_macos_15"]) }
       return
+    }
+    if let actionInFlight = pending.action {
+      if action == actionInFlight { send(pending.status()); return }
+      if ["record_start","screenshot","select","open","windows"].contains(action) {
+        send(["capture":"request_pending","action":actionInFlight]); return
+      }
     }
     if movie != nil && ["select","windows","open","record_start"].contains(action) {
       send(["recording":"already_running"]); return
@@ -1786,6 +1827,50 @@ DispatchQueue.global().async {
   DispatchQueue.main.async { Controls.finishAndExit() }
 }
 app.run()
+
+// MARK: - Deferred capture
+@MainActor final class PendingWindowCapture {
+  private(set) var action: String?
+  private var task: Task<Void,Never>?
+  private var result: [String:Any]?
+  var running: Bool { task != nil }
+
+  func cancel() {
+    task?.cancel()
+    task = nil
+    action = nil
+    result = nil
+  }
+
+  func status() -> [String:Any] {
+    if let result { cancel(); return result }
+    guard let action else { return ["capture":"idle"] }
+    return ["capture":"waiting_for_permission","action":action,"appName":productName,
+      "settings":"paseo://settings/mac-control","sharingActive":true]
+  }
+
+  // Return the acknowledgement immediately. Only status may deliver the deferred
+  // response so it can never satisfy an unrelated command on the same pipe.
+  func start(action:String, valid:@escaping () -> Bool, ready:@escaping () -> Bool,
+             sleep:@escaping () async throws -> Void = { try await Task.sleep(nanoseconds:1_000_000_000) },
+             execute:@escaping () async -> [String:Any]) {
+    guard self.action == nil else { return }
+    self.action = action
+    task = Task { @MainActor in
+      while !Task.isCancelled {
+        guard valid() else { result = ["capture":"window_changed"]; task = nil; return }
+        if ready() {
+          let value = await execute()
+          guard !Task.isCancelled else { return }
+          result = value
+          task = nil
+          return
+        }
+        do { try await sleep() } catch { return }
+      }
+    }
+  }
+}
 
 // MARK: - Single-window movie
 @available(macOS 15.0, *)

@@ -81,3 +81,30 @@ it("guides Mac setup, refreshes the actual permission and binds permission to th
     await i18n.changeLanguage(lang);
   }
 });
+
+it("shows a single Mac control entry without provider rows for existing limited grants", async () => {
+  const state = {
+    accessibility: true,
+    desktop: false,
+    claude: true,
+    dotGranted: true,
+    requestId: "",
+    scope: "",
+  };
+  control.mockImplementation(async (action: string) => ({
+    ...state,
+    claude: action !== "revoke-claude",
+  }));
+  render(
+    <I18nextProvider i18n={i18n}>
+      <MacControlSection />
+    </I18nextProvider>,
+  );
+  await screen.findByText(i18n.t("macControl.coordinator"));
+  expect(screen.getByText(i18n.t("macControl.limited"))).toBeTruthy();
+  expect(screen.queryByText(i18n.t("macControl.full"))).toBeNull();
+  expect(document.body.textContent).not.toMatch(/Claude|Duet|ChatGPT Dot/);
+  await page.elementLocator(screen.getByText(i18n.t("macControl.revoke"))).click();
+  expect(control).toHaveBeenCalledWith("revoke-claude", undefined);
+  await waitFor(() => expect(screen.queryByText(i18n.t("macControl.revoke"))).toBeNull());
+});

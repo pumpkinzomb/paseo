@@ -62,7 +62,7 @@ export const zhCN: TranslationResources = {
     next: "将此隧道添加为 ChatGPT 私有插件。在个人 Dot 中，用配对码作为 pair 的值订阅 neko.request。每次收到事件时，先调用 get_neko_request，再用相同的 request_id 调用一次 reply_to_neko，并将回复填入 text。",
   },
   macControl: {
-    dot: "在你撤销授权之前，负责人和协调员可以读取个人 Dot 对话、与模型分享内容并发送消息。",
+    limited: "仅可在已授权的应用中读取对话、与模型共享内容和发送消息。",
     screen: "屏幕录制",
     screenHint: "仅在向模型发送所选窗口的截图时需要。不会录音。",
     setup: "允许辅助功能访问",
@@ -73,7 +73,7 @@ export const zhCN: TranslationResources = {
     drag: "将图标拖到辅助功能列表并启用 Neko Agent。若已列出，打开开关即可。",
     coordinator: "负责人和协调员控制 Mac",
     full: "在撤销授权前，负责人和协调员可以打开 App、将屏幕内容发送给模型、发送消息并修改文件。",
-    chat: "在撤销授权前，负责人和协调员可以读取 Claude 和个人 Duet 对话、与模型共享内容并发送消息。",
+    chat: "在撤销授权前，负责人和协调员可以读取 Claude 对话、与模型共享内容并发送消息。",
     allow: "允许",
     revoke: "撤销授权",
     error: "无法确认权限，请刷新。",

@@ -13,6 +13,7 @@ export const windowInput = z.strictObject({
     "open",
     "snapshot",
     "screenshot",
+    "capture_status",
     "record_start",
     "record_stop",
     "point",
@@ -130,7 +131,9 @@ export function windowBroker(open = launch, timeout: number | null = 30 * 60_000
     const session = current;
     if (!session || owner !== session.owner)
       throw Error("Start window sharing in this conversation first.");
-    const capture = ["screenshot", "record_start", "record_stop"].includes(action);
+    const capture = ["screenshot", "capture_status", "record_start", "record_stop"].includes(
+      action,
+    );
     if (capture && session.captureScope === "none")
       throw Error("No window was shared for screenshots or recording.");
     if (action === "stop" && !pause) {
@@ -139,7 +142,7 @@ export function windowBroker(open = launch, timeout: number | null = 30 * 60_000
     }
     if (!session.child || session.reply) throw Error("Window helper busy");
     return new Promise<Record<string, unknown>>((resolve, reject) => {
-      // The first desktop screenshot may wait 60s for the macOS permission sheet.
+      // This deadline covers a single RPC. Deferred captures acknowledge before waiting.
       const interactive = starting || capture;
       const deadline = setTimeout(() => close(session), interactive ? 90000 : 8000);
       session.reply = (line) => {
@@ -150,7 +153,11 @@ export function windowBroker(open = launch, timeout: number | null = 30 * 60_000
             throw Error("Window sharing ended. Verify any previous action before retrying.");
           const data = JSON.parse(line);
           if (data.error) throw Error(data.error);
-          if (action === "record_start" && data.recording === "started") session.recording = true;
+          if (
+            action === "record_start" &&
+            (data.recording === "started" || data.capture === "waiting_for_permission")
+          )
+            session.recording = true;
           if (action === "record_stop") session.recording = false;
           if (
             action === "start" &&

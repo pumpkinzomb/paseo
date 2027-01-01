@@ -7,7 +7,8 @@ export const fr: TranslationResources = {
   permissionCenter: en.permissionCenter,
   dotLink: en.dotLink,
   macControl: {
-    dot: "Les responsables et coordinateurs peuvent lire votre conversation personnelle avec Dot, la partager avec le modèle et envoyer des messages jusqu’à la révocation de votre autorisation.",
+    limited:
+      "Seuls la lecture des conversations, leur partage avec le modèle et l’envoi de messages dans les apps autorisées sont permis.",
     screen: "Enregistrement de l’écran",
     screenHint:
       "Pour envoyer une image de la fenêtre sélectionnée au modèle. Aucun son enregistré.",
@@ -19,7 +20,7 @@ export const fr: TranslationResources = {
     drag: "Glissez l’icône dans la liste Accessibilité et activez Neko Agent. S’il figure déjà dans la liste, activez-le.",
     coordinator: "Accès des responsables et coordinateurs au Mac",
     full: "Jusqu’à révocation, les responsables et coordinateurs peuvent ouvrir des apps, transmettre le contenu de l’écran au modèle, envoyer des messages et modifier des fichiers.",
-    chat: "Jusqu’à révocation, les responsables et coordinateurs peuvent lire les conversations Claude et Duet personnelles, les partager avec le modèle et envoyer des messages.",
+    chat: "Jusqu’à révocation, les responsables et coordinateurs peuvent lire les conversations Claude, les partager avec le modèle et envoyer des messages.",
     allow: "Autoriser",
     revoke: "Révoquer l’accès",
     error: "Accès non vérifié. Actualisez la page.",

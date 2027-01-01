@@ -14,19 +14,21 @@ MainActor.assumeIsolated {
     let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundles[i]).map{NSWorkspace.shared.icon(forFile:$0.path)}
     state.cards.append(WindowCard(appName:names[i],title:titles[i],subtitle:names[i]+" · 화면 \(i%2+1) · 1400×795",icon:icon,identity:nil,detail:titles[i]))
   }
+  var settings = 0
+  let showSettings = { settings += 1 }
   var prompts = 0
   let ask = { prompts += 1; return false }
-  state.prepareSharedWindow(preflight:{false},request:ask)
-  precondition(prompts == 0)
+  state.prepareSharedWindow(preflight:{false},request:ask,settings:showSettings)
+  precondition(prompts == 0 && settings == 0)
   state.finish(.OK)
   precondition(state.request == nil)
   state.select(state.cards[1].id)
   if #available(macOS 14.0, *) {
-    state.prepareSharedWindow(preflight:{false},request:ask)
-    state.prepareSharedWindow(preflight:{false},request:ask)
-    precondition(prompts == 1 && !state.allowPreview)
-    state.prepareSharedWindow(preflight:{true},request:ask)
-    precondition(prompts == 1 && state.allowPreview)
+    state.prepareSharedWindow(preflight:{false},request:ask,settings:showSettings)
+    state.prepareSharedWindow(preflight:{false},request:ask,settings:showSettings)
+    precondition(prompts == 1 && settings == 1 && !state.allowPreview)
+    state.prepareSharedWindow(preflight:{true},request:ask,settings:showSettings)
+    precondition(prompts == 1 && settings == 1 && state.allowPreview && state.selectedIndex == 1)
     state.allowPreview = false
   }
   state.control = true

@@ -194,3 +194,35 @@ it.each(["start", "desktop"] as const)(
     await broker(owner, { action: "stop" });
   },
 );
+
+it.each(["start", "desktop"] as const)(
+  "keeps %s usable during consent without extending sharing",
+  async (action) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { child, broker } = fixture();
+      const owner = {};
+      const ready = broker(owner, { action }, "a".repeat(64));
+      await new Promise((resolve) => setImmediate(resolve));
+      child.stdout.write('{"windowCapture":"permission_required"}\n');
+      await ready;
+      await vi.advanceTimersByTimeAsync(15 * 60000);
+      const shot = broker(owner, { action: "screenshot" });
+      child.stdout.write('{"capture":"waiting_for_permission"}\n');
+      await expect(shot).resolves.toMatchObject({ capture: "waiting_for_permission" });
+      const snapshot = broker(owner, { action: "snapshot" });
+      child.stdout.write('{"controls":[]}\n');
+      await expect(snapshot).resolves.toEqual({ controls: [] });
+      await vi.advanceTimersByTimeAsync(14 * 60000);
+      await expect(broker({}, { action: "capture_status" })).rejects.toThrow();
+      const result = broker(owner, { action: "capture_status" });
+      child.stdout.write('{"jpeg":"/9j/AA==","width":1,"height":1}\n');
+      expect(windowImageResult(await result).content[0].type).toBe("image");
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(child.kill).toHaveBeenCalledOnce();
+      await expect(broker(owner, { action: "capture_status" })).rejects.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

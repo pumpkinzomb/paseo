@@ -1,3 +1,4 @@
+import { refreshInstalledRegistration } from "./queue-signed-maintenance.mjs";
 // Exact post-Apply publication operator. It never runs Apply and never removes
 // the live installation or pinned recovery bundles. An absent or ambiguous receipt leaves scratch intact.
 import { retireExpiredLocalBuilds } from "./retire-expired-local-builds.mjs";
@@ -408,7 +409,22 @@ async function finalizeUnderLease(request, producer, root) {
   } catch (error) {
     console.error("Renderer cleanup deferred", error.message);
   }
+  await refreshAfterCleanup(assertCurrent, installed, deploymentRoot, token);
   return result;
+}
+
+async function refreshAfterCleanup(assertCurrent, installed, deploymentRoot, token) {
+  // The login-session installer can still be registered when the queue reports success.
+  try {
+    await assertCurrent();
+    const warnings = await refreshInstalledRegistration(
+      installed,
+      path.join(deploymentRoot, "candidates", token, "candidate.app"),
+    );
+    if (warnings.length) console.warn("Application registration", warnings);
+  } catch (error) {
+    console.warn("Application registration deferred", error.message);
+  }
 }
 
 // Retrying publication is separate from Apply. No staged app is reopened.

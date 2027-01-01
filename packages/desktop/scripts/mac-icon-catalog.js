@@ -1,3 +1,4 @@
+const identity = require("../src/product-identity.json");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs/promises");
 const os = require("node:os");
@@ -128,15 +129,17 @@ async function buildMacIconCatalog({
     ]);
     await fs.unlink(path.join(resources, "icon.icns"));
 
-    if (bundleName === "Paseo") {
+    if (bundleName === identity.managedBundleName) {
       // Match the stable managed filename at the base level; the user-visible
       // name comes from the signed English/Korean localization resources.
-      for (const locale of ["en", "ko"]) {
+      for (const locale of ["en", "ko", "ja", "zh_CN", "es", "fr", "pt_BR", "ru", "ar"]) {
         const folder = path.join(resources, `${locale}.lproj`);
         await fs.mkdir(folder, { recursive: true });
         await fs.writeFile(
           path.join(folder, "InfoPlist.strings"),
-          '"CFBundleDisplayName" = "Neko Agent";\n',
+          ["CFBundleDisplayName", "CFBundleName"]
+            .map((key) => `"${key}" = ${JSON.stringify(identity.displayName)};\n`)
+            .join(""),
           { flag: "wx" },
         );
       }

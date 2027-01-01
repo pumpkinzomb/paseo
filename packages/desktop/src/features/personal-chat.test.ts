@@ -193,6 +193,16 @@ for scope in ["dot","claude"] {
   precondition(permitsControl(store,scope,pin,personal:true,accessible:true))
   precondition(store.string(forKey:grantKey(scope)!) == other)
 }
+store.set(true,forKey:claudePausedKey)
+migrateDuetPause(store)
+precondition(store.bool(forKey:duetPausedKey))
+store.set(false,forKey:duetPausedKey)
+store.removeObject(forKey:claudeKey)
+migrateDuetPause(store)
+precondition(!store.bool(forKey:duetPausedKey))
+precondition(permitsControl(store,"claude",pin,personal:true,accessible:true))
+precondition(!permitsControl(store,"claude",other,personal:false,accessible:true))
+store.set(other,forKey:claudeKey)
 precondition(!permitsControl(store,"mac",pin,personal:true,accessible:true))
 precondition(!permitsControl(store,"mac",pin,personal:false,accessible:true))
 precondition(!permitsControl(store,"claude",pin,personal:false,accessible:true))
@@ -357,4 +367,52 @@ it.skipIf(process.platform !== "darwin")(
     }
   },
   65000,
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "defers only the requested capture and cancels on target change or stop",
+  () => {
+    const source = readFileSync(
+      new URL("../../native/window-assist.swift", import.meta.url),
+      "utf8",
+    );
+    const input =
+      'import Foundation\nlet productName = "Neko Agent"\n' +
+      source.slice(
+        source.indexOf("// MARK: - Deferred capture"),
+        source.indexOf("// MARK: - Single-window movie"),
+      ) +
+      `
+Task { @MainActor in
+ let queue = PendingWindowCapture()
+ for action in ["record_start","screenshot"] {
+   var ticks = 0
+   var runs = 0
+   queue.start(action:action, valid:{true}, ready:{ticks >= 1740}, sleep:{ticks += 1}, execute:{
+     runs += 1
+     return ["done":action]
+   })
+   precondition(queue.status()["capture"] as? String == "waiting_for_permission")
+   queue.start(action:action, valid:{true}, ready:{true}, execute:{fatalError("duplicate")})
+   while queue.running { await Task.yield() }
+   precondition(ticks == 1740 && runs == 1)
+   precondition(queue.status()["done"] as? String == action)
+   precondition(queue.status()["capture"] as? String == "idle")
+   queue.start(action:action, valid:{false}, ready:{true}, execute:{fatalError("changed")})
+   while queue.running { await Task.yield() }
+   precondition(queue.status()["capture"] as? String == "window_changed")
+   queue.start(action:action, valid:{true}, ready:{true}, execute:{fatalError("cancelled")})
+   queue.cancel()
+   await Task.yield()
+   precondition(queue.status()["capture"] as? String == "idle")
+ }
+ print("ok")
+ exit(0)
+}
+dispatchMain()
+`;
+    expect(execFileSync("swift", ["-"], { input, encoding: "utf8", timeout: 20000 }).trim()).toBe(
+      "ok",
+    );
+  },
 );

@@ -1,0 +1,6 @@
+{
+  "displayName": "Neko Agent",
+  "managedBundleName": "Paseo",
+  "managedBundleId": "sh.paseo.local",
+  "profileDirectory": "Paseo"
+}

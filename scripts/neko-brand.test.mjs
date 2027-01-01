@@ -20,6 +20,10 @@ test("Neko Agent is the visible product without changing the managed update iden
   assert.equal(desktop.executableName, "Paseo");
   assert.deepEqual(desktop.protocols[0].schemes, ["paseo"]);
   assert.equal(local.appId, "sh.paseo.local");
+  const identity = require("../packages/desktop/src/product-identity.json");
+  assert.equal(local.mac.extendInfo.CFBundleName, desktop.productName);
+  assert.equal(local.mac.extendInfo.NekoProductName, identity.displayName);
+  assert.equal(identity.profileDirectory, "Paseo");
   assert.equal(local.productName, "Paseo");
   assert.equal(local.executableName, "Paseo");
   assert.equal(local.mac.extendInfo.CFBundleDisplayName, "Paseo");

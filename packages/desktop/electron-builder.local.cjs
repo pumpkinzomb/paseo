@@ -1,3 +1,4 @@
+const identity = require("./src/product-identity.json");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const root = path.resolve(__dirname, "../..");
@@ -17,10 +18,10 @@ if (
 
 module.exports = {
   extends: path.join(__dirname, "electron-builder.yml"),
-  appId: "sh.paseo.local",
+  appId: identity.managedBundleId,
   // A managed upgrade keeps the existing bundle, executable, and helper paths.
-  productName: "Paseo",
-  executableName: "Paseo",
+  productName: identity.managedBundleName,
+  executableName: identity.managedBundleName,
   electronDist: path.join(path.dirname(require.resolve("electron/package.json")), "dist"),
   directories: { output: path.join(root, ".lab", "packaged") },
   publish: null,
@@ -40,10 +41,14 @@ module.exports = {
     // On macOS the unlocalized name must match the on-disk bundle before
     // Finder and Spotlight use the localized display name installed by afterPack.
     extendInfo: {
-      CFBundleDisplayName: "Paseo",
+      CFBundleDisplayName: identity.managedBundleName,
+      CFBundleName: identity.displayName,
+      NekoProductName: identity.displayName,
       CFBundleDevelopmentRegion: "en",
-      NSCalendarsFullAccessUsageDescription: "Neko Agent reads selected calendars for briefings and reminders. You can also create, edit, and delete events in these calendars.",
-      NSCalendarsUsageDescription: "Neko Agent reads selected calendars for briefings and reminders. You can also create, edit, and delete events in these calendars.",
+      NSCalendarsFullAccessUsageDescription:
+        "Neko Agent reads selected calendars for briefings and reminders. You can also create, edit, and delete events in these calendars.",
+      NSCalendarsUsageDescription:
+        "Neko Agent reads selected calendars for briefings and reminders. You can also create, edit, and delete events in these calendars.",
     },
     identity: "-",
     notarize: false,

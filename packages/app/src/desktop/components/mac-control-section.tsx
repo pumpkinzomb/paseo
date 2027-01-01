@@ -92,7 +92,6 @@ function useAccess() {
         | "screen"
         | "open"
         | "revoke"
-        | "revoke-dot"
         | "revoke-claude",
       id?: string,
     ) => {
@@ -101,7 +100,7 @@ function useAccess() {
         showError(true);
         return;
       }
-      const change = ["allow", "cancel", "revoke", "revoke-dot", "revoke-claude"].includes(action);
+      const change = ["allow", "cancel", "revoke", "revoke-claude"].includes(action);
       const order = ++seq.current;
       if (change) setBusy(true);
       try {
@@ -142,7 +141,6 @@ function useAccess() {
   const approve = useCallback(() => void run("allow", request), [run, request]);
   const cancel = useCallback(() => void run("cancel", request), [run, request]);
   const revoke = useCallback(() => void run("revoke"), [run]);
-  const revokeDot = useCallback(() => void run("revoke-dot"), [run]);
   const revokeClaude = useCallback(() => void run("revoke-claude"), [run]);
   const drag = useCallback(
     (event: React.DragEvent<HTMLDivElement>) => {
@@ -156,7 +154,6 @@ function useAccess() {
     state,
     refreshNow,
     revoke,
-    revokeDot,
     revokeClaude,
     drag,
     cancel,
@@ -186,7 +183,8 @@ export function MacControlSection() {
   );
   const showGuide = state && !state.accessibility;
 
-  if (state?.requestId) return <PermissionSetup state={state} controls={controls} />;
+  if (state?.requestId && (state.scope === "mac" || state.scope === "claude"))
+    return <PermissionSetup state={state} controls={controls} />;
   return (
     <SettingsSection title={t("macControl.title")} trailing={refreshButton}>
       <SettingsCard>
@@ -218,7 +216,7 @@ export function MacControlSection() {
             )}
           </SettingsRow>
         ) : null}
-        <GrantedApps controls={controls} />
+        <MacControlGrant controls={controls} />
         {error ? (
           <Text accessibilityRole="alert" style={styles.error}>
             {t("macControl.error")}
@@ -229,31 +227,23 @@ export function MacControlSection() {
   );
 }
 
-function GrantedApps({ controls }: { controls: ReturnType<typeof useAccess> }) {
+function MacControlGrant({ controls }: { controls: ReturnType<typeof useAccess> }) {
   const { t } = useTranslation();
   const { state, busy, revoke } = controls;
-  const mac = state?.desktop;
+  if (!state?.desktop && !state?.claude) return null;
   return (
-    <>
-      {" "}
-      {!mac && state?.dotGranted ? (
-        <SettingsRow label="ChatGPT Dot" hint={t("macControl.dot")}>
-          <Button variant="outline" disabled={busy} onPress={controls.revokeDot}>
-            {t("macControl.revoke")}
-          </Button>
-        </SettingsRow>
-      ) : null}
-      {state && (state.desktop || state.claude) ? (
-        <SettingsRow
-          label={mac ? t("macControl.coordinator") : "Claude · Duet"}
-          hint={mac ? t("macControl.full") : t("macControl.chat")}
-        >
-          <Button variant="outline" disabled={busy} onPress={mac ? revoke : controls.revokeClaude}>
-            {t("macControl.revoke")}
-          </Button>
-        </SettingsRow>
-      ) : null}
-    </>
+    <SettingsRow
+      label={t("macControl.coordinator")}
+      hint={state.desktop ? t("macControl.full") : t("macControl.limited")}
+    >
+      <Button
+        variant="outline"
+        disabled={busy}
+        onPress={state.desktop ? revoke : controls.revokeClaude}
+      >
+        {t("macControl.revoke")}
+      </Button>
+    </SettingsRow>
   );
 }
 
@@ -268,12 +258,8 @@ function PermissionSetup({
   const { drag, cancel, busy, approve, openSettings, error } = controls;
   const showGuide = !state.accessibility;
   const mac = state.scope === "mac";
-  const dot = state.scope === "dot";
-  const appName = dot ? "ChatGPT Dot" : "Claude · Duet";
-  const scopeTitle = mac ? t("macControl.coordinator") : appName;
-  const title = showGuide ? t("macControl.setup") : scopeTitle;
-  const appDetails = dot ? t("macControl.dot") : t("macControl.chat");
-  const details = mac ? t("macControl.full") : appDetails;
+  const title = showGuide ? t("macControl.setup") : t("macControl.coordinator");
+  const details = mac ? t("macControl.full") : t("macControl.chat");
   return (
     <Setup title={title} onCancel={cancel}>
       {showGuide ? null : <NekoLogo size={52} />}

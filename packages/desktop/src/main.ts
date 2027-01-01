@@ -1839,12 +1839,12 @@ async function bootstrap(): Promise<void> {
       !app.isPackaged ||
       !isTrustedAppFrame(event)
     )
-      throw new Error("Calendar requires a trusted Neko Agent window.");
+      throw new Error(`Calendar requires a trusted ${PRODUCT_DISPLAY_NAME} window.`);
     return googleCalendar(selection);
   });
   ipcMain.handle("neko:calendar:brief", (event, selection: unknown) => {
     if (process.platform !== "darwin" || !app.isPackaged || !isTrustedAppFrame(event))
-      throw new Error("Calendar requires a trusted Neko Agent window.");
+      throw new Error(`Calendar requires a trusted ${PRODUCT_DISPLAY_NAME} window.`);
     return calendarBrief(selection);
   });
   ipcMain.handle("paseo:opener:openUrl", async (event, value: unknown) => {
@@ -1862,7 +1862,7 @@ async function bootstrap(): Promise<void> {
   ipcMain.handle("paseo:usage:authenticate", (event, sourceId: unknown) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
     if (!owner || !isTrustedAppFrame(event)) {
-      throw new Error("Authentication must start from the Neko Agent window.");
+      throw new Error(`Authentication must start from the ${PRODUCT_DISPLAY_NAME} window.`);
     }
     return authenticateUsage(sourceId);
   });

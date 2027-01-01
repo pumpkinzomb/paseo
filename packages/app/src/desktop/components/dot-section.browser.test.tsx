@@ -86,19 +86,16 @@ it("allows removal of an existing tunnel without offering credential entry", asy
   expect(document.querySelector("input")).toBeNull();
 });
 
-it("shows the Dot grant on first use and revokes only Dot", async () => {
+it("guides personal chat users to Mac accessibility without a separate app grant", async () => {
   bridge.mockResolvedValue("off");
-  let granted = false;
   provider.mockReset().mockImplementation(async (action: string) => {
     if (action === "open-dot") return { dot: "access" };
-    if (action === "allow") granted = true;
-    if (action === "revoke-dot") granted = false;
     return {
-      accessibility: true,
+      accessibility: false,
       desktop: false,
-      claude: true,
-      dotGranted: granted,
-      requestId: !granted && action === "status" ? "first-dot" : "",
+      claude: false,
+      dotGranted: true,
+      requestId: "legacy-dot",
       scope: "dot",
     };
   });
@@ -109,16 +106,10 @@ it("shows the Dot grant on first use and revokes only Dot", async () => {
   );
   expect(provider).not.toHaveBeenCalled();
   await page.elementLocator(screen.getAllByText(i18n.t("dotLink.openChat"))[0]).click();
-  const modal = await screen.findByRole("dialog");
-  expect(modal.textContent).toContain(i18n.t("macControl.dot"));
-  expect(modal.textContent).not.toContain(i18n.t("macControl.full"));
-  await page.elementLocator(screen.getByText(i18n.t("macControl.allow"))).click();
-  expect(provider).toHaveBeenCalledWith("allow", "first-dot");
-  await vi.waitFor(() => expect(screen.getAllByText(i18n.t("macControl.revoke"))).toHaveLength(2));
-  await page.elementLocator(screen.getAllByText(i18n.t("macControl.revoke"))[0]).click();
-  expect(provider).toHaveBeenCalledWith("revoke-dot", undefined);
-  await vi.waitFor(() => expect(screen.getAllByText(i18n.t("macControl.revoke"))).toHaveLength(1));
-  expect(screen.getByText("Claude · Duet")).toBeTruthy();
+  await screen.findByText(i18n.t("macControl.open"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText(i18n.t("macControl.revoke"))).toBeNull();
+  expect(provider).not.toHaveBeenCalledWith("allow", "legacy-dot");
 });
 
 it("offers CLI and native for Dot and native alone for Duet without opening an app", async () => {

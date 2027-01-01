@@ -1,3 +1,5 @@
-/** User-visible name, independent of private application and update identifiers. */
-export const PRODUCT_DISPLAY_NAME = "Neko Agent";
-export const COMPATIBLE_DESKTOP_PROFILE = "Paseo";
+import identity from "./product-identity.json";
+
+/** Keep user-facing branding independent of the stable profile and installer paths. */
+export const PRODUCT_DISPLAY_NAME = identity.displayName;
+export const COMPATIBLE_DESKTOP_PROFILE = identity.profileDirectory;
