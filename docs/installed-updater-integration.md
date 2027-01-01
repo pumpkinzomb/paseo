@@ -21,7 +21,7 @@ installed records. The candidate can be inspected in its build output before
 publication into the fixed private candidate directory.
 
 After reviewing that exact plan, stage the same signed tree at
-`~/.paseo-installed/candidates/<token>/candidate.app` and the canonical plan at
+`~/.paseo-installed/candidates/<token>/Neko Agent.app` and the canonical plan at
 `~/.paseo-installed/maintenance-transactions-v1/<token>/approved-plan.json`.
 The candidate derives this token from its own canonical private candidate path and
 checks it against the approved plan. Preserve the older `maintenance-v1` tree

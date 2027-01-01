@@ -419,7 +419,7 @@ async function refreshAfterCleanup(assertCurrent, installed, deploymentRoot, tok
     await assertCurrent();
     const warnings = await refreshInstalledRegistration(
       installed,
-      path.join(deploymentRoot, "candidates", token, "candidate.app"),
+      path.join(deploymentRoot, "candidates", token, "Neko Agent.app"),
     );
     if (warnings.length) console.warn("Application registration", warnings);
   } catch (error) {

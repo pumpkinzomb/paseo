@@ -132,7 +132,7 @@ test("a failed or concurrent launchd restart cannot recheck bundles or repeat Ap
 
 test("refreshes the installed app last even when the candidate was already unregistered", async () => {
   const app = "/local/Paseo.app";
-  const candidate = "/local/candidates/current/candidate.app";
+  const candidate = "/local/candidates/current/Neko Agent.app";
   for (const fail of ["", "-u", "-f"]) {
     const calls = [];
     const warnings = await refreshInstalledRegistration(app, candidate, async (tool, args) => {

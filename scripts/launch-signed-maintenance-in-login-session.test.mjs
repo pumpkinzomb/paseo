@@ -9,14 +9,16 @@ import {
 } from "./launch-signed-maintenance-in-login-session.mjs";
 
 test("dispatches only the exact staged path and approval to the user's GUI login launcher", () => {
-  const base = "/Users/test/Work With Spaces";
+  const base = "/Users/test/Work With Spaces/.paseo-installed/candidates/" + "a".repeat(32);
   const digest = "1".repeat(64);
-  const app = base + "/candidate.app";
+  const app = base + "/Neko Agent.app";
   const stdout = base + "/apply/stdout", stderr = base + "/apply/stderr";
   assert.deepEqual(loginSessionLaunchArgs(app, digest, stdout, stderr), [
     "-n", "-g", "-j", "-a", app, "--stdout", stdout, "--stderr", stderr,
     "--args", "--paseo-installed-maintenance=apply:" + digest,
   ]);
+  assert.throws(() => loginSessionLaunchArgs("/Users/test/Documents/Paseo/Neko Agent.app", digest, stdout, stderr));
+  assert.throws(() => loginSessionLaunchArgs(base + "/candidate.app", digest, stdout, stderr));
   assert.throws(() => loginSessionLaunchArgs(app, "arbitrary command", stdout, stderr));
   assert.throws(() => loginSessionLaunchArgs(app + "/Contents/MacOS/Paseo", digest, stdout, stderr));
   assert.throws(() => loginSessionLaunchArgs(app, digest, stdout, stdout));

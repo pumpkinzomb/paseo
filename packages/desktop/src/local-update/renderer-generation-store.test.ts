@@ -65,7 +65,7 @@ it("does not hash the installed runtime on a fresh UI store", async () => {
   expect(f.verifyRenderer).not.toHaveBeenCalled();
 });
 
-it("retains booted, trial, offered, rollback and busy bundles while retiring old verified UI copies", async () => {
+it("retires the previous UI after promotion while protecting booted, trial, offered and busy bundles", async () => {
   const { root } = await fixture();
   const ids = "1234567".split("").map((s) => s.repeat(64));
   const [old, busy, offer, previous, booted, trial, newer] = ids;
@@ -74,11 +74,12 @@ it("retains booted, trial, offered, rollback and busy bundles while retiring old
     await mkdir(dir, { mode: 0o700 });
     await mkdir(path.join(dir, "Neko Agent.app"));
     await writeFile(path.join(dir, "approval.json"), "{}");
-    if (renderer === offer) await new Promise((resolve) => setTimeout(resolve, 25));
+    if (renderer === previous || renderer === booted)
+      await new Promise((resolve) => setTimeout(resolve, 25));
   }
   const count = await retireRendererArtifacts(
     root,
-    { baseRuntime, renderer: previous! },
+    { baseRuntime, renderer: booted! },
     {
       protectedIds: async () => new Set([offer!, booted!, trial!]),
       inUse: async (file) => path.basename(file) === busy,
@@ -86,8 +87,8 @@ it("retains booted, trial, offered, rollback and busy bundles while retiring old
         path.join(root, item.renderer, "Neko Agent.app/Contents/Resources/app-dist"),
     },
   );
-  expect(count).toBe(1);
-  expect((await readdir(root)).sort()).toEqual([busy, offer, previous, booted, trial, newer]);
+  expect(count).toBe(2);
+  expect((await readdir(root)).sort()).toEqual([busy, offer, booted, trial, newer]);
   expect(await readdir(root)).not.toContain(old);
 });
 

@@ -21,41 +21,41 @@ async function identity(dir: string) {
   return { dev: s.dev, ino: s.ino, created: s.birthtimeNs };
 }
 
-// The previous healthy generation is the rollback boundary. Never use age
+// Use the successfully booted generation as the boundary. Never use age
 // alone to decide what is safe to remove. Verify every signed artifact again.
 export async function retireRendererArtifacts(
   root: string,
-  previous: RendererGeneration,
+  active: RendererGeneration,
   ports: {
     protectedIds(): Promise<Set<string>>;
     verify(generation: RendererGeneration): Promise<string>;
     inUse(dir: string): Promise<boolean>;
   },
 ) {
-  if (!/^[a-f0-9]{64}$/.test(previous.renderer)) throw Error("Invalid rollback generation");
+  if (!/^[a-f0-9]{64}$/.test(active.renderer)) throw Error("Invalid booted generation");
   const anchor = await identity(root);
-  const rollback = await identity(path.join(root, previous.renderer));
+  const booted = await identity(path.join(root, active.renderer));
   let removed = 0;
   for (const renderer of await physical.readdir(root)) {
     if (
       !/^[a-f0-9]{64}$/.test(renderer) ||
-      renderer === previous.renderer ||
+      renderer === active.renderer ||
       (await ports.protectedIds()).has(renderer)
     )
       continue;
     const dir = path.join(root, renderer);
     const before = await identity(dir);
-    if (before.dev !== anchor.dev || before.created >= rollback.created) continue;
+    if (before.dev !== anchor.dev || before.created >= booted.created) continue;
     const unused = async (location: string) =>
       equal(anchor, await identity(root)) &&
       equal(before, await identity(location)) &&
-      equal(rollback, await identity(path.join(root, previous.renderer))) &&
+      equal(booted, await identity(path.join(root, active.renderer))) &&
       equal((await physical.readdir(location)).sort(), ["Neko Agent.app", "approval.json"]) &&
       !(await ports.inUse(location)) &&
       !(await ports.protectedIds()).has(renderer);
     if (!(await unused(dir))) continue;
     const expected = path.join(dir, "Neko Agent.app", "Contents", "Resources", "app-dist");
-    const verified = await ports.verify({ ...previous, renderer }).catch(() => null);
+    const verified = await ports.verify({ ...active, renderer }).catch(() => null);
     if (verified !== expected || !(await unused(dir))) continue;
     const held = path.join(root, ".retiring-" + randomUUID());
     await physical.rename(dir, held);
@@ -68,7 +68,7 @@ export async function retireRendererArtifacts(
     }
     if (!safe) continue;
     await physical.rm(held, { recursive: true });
-    if (++removed === 3) break;
+    removed++;
   }
   return removed;
 }

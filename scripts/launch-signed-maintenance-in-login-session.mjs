@@ -21,7 +21,9 @@ const requirement =
 export function loginSessionLaunchArgs(app, digest, out, err) {
   if (!shaPattern.test(digest) ||
       ![app, out, err].every((f) => path.isAbsolute(f) && f === path.normalize(f)) ||
-      !app.endsWith("/candidate.app") || out === err)
+      !app.endsWith("/Neko Agent.app") ||
+      !tokenPattern.test(path.basename(path.dirname(app))) ||
+      !path.dirname(path.dirname(app)).endsWith("/.paseo-installed/candidates") || out === err)
     throw Error("Exact signed maintenance launch required");
   return [
     "-n", "-g", "-j", "-a", app,
@@ -91,7 +93,7 @@ export async function launchSignedMaintenanceInLoginSession(token, digest) {
   const root = path.join(await fs.realpath(os.homedir()), ".paseo-installed");
   const staged = path.join(root, "candidates", token);
   const control = path.join(root, "maintenance-transactions-v1", token);
-  const app = path.join(staged, "candidate.app");
+  const app = path.join(staged, "Neko Agent.app");
   await Promise.all([privateDirectory(root), privateDirectory(staged), privateDirectory(control)]);
   if (await fs.realpath(app) !== app) throw Error("Signed maintenance candidate path changed");
   const planFile = path.join(control, "approved-plan.json");

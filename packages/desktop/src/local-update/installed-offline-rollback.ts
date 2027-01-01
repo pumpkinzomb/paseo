@@ -126,7 +126,7 @@ export function offlineRollbackPaths(home: string, token: string) {
     failedControl: path.join(archived, "maintenance-control"),
     failedProvision: path.join(archived, "provision.lock"),
     failedActivation: path.join(home, `.paseo-archived-activation-${token}.json`),
-    recoveryCandidate: path.join(control, "candidate.app"),
+    recoveryCandidate: path.join(control, "Neko Agent.app"),
   };
 }
 

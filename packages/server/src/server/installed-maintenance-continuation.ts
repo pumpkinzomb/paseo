@@ -314,7 +314,7 @@ async function verifyMaintenanceOwnerAndChild(
   executor: InstalledMaintenanceMarker["owner"],
   invocationKind: MaintenanceInvocationKind,
 ) {
-  const candidate = path.join(root, "candidates", marker.candidateToken, "candidate.app");
+  const candidate = path.join(root, "candidates", marker.candidateToken, "Neko Agent.app");
   const executable = path.join(candidate, "Contents", "MacOS", "Neko Agent");
   if (executor.executable !== executable || (await realpath(executable)) !== executable)
     throw Error("Maintenance executable changed");

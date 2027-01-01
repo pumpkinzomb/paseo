@@ -427,7 +427,7 @@ export function maintenancePaths(userHome: string, token: string) {
     installed: path.join(parent, "Neko Agent.app"),
     staged: path.join(parent, `.Paseo-next-${token}.app`),
     backup: path.join(parent, `.Paseo-previous-${token}.app`),
-    candidate: path.join(root, "candidates", token, "candidate.app"),
+    candidate: path.join(root, "candidates", token, "Neko Agent.app"),
   };
 }
 

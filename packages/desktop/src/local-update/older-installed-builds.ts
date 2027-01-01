@@ -342,7 +342,7 @@ type ArtifactKind = "archives" | "candidates" | "extracts";
 
 export type OlderBuildRetry =
   | { kind: "archives"; version: string; slot: string; file: "candidate.zip" }
-  | { kind: "candidates"; slot: string; file: "candidate.app" | "candidate.zip" }
+  | { kind: "candidates"; slot: string; file: "Neko Agent.app" | "candidate.app" | "candidate.zip" }
   | { kind: "extracts"; slot: string; file: "Neko Agent.app" | "Paseo.app" };
 
 interface SweepInput {
@@ -509,7 +509,9 @@ export async function sweepOlderInstalledBuilds({
     }
     if (!tokenPattern.test(retry.slot) || retry.slot === currentToken) return null;
     if (retry.kind === "candidates")
-      return retry.file === "candidate.app" || retry.file === "candidate.zip"
+      return retry.file === "Neko Agent.app" ||
+        retry.file === "candidate.app" ||
+        retry.file === "candidate.zip"
         ? path.join(root, "candidates", retry.slot)
         : null;
     if (
@@ -563,7 +565,9 @@ export async function sweepOlderInstalledBuilds({
   async function visitCandidates() {
     const candidates = path.join(root, "candidates");
     for (const slot of await list(candidates)) {
-      if (!(await visitInPage({ kind: "candidates", slot, file: "candidate.app" }))) return false;
+      for (const file of ["Neko Agent.app", "candidate.app"] as const) {
+        if (!(await visitInPage({ kind: "candidates", slot, file }))) return false;
+      }
       if (!(await visitInPage({ kind: "candidates", slot, file: "candidate.zip" }))) return false;
     }
 

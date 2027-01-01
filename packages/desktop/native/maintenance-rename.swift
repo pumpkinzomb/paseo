@@ -113,7 +113,7 @@ func run() throws {
         CommandLine.arguments[1].range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
         true else { try fail("Invalid fixed maintenance operation") }
   let own = try executablePath()
-  let suffix = "/candidate.app/Contents/Helpers/paseo-maintenance-rename"
+  let suffix = "/Neko Agent.app/Contents/Helpers/paseo-maintenance-rename"
   guard own.hasSuffix(suffix), let boundary = own.range(of: "/.paseo-installed/candidates/", options: .backwards) else { try fail("Not a private candidate helper") }
   let home = String(own[..<boundary.lowerBound]), token = String(own[boundary.upperBound...].dropLast(suffix.count))
   guard token.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else { try fail("Invalid candidate token") }

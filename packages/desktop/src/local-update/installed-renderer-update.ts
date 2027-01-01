@@ -179,20 +179,27 @@ export async function openInstalledRendererUpdates({
         if (promoted) {
           readyForRequests = true;
           // Do not delay renderer readiness or its rollback timer on signature checks.
-          const previous = selected.previous;
-          if (previous && selected.directory) {
+          if (selected.directory) {
             const booted = path.basename(path.resolve(selected.directory, "../../../.."));
-            void retireRendererArtifacts(artifactRoot, previous, {
-              verify: verifyRenderer,
-              inUse: macBundleInUse,
-              async protectedIds() {
-                const ids = await store.protectedRenderers();
-                const pending = await offer();
-                if (pending) ids.add(pending.renderer);
-                ids.add(booted);
-                return ids;
-              },
-            }).catch((error) => console.warn("Renderer cleanup deferred", error));
+            void runtime()
+              .then((baseRuntime) =>
+                retireRendererArtifacts(
+                  artifactRoot,
+                  { baseRuntime, renderer: booted },
+                  {
+                    verify: verifyRenderer,
+                    inUse: macBundleInUse,
+                    async protectedIds() {
+                      const ids = await store.protectedRenderers();
+                      const pending = await offer();
+                      if (pending) ids.add(pending.renderer);
+                      ids.add(booted);
+                      return ids;
+                    },
+                  },
+                ),
+              )
+              .catch((error) => console.warn("Renderer cleanup deferred", error));
           }
         }
         return promoted;

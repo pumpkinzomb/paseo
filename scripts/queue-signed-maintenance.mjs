@@ -239,7 +239,7 @@ export async function runSubmittedOnce(job, execute) {
   return execute();
 }
 
-// Launching the signed installer also registers candidate.app under the live
+// Launching the signed installer also registers Neko Agent.app under the live
 // bundle ID. Refresh only this update's paths, never the user's entire registry.
 export async function refreshInstalledRegistration(app, candidate, runCommand = exec) {
   const tool =
@@ -298,7 +298,7 @@ async function run(token, digest) {
   const install = await bookInstallation(home);
   const { app } = install;
   let active = install.source;
-  const candidate = path.join(root, "candidates", token, "candidate.app");
+  const candidate = path.join(root, "candidates", token, "Neko Agent.app");
   const name = (
     await exec("/usr/bin/plutil", [
       "-extract",

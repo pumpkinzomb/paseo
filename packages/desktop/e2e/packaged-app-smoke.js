@@ -92,7 +92,7 @@ function getCliShimPath(appPath) {
 }
 
 function getMacMainExecutablePath(appPath) {
-  // A staged signed bundle may be renamed (e.g. candidate.app) without
+  // A staged signed bundle may be renamed (e.g. Neko Agent.app) without
   // renaming its executable or its helper family.
   const plist = path.join(appPath, "Contents", "Info.plist");
   const query = spawnSync("/usr/libexec/PlistBuddy", ["-c", "Print CFBundleExecutable", plist], {
@@ -1427,7 +1427,7 @@ async function smokeMaintenanceExclusiveRename({ helperBinary }) {
       root,
       "candidates",
       token,
-      "candidate.app/Contents/Helpers/paseo-maintenance-rename",
+      "Neko Agent.app/Contents/Helpers/paseo-maintenance-rename",
     );
     fs.mkdirSync(path.dirname(binary), { recursive: true, mode: 0o700 });
     fs.copyFileSync(helperBinary, binary);

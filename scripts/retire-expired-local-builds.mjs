@@ -1,5 +1,5 @@
-// Called only after publication under the retirement lease. Follow a fixed
-// number of released edges, never enumerate the deployment or project trees.
+// Payload names identify outstanding work only. Deletion still requires a
+// verified chain of released receipts under the archive retirement lease.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -127,10 +127,48 @@ export async function retireExpiredLocalBuilds({
       if (hash.digest("hex") !== link.asar) throw Error("bundle changed");
     }
   }
+  // Empty slots and receipts outlive their payload. Stop walking history once
+  // every old payload has been visited, including ones busy on earlier runs.
+  const names = ["Neko Agent.app", "candidate.app"];
+  async function pendingPayloads() {
+    const pending = new Set();
+    async function dirs(parent) {
+      const info = await stat(parent);
+      if (!info) return [];
+      if (!info.isDirectory() || (await fs.realpath(parent)) !== parent)
+        throw Error("invalid payload root");
+      return (await fs.readdir(parent, { withFileTypes: true }))
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name);
+    }
+    const candidates = path.join(root, "candidates");
+    for (const token of await dirs(candidates)) {
+      if (token === current.token || !/^[a-f0-9]{32}$/.test(token)) continue;
+      for (const name of names)
+        if (await stat(path.join(candidates, token, name))) pending.add(token);
+    }
+    const versions = path.join(root, "versions");
+    for (const version of await dirs(versions)) {
+      if (!/^\d+\.\d+\.\d+$/.test(version)) continue;
+      for (const slot of await dirs(path.join(versions, version))) {
+        const token = /^\d+\.\d+\.\d+--([a-f0-9]{32})$/.exec(slot)?.[1];
+        if (
+          token &&
+          token !== current.token &&
+          (await stat(path.join(versions, version, slot, "candidate.zip")))
+        )
+          pending.add(token);
+      }
+    }
+    return pending;
+  }
   async function retire(link) {
     const { entry } = link;
     const slot = path.join(root, "candidates", entry.token);
-    const app = path.join(slot, "candidate.app");
+    const apps = names.map((name) => path.join(slot, name));
+    const present = await Promise.all(apps.map(stat));
+    if (present.every(Boolean)) throw Error("ambiguous staged bundles");
+    const app = apps[present[0] ? 0 : 1];
     const zip = path.join(root, installedVersionArchivePath(entry));
     const appStat = await stat(app),
       zipStat = await stat(zip);
@@ -213,15 +251,15 @@ export async function retireExpiredLocalBuilds({
         }
       }
     }
-    // Bound retries without scanning the entire deployment history.
-    for (let i = 0; i < 4 && link.previous; i++) {
+    const pending = await pendingPayloads();
+    while (pending.size && link.previous) {
       stage = "expired";
       const newer = link.entry;
       link = await released(link.previous, link.oldRevision);
       const { entry } = link;
       stage = entry.build;
       if (!older(entry.build, newer.build)) throw Error("unordered release");
-      await retire(link);
+      if (pending.delete(entry.token)) await retire(link);
     }
   } catch (error) {
     summary.retained.push({ stage, reason: error.code ?? error.message });

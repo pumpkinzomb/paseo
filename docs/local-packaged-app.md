@@ -382,7 +382,7 @@ consumers against the installed build:
   retirement. Derive each lookup from its own finalized identity, and retire
   each historical extract before retiring the archive it needs.
 - Signed headless maintenance and failed-update recovery additionally use
-  separate `candidates/<token>/candidate.app`, transaction-owned backup bundles,
+  separate `candidates/<token>/Neko Agent.app`, transaction-owned backup bundles,
   and their release fencing records. A ZIP storage change is not permission to
   remove those, especially before finalization or while recovery is pending.
 - Publication and cleanup must use the same trusted updater root, a separately

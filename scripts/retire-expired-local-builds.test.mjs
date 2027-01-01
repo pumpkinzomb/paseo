@@ -45,7 +45,7 @@ async function fixture(t) {
       digest: hash(JSON.stringify(plan)),
     });
     records.set(path.join(root, "version-references-v1", e.token + ".json"), { artifact: e });
-    const app = path.join(root, "candidates", e.token, "candidate.app");
+    const app = path.join(root, "candidates", e.token, i % 2 ? "candidate.app" : "Neko Agent.app");
     apps.push(app);
     await fs.mkdir(path.join(app, "Contents/Resources"), { recursive: true });
     await fs.writeFile(path.join(app, "Contents/Resources/app.asar"), "app" + i);
@@ -83,18 +83,18 @@ async function fixture(t) {
   };
   return { input, entries, apps, zips, paths };
 }
-test("limits reads to five releases and protects only current across numeric build boundaries", async (t) => {
+test("retires both staged names beyond four releases and protects current", async (t) => {
   const { input, apps, zips, paths, entries } = await fixture(t);
-  assert.deepEqual(await retireExpiredLocalBuilds(input), { removed: 8, bytes: 32, retained: [] });
-  for (const i of [0, 5, 6]) {
+  assert.deepEqual(await retireExpiredLocalBuilds(input), { removed: 12, bytes: 48, retained: [] });
+  for (const i of [0]) {
     await fs.access(apps[i]);
     await fs.access(zips[i]);
   }
-  for (const i of [1, 2, 3, 4]) {
+  for (const i of [1, 2, 3, 4, 5, 6]) {
     await assert.rejects(fs.access(apps[i]));
     await assert.rejects(fs.access(zips[i]));
   }
-  assert.ok(!paths.some((p) => p.includes(entries[5].token)));
+  assert.ok(paths.some((p) => p.includes(entries[5].token)));
   assert.equal((await retireExpiredLocalBuilds(input)).removed, 0);
 });
 test("busy pairs retry after release and offline recovery stays pinned", async (t) => {
@@ -103,7 +103,7 @@ test("busy pairs retry after release and offline recovery stays pinned", async (
     recursive: true,
   });
   const r = await retireExpiredLocalBuilds({ ...input, inUse: async (p) => p === apps[2] });
-  assert.equal(r.removed, 4);
+  assert.equal(r.removed, 8);
   await fs.access(zips[2]);
   assert.equal((await retireExpiredLocalBuilds(input)).removed, 2);
   await fs.access(apps[3]);
@@ -146,4 +146,17 @@ test("retires the exact notarized transport copy after use, even on retry", asyn
   assert.equal((await retireExpiredLocalBuilds(input)).removed, 1);
   await assert.rejects(fs.access(copy));
   await fs.access(apps[0]);
+});
+
+test("retries an old busy archive even when all intervening app bundles are gone", async (t) => {
+  const { input, apps, zips } = await fixture(t);
+  const busy = await retireExpiredLocalBuilds({
+    ...input,
+    inUse: async (file) => file === zips[6],
+  });
+  assert.equal(busy.removed, 10);
+  await fs.rm(apps[6], { recursive: true });
+  assert.equal((await retireExpiredLocalBuilds(input)).removed, 1);
+  await assert.rejects(fs.access(zips[6]));
+  await fs.access(zips[0]);
 });
