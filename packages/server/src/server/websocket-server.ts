@@ -1,3 +1,4 @@
+import { readDailyTurns } from "./agent/daily-review.js";
 import { managementRecord } from "./agent/session-role.js";
 import {
   RemoteWorkspaceTaskOutcomes,
@@ -51,7 +52,9 @@ import { permitsWorkspaceWrite } from "./agent/project-worker-delegation.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { ProjectLeadReports } from "./agent/project-lead-reports.js";
 import { OwnerMemory } from "./agent/owner-memory.js";
-import { memoryGenerator } from "./agent/memory-provider.js";
+import { AutomaticHandoff } from "./agent/automatic-handoff.js";
+import { COMPACTION_KEY, paseoCheckpointCeiling } from "./agent/context-compaction-policy.js";
+import { generateHandoff, memoryGenerator } from "./agent/memory-provider.js";
 import { ProactiveSuggestions } from "./agent/proactive-suggestions.js";
 import { ProjectRetrospectives } from "./agent/project-retrospectives.js";
 import { ProjectRetrospectiveStore } from "./agent/project-retrospective-store.js";
@@ -80,7 +83,11 @@ import type { FileObserver } from "./file-explorer/observer.js";
 import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import { CreationService } from "./creation/index.js";
 import { MessageReceipts } from "./message-receipts/index.js";
-import { createCoordinatorReview } from "./agent/coordinator-review.js";
+import {
+  createCoordinatorReview,
+  createDailyReview,
+  createWeeklyReview,
+} from "./agent/coordinator-review.js";
 import { createGmailLeadWake } from "./plugins/builtin/gmail-lead-wake.js";
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage, Server as HTTPServer } from "http";
@@ -904,27 +911,13 @@ export class VoiceAssistantWebSocketServer {
     );
     if (!notebook) return unavailable;
     const { store, ids } = notebook;
+    const needsModel = input?.action !== "inspect" && input?.action !== "restore";
+    const generate = needsModel
+      ? memoryGenerator(this.agentManager, this.providerSnapshotManager, agentId)
+      : undefined;
+    if (needsModel && !generate) return unavailable;
     return selection.withActiveMessageSegment(agentId, () =>
-      store.organize(
-        agentId,
-        ids,
-        current,
-        input,
-        input?.action === "retry"
-          ? memoryGenerator(this.agentManager, this.providerSnapshotManager, agentId)
-          : undefined,
-      ),
-    );
-  }
-  resolveMemorySynthesis(
-    agentId: string,
-    input: import("./agent/memory-consolidation.js").Decision,
-  ) {
-    if (!this.agentManager.hasInFlightRun(agentId))
-      throw Error("Memory synthesis requires the active lead turn");
-    return (
-      this.proactiveSuggestions.resolveWeek(agentId, input) ??
-      this.ownerMemory.resolveSynthesis(agentId, input)
+      store.organize(agentId, ids, current, input, generate),
     );
   }
   private unsubscribeMemoryCompaction?: () => void;
@@ -1389,10 +1382,25 @@ export class VoiceAssistantWebSocketServer {
       now: Date.now,
     });
     this.ownerMemory = new OwnerMemory(paseoHome, Date.now, wsConfig.memoryCatalog);
+    if (!providerSnapshotManager) {
+      throw new Error("providerSnapshotManager is required");
+    }
+    this.providerSnapshotManager = providerSnapshotManager;
     this.proactiveSuggestions = new ProactiveSuggestions({
-      readFacts: wsConfig.memoryCatalog
-        ? (refs) => wsConfig.memoryCatalog!.admittedExcerpts(refs)
-        : undefined,
+      ...(wsConfig.memoryCatalog
+        ? {
+            readFacts: wsConfig.memoryCatalog.admittedExcerpts.bind(wsConfig.memoryCatalog),
+            readTurns: readDailyTurns.bind(null, wsConfig.memoryCatalog),
+          }
+        : {}),
+      reviewDaily: createDailyReview(
+        { paseoHome, agentManager, agentStorage },
+        this.providerSnapshotManager,
+      ),
+      reviewWeekly: createWeeklyReview(
+        { paseoHome, agentManager, agentStorage },
+        this.providerSnapshotManager,
+      ),
       review: createCoordinatorReview({
         paseoHome,
         agentManager,
@@ -1451,10 +1459,6 @@ export class VoiceAssistantWebSocketServer {
       getDaemonTcpHost,
       resolveScriptHealth,
     });
-    if (!providerSnapshotManager) {
-      throw new Error("providerSnapshotManager is required");
-    }
-    this.providerSnapshotManager = providerSnapshotManager;
     this.serverCapabilities = buildServerCapabilities({
       readiness: this.speech?.getReadiness() ?? null,
     });
@@ -1994,6 +1998,7 @@ export class VoiceAssistantWebSocketServer {
       ).catch(() => this.logger.warn("Could not recover lead memory"));
     };
     recover();
+    const handoffs = new AutomaticHandoff();
     this.unsubscribeMemoryCompaction = this.agentManager.subscribe(
       (change) => {
         if (
@@ -2006,44 +2011,103 @@ export class VoiceAssistantWebSocketServer {
           recover(change.agentId);
           return;
         }
-        if (
-          change.type !== "agent_stream" ||
-          change.event.type !== "timeline" ||
-          change.event.item.type !== "compaction" ||
-          change.event.item.status !== "completed" ||
-          change.event.item.completionEvidence === "turn-ended" ||
-          (change.event.item.outcome !== undefined && change.event.item.outcome !== "succeeded")
-        )
-          return;
-        const active = () => {
-          const agent = this.agentManager.getAgent(change.agentId);
-          return (
-            this.connectionLifecycle === "accepting" &&
-            !!agent &&
-            !agent.owner &&
-            managementRecord(agent)
-          );
-        };
-        if (active())
-          void conversationNotebook(
-            this.paseoHome,
-            this.ownerMemory,
-            this.agentStorage,
-            defaultAssistantSelection(this.agentManager, this.paseoHome),
-            change.agentId,
-          )
-            .then(async (notebook) => {
-              if (!notebook || !active()) return;
-              const { store } = notebook;
-              await store.consolidateCandidates("compaction", active, change.agentId);
-              return store.refreshNetwork(active);
-            })
-            .catch(() => this.logger.warn("Could not review personal memory after compaction"));
+        if (change.type !== "agent_stream") return;
+        const event = change.event;
+        const pressureOnly = event.type === "turn_completed";
+        const item =
+          event.type === "timeline" && event.item.type === "compaction" ? event.item : undefined;
+        const completed =
+          item?.status === "completed" &&
+          item.completionEvidence !== "turn-ended" &&
+          (item.outcome === undefined || item.outcome === "succeeded");
+        if (!pressureOnly && !completed && item?.status !== "loading") return;
+        this.handleMemoryCheckpoint(change.agentId, pressureOnly, completed, handoffs);
       },
       { replayState: false },
     );
   }
 
+  private handleMemoryCheckpoint(
+    agentId: string,
+    pressureOnly: boolean,
+    completed: boolean,
+    handoffs: AutomaticHandoff,
+  ) {
+    const lead = this.agentManager.getAgent(agentId);
+    const session = lead?.session;
+    if (!lead || !session || lead.owner || !managementRecord(lead)) return;
+    if (pressureOnly) {
+      const threshold = paseoCheckpointCeiling(
+        lead.lastUsage?.contextWindowMaxTokens,
+        lead.metadata?.[COMPACTION_KEY],
+        lead.provider,
+      );
+      if (threshold === undefined || (lead.lastUsage?.contextWindowUsedTokens ?? 0) < threshold)
+        return;
+    }
+    const sessionId = session.id ?? lead.persistence?.sessionId;
+    const active = () => {
+      const agent = this.agentManager.getAgent(agentId);
+      return (
+        this.connectionLifecycle === "accepting" &&
+        agent?.session === session &&
+        (session.id ?? agent.persistence?.sessionId) === sessionId &&
+        !agent.owner &&
+        managementRecord(agent)
+      );
+    };
+    if (active())
+      void conversationNotebook(
+        this.paseoHome,
+        this.ownerMemory,
+        this.agentStorage,
+        defaultAssistantSelection(this.agentManager, this.paseoHome),
+        agentId,
+      )
+        .then(async (notebook) => {
+          if (!notebook || !active()) return;
+          const { store, ids, agent } = notebook;
+          const id = agentId;
+          if (sessionId)
+            void handoffs
+              .run(
+                session,
+                pressureOnly,
+                store,
+                id,
+                sessionId,
+                agent.leadContextCheckpoint,
+                active,
+                (data) =>
+                  generateHandoff(
+                    this.agentManager,
+                    this.providerSnapshotManager,
+                    id,
+                    data,
+                    active,
+                  ),
+                (note) =>
+                  this.agentStorage.saveLeadContextCheckpoint(
+                    id,
+                    note,
+                    () => {
+                      if (!active()) throw Error("Handoff target changed");
+                    },
+                    agent.leadContextCheckpoint?.savedAt ?? null,
+                  ),
+              )
+              .catch(() => this.logger.warn("Could not create automatic handoff"));
+          if (!completed) return;
+          await store.consolidateCandidates("compaction", active, id);
+          const generate = memoryGenerator(this.agentManager, this.providerSnapshotManager, id);
+          if (generate && active()) {
+            await store.recoverHistory(ids, active);
+            await store.consolidateLocally(id, active, ids, generate);
+          }
+          return store.refreshNetwork(active);
+        })
+        .catch(() => this.logger.warn("Could not review personal memory after compaction"));
+  }
   public prepareForShutdown(): void {
     this.contextRecoveryStop.abort();
     this.projectRetrospectives.stop();

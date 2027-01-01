@@ -318,7 +318,6 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
           notes: 2,
           suggested: 1,
         })),
-        resolveMemorySynthesis: vi.fn(),
         ensureTaskDependencies: vi.fn(),
         declareTaskCompletion: vi.fn(),
         toolsConfig: {
@@ -329,6 +328,8 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
     );
 
     const typedBuiltins = [...catalog.tools.values()].filter((tool) => tool.group !== "plugin");
+    expect(catalog.tools.has("consolidate_own_memory")).toBe(false);
+    expect(catalog.tools.has("organize_own_memory")).toBe(true);
     const expectedTypedBuiltinNames = Object.entries(BUILTIN_TOOL_METADATA)
       // The MCP adapter adds pagination after building the native tool catalog.
       .filter(
@@ -347,7 +348,6 @@ describe("Paseo Tool Registry grouping, scope, and permission metadata", () => {
       "acknowledge_management_outcome",
       "checkpoint_own_context",
       "complete_task",
-      "consolidate_own_memory",
       "delete_owned_worker_session",
       "desktop_window",
       "external_agent",
@@ -960,7 +960,6 @@ test.each(["codex", "claude", "cursor", "opencode"] as const)(
         notes: 2,
         suggested: 1,
       })),
-      resolveMemorySynthesis: vi.fn(),
     });
     const manager = deps.agentManager;
     manager.getAgent = (() => actor) as typeof manager.getAgent;

@@ -2543,10 +2543,6 @@ async function assemblePaseoDaemon({
       if (!wsServer) return { status: "unavailable" as const };
       return wsServer.organizeOwnMemory(agentId, input);
     },
-    resolveMemorySynthesis: (agentId, input) => {
-      if (!wsServer) throw Error("Memory service unavailable");
-      return wsServer.resolveMemorySynthesis(agentId, input);
-    },
     projectRetrospectives: () => {
       if (!wsServer) throw new Error("Daemon is not accepting project retrospective operations");
       return wsServer.projectRetrospectives;

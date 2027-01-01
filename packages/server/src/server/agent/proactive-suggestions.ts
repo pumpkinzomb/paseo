@@ -1,3 +1,12 @@
+import {
+  dailyOffer,
+  dailyNotes,
+  reviewInputs,
+  type ReadTurns,
+  type DailyOutput,
+  type DailyTurn,
+} from "./daily-review.js";
+import { cleanWorkText } from "./work-memory.js";
 import { isLegacyMemoryTopic } from "@getpaseo/protocol/memory-quality";
 import type { Hit } from "./linked-memory.js";
 import { TASK_IN_USE } from "../task-process-consumers.js";
@@ -193,9 +202,8 @@ const order = (a: Ranked, b: Ranked) => a.rank - b.rank || a.item.id.localeCompa
 export interface Initiative {
   anchor: string;
   id: string;
-  reason: "deadline" | "blocked" | "memory" | "weekly";
+  reason: "deadline" | "blocked" | "memory";
   workspaceId?: string;
-  weekly?: WeeklyOffer;
   coaching?: ReturnType<typeof habits>;
   title: string;
   date?: string;
@@ -348,6 +356,17 @@ export class ProactiveSuggestions {
       references?: () => Promise<Hit[]>;
       workspaces: () => Promise<Workspace[]>;
       readFacts?: ReadFacts;
+      readTurns?: ReadTurns;
+      reviewDaily?: (
+        anchor: string,
+        turns: DailyTurn[],
+        active: () => boolean,
+      ) => Promise<DailyOutput | undefined>;
+      reviewWeekly?: (
+        anchor: string,
+        request: WeeklyOffer["request"],
+        active: () => boolean,
+      ) => Promise<Omit<Decision, "ticket"> | undefined>;
       review?: (request: Initiative) => Promise<void>;
       warn?: () => void;
       now?: () => number;
@@ -411,7 +430,6 @@ export class ProactiveSuggestions {
   }
   stop(): void {
     this.stopped = true;
-    this.pendingWeek = undefined;
 
     clearInterval(this.timer);
     this.timer = undefined;
@@ -480,7 +498,6 @@ export class ProactiveSuggestions {
     }, authorize);
   }
 
-  private pendingWeek?: { agentId: string; anchor: string; at: number; offer: WeeklyOffer };
   async feedback(
     anchor: string,
     agentId: string,
@@ -491,7 +508,7 @@ export class ProactiveSuggestions {
     if (
       !this.deps.readFacts ||
       !authorize() ||
-      !eligibleExcerpt(text) ||
+      (!eligibleExcerpt(text) && !(this.deps.reviewDaily && cleanWorkText(text))) ||
       (await this.read()).reviewAnchor !== anchor
     )
       return;
@@ -501,12 +518,24 @@ export class ProactiveSuggestions {
       const now = this.now();
       if (!state.weekly || state.weekly.since < (memory.recoveryAfter ?? 0))
         state.weekly = newWeek(now);
-      recordFeedback(state.weekly, {
+      const item = {
         agentId,
         messageId,
         at: now,
         originalDigest: originalDigest({ agentId, messageId, text }),
-      });
+      };
+      if (eligibleExcerpt(text)) recordFeedback(state.weekly, item);
+      if (
+        this.deps.reviewDaily &&
+        cleanWorkText(text) &&
+        agentId &&
+        agentId.length <= 200 &&
+        messageId.length <= 200
+      ) {
+        const d = (state.weekly.daily ??= { since: state.weekly.since, pending: [], days: [] });
+        if (!d.pending.some((r) => r.originalDigest === item.originalDigest))
+          d.pending = [...d.pending, item].slice(-16);
+      }
     }, authorize);
   }
   async coaching(anchor: string, after = 0) {
@@ -514,55 +543,138 @@ export class ProactiveSuggestions {
     if (state.reviewAnchor !== anchor || !state.weekly || state.weekly.since < after) return;
     return habits(state.weekly, this.now());
   }
-  resolveWeek(agentId: string, input: Decision) {
-    const pending = this.pendingWeek;
-    if (!pending || pending.offer.request.ticket !== input.ticket) return;
-    if (pending.agentId !== agentId) throw Error("Different coordinator");
-    this.pendingWeek = undefined;
-    return this.write(async (state) => {
-      const memory = await this.deps.memory();
-      const w = state.weekly;
+
+  private reflecting = false;
+  private async reflect() {
+    if (this.reflecting) return;
+    this.reflecting = true;
+    try {
+      await this.considerDay().catch(() => this.deps.warn?.());
+      await this.considerWeek();
+    } finally {
+      this.reflecting = false;
+    }
+  }
+  private async considerDay() {
+    const { readTurns, reviewDaily, references } = this.deps;
+    if (this.stopped || !readTurns || !reviewDaily) return;
+    const { reviewAnchor: anchor, weekly: w, enabled, revision } = await this.read();
+    if (!enabled || !anchor || !w) return;
+    const at = this.now(),
+      d = w.daily ?? { since: w.since, pending: w.refs, days: [] };
+    if (at - d.since < DAY || at < (d.retryAfter ?? 0)) return;
+    const valid = async (live: State) => {
       if (
-        !w ||
-        state.reviewAnchor !== pending.anchor ||
-        pending.at !== w.since ||
-        !memory.enabled ||
-        pending.at < (memory.recoveryAfter ?? 0) ||
-        this.now() - pending.at > 15 * 60000
+        this.stopped ||
+        !live.enabled ||
+        live.reviewAnchor !== anchor ||
+        live.revision !== revision ||
+        live.weekly?.since !== w.since ||
+        (live.weekly.daily?.since ?? w.since) !== d.since
       )
-        return { saved: false };
-      const facts = this.deps.readFacts?.(pending.offer.facts);
-      if (facts?.length !== pending.offer.facts.length) return { saved: false };
-      return { saved: decideWeek(w, pending.offer, input, this.now()) };
+        return false;
+      const memory = await this.deps.memory();
+      return memory.enabled && w.since >= (memory.recoveryAfter ?? 0);
+    };
+    const reserved = await this.write(async (live) => {
+      if (!live.weekly || !(await valid(live)) || (live.weekly.daily?.retryAfter ?? 0) > at)
+        return false;
+      const day = (live.weekly.daily ??= { ...d, pending: live.weekly.refs });
+      day.retryAfter = at + 6 * HOUR;
+      return true;
+    });
+    if (!reserved) return;
+    const inputs = async () => reviewInputs(readTurns, (await references?.()) ?? [], d.since, at);
+    const { reader, refs } = await inputs();
+    const snapshot = {
+      ...d,
+      pending: [...refs, ...d.pending].sort((a, b) => a.at - b.at).slice(-16),
+    };
+    const { turns, proofs } = dailyOffer(snapshot, reader);
+    const result = turns.length
+      ? await reviewDaily(anchor, turns, () => !this.stopped)
+      : { notes: [] };
+    const notes = result && dailyNotes(result, proofs);
+    if (!notes || this.stopped) return;
+    const fresh = refs.length ? (await inputs()).reader : reader;
+    await this.write(async (live) => {
+      const day = live.weekly?.daily;
+      if (
+        !day ||
+        !(await valid(live)) ||
+        JSON.stringify(dailyOffer(snapshot, fresh).proofs) !== JSON.stringify(proofs)
+      )
+        return;
+      if (notes.length) day.days = [...day.days, { at, notes }].slice(-7);
+      const consumed = new Set(d.pending.map((r) => r.originalDigest));
+      day.pending = day.pending.filter((r) => !consumed.has(r.originalDigest));
+      day.since = at;
+      delete day.retryAfter;
+    });
+  }
+  private async weekReader(w: NonNullable<State["weekly"]>, at: number) {
+    const read = this.deps.readTurns;
+    if (
+      !read ||
+      !w.daily?.days.some((day) => day.notes.some((n) => n.sources.some((s) => !s.agentId)))
+    )
+      return read;
+    return reviewInputs(read, (await this.deps.references?.()) ?? [], w.since, at).reader;
+  }
+  private async considerWeek() {
+    const { readFacts, reviewWeekly } = this.deps;
+    if (this.stopped || !readFacts || !reviewWeekly) return;
+    const state = await this.read();
+    const { reviewAnchor: anchor, weekly, revision } = state;
+    if (!anchor || !state.enabled || !weekly) return;
+    const at = this.now();
+    if (at - weekly.since < 7 * DAY || at < (weekly.retryAfter ?? 0)) return;
+    const offer = weeklyOffer(weekly, at, readFacts, await this.weekReader(weekly, at));
+    if (!offer) return;
+    const valid = async (live: State) => {
+      if (
+        this.stopped ||
+        !live.enabled ||
+        live.reviewAnchor !== anchor ||
+        live.revision !== revision ||
+        live.weekly?.since !== weekly.since
+      )
+        return false;
+      const memory = await this.deps.memory();
+      return (
+        memory.enabled &&
+        weekly.since >= (memory.recoveryAfter ?? 0) &&
+        readFacts(offer.facts).length === offer.facts.length
+      );
+    };
+    // Persist only a cooldown before generation. Failed runs keep their evidence,
+    // even across restarts. Never hold the state write queue during inference.
+    const reserved = await this.write(async (live) => {
+      if (!live.weekly || (live.weekly.retryAfter ?? 0) > at || !(await valid(live))) return false;
+      live.weekly.retryAfter = at + 6 * 60 * 60_000;
+      return true;
+    });
+    if (!reserved) return;
+    const decision = await reviewWeekly(anchor, offer.request, () => !this.stopped);
+    if (!decision || this.stopped) return;
+    const freshReader = await this.weekReader(weekly, at);
+    await this.write(async (live) => {
+      if (!live.weekly || !(await valid(live))) return;
+      const w = live.weekly;
+      const fresh = weeklyOffer(weekly, at, readFacts, freshReader);
+      if (!fresh || JSON.stringify(fresh.request) !== JSON.stringify(offer.request)) return;
+      const next = { ...w, rules: w.rules.filter((r) => !r.trial || at - r.since < 14 * DAY) };
+      if (!decideWeek(next, offer, decision, at)) return;
+      const consumed = new Set(weekly.refs.map((r) => r.originalDigest));
+      next.refs = w.refs.filter((r) => !consumed.has(r.originalDigest));
+      next.since = at;
+      if (next.daily) next.daily.days = [];
+      delete next.retryAfter;
+      live.weekly = next;
     });
   }
   private async candidate(state: State, memory: OwnerMemorySnapshot) {
-    const ordinary = reviewCandidate(
-      state,
-      memory,
-      (await this.deps.references?.()) ?? [],
-      this.now(),
-    );
-    if (ordinary?.reason === "deadline") return ordinary;
-    const w = state.weekly;
-    const offer =
-      w && w.since >= (memory.recoveryAfter ?? 0) && this.deps.readFacts
-        ? weeklyOffer(w, this.now(), this.deps.readFacts)
-        : undefined;
-    if (offer)
-      return {
-        reason: "weekly" as const,
-        title: "Weekly review",
-        date: undefined,
-        weekly: offer,
-        id: fingerprint(
-          "weekly",
-          state.reviewAnchor!,
-          String(w!.since),
-          ...offer.facts.map((f) => f.originalDigest),
-        ),
-      };
-    return ordinary;
+    return reviewCandidate(state, memory, (await this.deps.references?.()) ?? [], this.now());
   }
   // A real scheduler tick is 30 minutes apart. Detect runaway restarts even
   // when each dispatch drains a different set of notes. Never delay deadlines.
@@ -617,8 +729,6 @@ export class ProactiveSuggestions {
     const state = await this.read();
     const anchor = state.reviewAnchor;
     if (this.reviewing || !anchor || !this.deps.review || !eligible(state) || this.stopped) return;
-    if (this.pendingWeek && this.now() - this.pendingWeek.at > 15 * 60000)
-      this.pendingWeek = undefined;
     this.reviewing = true;
     try {
       const memory = await this.deps.memory();
@@ -643,10 +753,10 @@ export class ProactiveSuggestions {
         ...item,
         anchor,
         memory,
-        publish: async (text) => (item.reason === "weekly" ? "" : this.publish(anchor, text)),
+        publish: async (text) => this.publish(anchor, text),
         current: async () => valid(await this.read()),
         coaching: await this.coaching(anchor, memory.recoveryAfter),
-        reserve: async (agentId) => {
+        reserve: async () => {
           const at = this.now();
           await this.write(async (live) => {
             if (!(await valid(live))) throw Error("Coordinator review changed");
@@ -659,19 +769,10 @@ export class ProactiveSuggestions {
                 -512,
               );
             }
-            if (item.reason !== "weekly") live.reviewedAt = at;
-            if (item.reason === "weekly" && live.weekly) {
-              live.weekly.since = at;
-              live.weekly.refs = [];
-              live.weekly.rules = live.weekly.rules.filter(
-                (r) => !r.trial || at - r.since < 14 * DAY,
-              );
-            }
+            live.reviewedAt = at;
             if (item.reason === "deadline" || item.reason === "blocked")
               live.reviewed = [...(live.reviewed ?? []), item.id].slice(-96);
           });
-          if (item.reason === "weekly" && agentId)
-            this.pendingWeek = { agentId, anchor, at, offer: item.weekly };
         },
       });
     } finally {
@@ -735,7 +836,7 @@ export class ProactiveSuggestions {
   }
   async check() {
     await this.tick();
-    await this.considerReview();
+    await Promise.all([this.considerReview(), this.reflect().catch(() => this.deps.warn?.())]);
   }
   async tick(): Promise<void> {
     if (this.stopped || !(await this.read()).enabled) return;

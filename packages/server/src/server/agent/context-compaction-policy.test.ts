@@ -10,14 +10,14 @@ it("resolves each conversation against current capacity without changing provide
   expect(paseoCompactionCeiling(1000000, 65)).toBe(617500);
   expect(paseoCompactionCeiling(258400, 65, "codex")).toBe(167960);
   expect(paseoCompactionCeiling(1000000, 55)).toBe(522500);
-  expect(paseoCompactionCeiling(1000000)).toBe(760000);
-  expect(paseoCompactionCeiling(872000)).toBe(662720);
-  expect(paseoCompactionCeiling(828400, undefined, "codex")).toBe(662720);
-  expect(paseoCompactionCeiling(258400, undefined, "codex")).toBe(206720);
+  expect(paseoCompactionCeiling(1000000)).toBe(855000);
+  expect(paseoCompactionCeiling(872000)).toBe(745560);
+  expect(paseoCompactionCeiling(828400, undefined, "codex")).toBe(745560);
+  expect(paseoCompactionCeiling(258400, undefined, "codex")).toBe(232560);
   expect(paseoCompactionCeiling(200000, 50, "codex")).toBe(100000);
   expect(paseoCompactionCeiling(1000000, 500000)).toBe(500000);
   expect(paseoCompactionCeiling(400000, 256000)).toBe(256000);
-  expect(paseoCompactionCeiling(256000)).toBe(194560);
+  expect(paseoCompactionCeiling(256000)).toBe(218880);
   expect(paseoCompactionCeiling(200000, 50)).toBe(95000);
   expect(paseoCompactionCeiling(200000, 128000)).toBe(128000);
   expect(paseoCompactionCeiling(200000, 256000)).toBeUndefined();
@@ -37,10 +37,10 @@ it("uses Claude native session settings without overwriting explicit provider pr
   };
   expect(
     await resolveClaudeCompactionCeiling({ ...input, maxTokens: 1_000_000, threshold: undefined }),
-  ).toBe(760000);
+  ).toBe(855000);
   expect(
     await resolveClaudeCompactionCeiling({ ...input, maxTokens: 200000, threshold: undefined }),
-  ).toBe(152000);
+  ).toBe(171000);
   expect(await resolveClaudeCompactionCeiling(input)).toBe(228000);
   expect(
     await resolveClaudeCompactionCeiling({ ...input, settings: { autoCompactWindow: 70000 } }),
@@ -76,10 +76,11 @@ it("spaces retries after failure, shortens the gap near capacity and respects po
   expect(canRetryAutomaticCompaction(near, { ...near, used: 828200 })).toBe(true);
 });
 
-it("checks progress at 75% of the same usable window and respects early custom limits", () => {
-  expect(paseoCheckpointCeiling(1000000)).toBe(712500);
-  expect(paseoCheckpointCeiling(950000, undefined, "codex")).toBe(712500);
-  expect(paseoCheckpointCeiling(950000, 128000, "codex")).toBe(120000);
+it("checks progress at 85% of the same usable window and respects early custom limits", () => {
+  expect(paseoCheckpointCeiling(258400, undefined, "codex")).toBe(219640);
+  expect(paseoCheckpointCeiling(1000000)).toBe(807500);
+  expect(paseoCheckpointCeiling(950000, undefined, "codex")).toBe(807500);
+  expect(paseoCheckpointCeiling(950000, 128000, "codex")).toBe(120888);
 });
 
 it("unpins legacy lead defaults only, preserving explicit settings and workers", async () => {
@@ -100,4 +101,5 @@ it("unpins legacy lead defaults only, preserving explicit settings and workers",
   expect(read(55, true)).toBe(55);
   expect(read(60, false, "worker")).toBe(60);
   expect(read(65)).toBe(65);
+  expect(read(80, true)).toBe(80);
 });

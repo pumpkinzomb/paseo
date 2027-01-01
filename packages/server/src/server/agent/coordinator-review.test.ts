@@ -1,5 +1,5 @@
 import { test, expect, vi } from "vitest";
-import { createCoordinatorReview } from "./coordinator-review.js";
+import { createCoordinatorReview, createWeeklyReview } from "./coordinator-review.js";
 import type { Initiative } from "./proactive-suggestions.js";
 const start = vi.hoisted(() => vi.fn());
 vi.mock("./agent-prompt.js", () => ({ startAgentRun: start }));
@@ -76,3 +76,55 @@ test("follows a coordinator handoff, skips busy turns, and reserves immediately 
   expect(reserve.mock.invocationCallOrder[0]).toBeLessThan(dispatch.mock.invocationCallOrder[0]!);
   expect(release).toHaveBeenCalledTimes(2);
 });
+
+test.each([false, true])(
+  "weekly coaching uses only the current segment and never starts a chat turn, switched=%s",
+  async (switched) => {
+    start.mockClear();
+    const release = vi.fn();
+    let provider = "codex";
+    const createAgent = vi.fn(async () => ({ id: "helper" }));
+    const runAgent = vi.fn(async () => {
+      if (switched) provider = "claude";
+      return { finalText: JSON.stringify({ action: "skip", sources: [] }) };
+    });
+    type Deps = Parameters<typeof createWeeklyReview>[0];
+    const review = createWeeklyReview(
+      {
+        paseoHome: "/home/test",
+        agentManager: {
+          updateAdmission: { enter: () => release },
+          createAgent,
+          runAgent,
+          closeAgent: vi.fn(async () => {}),
+          deleteAgentState: vi.fn(async () => {}),
+        } as unknown as Deps["agentManager"],
+        agentStorage: {
+          get: async (id: string) => ({
+            id,
+            provider: id === "root" ? "claude" : provider,
+            cwd: "/home/test/assistant/" + "a".repeat(24),
+            labels: { "paseo.role": "assistant", "neko.coordinator": String(id === "root") },
+          }),
+        } as unknown as Deps["agentStorage"],
+      },
+      { listModels: vi.fn(async () => [{ provider: "codex", id: "gpt-5-mini", label: "mini" }]) },
+    );
+    const result = await review(
+      "root",
+      {
+        instruction: "Review coaching",
+        related: [],
+        evidence: [
+          { id: 0, text: "Review the existing design first." },
+          { id: 1, text: "Check the prior layout before editing." },
+        ],
+      },
+      () => true,
+    );
+    expect(result).toEqual(switched ? undefined : { action: "skip", sources: [] });
+    expect(createAgent).toHaveBeenCalledTimes(1);
+    expect(start).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+  },
+);

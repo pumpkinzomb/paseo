@@ -66,7 +66,6 @@ import {
   managerMacPin,
   isLiveSessionManager,
 } from "./session-authority.js";
-import { synthesisInput, synthesisToolResult, type Decision } from "../memory-consolidation.js";
 
 import { registerPaseoProductGapTool, pendingProductGaps } from "./paseo-product-gap.js";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
@@ -310,7 +309,6 @@ export interface PaseoToolHostDependencies {
     agentId: string,
     input?: import("../owner-memory.js").MemoryMaintenance,
   ) => ReturnType<import("../owner-memory.js").OwnerMemory["organize"]>;
-  resolveMemorySynthesis?: (agentId: string, input: Decision) => Promise<{ saved: boolean }>;
   projectRetrospectives?: () => ProjectRetrospectives;
   agentCallerBound?: boolean;
   delegatedOperationControl?: OwnerDelegatedOperationControl<() => boolean, string>;
@@ -7162,7 +7160,7 @@ function createToolCatalog(
       {
         title: "Organize this conversation's memory",
         description:
-          "Active lead or coordinator, current notebook only. inspect reports gaps by time and provider, 12 per page (offset starts at 0). retry with gapId replays one gap on the original provider; never switch providers or retry in a loop. inspect is read-only and reports diagnostics; include an exact automatic note key to compare current and previous values as untrusted data. repair rescans eligible history and refreshes links, preserving manual notes and deletion boundaries. Counts are not proof that a missing fact was recovered. Only on explicit user request, restore pins the previous automatic value as a manual note and clears automatic history for that key. Inspect first and pass its key and revision. Empty input runs incremental organization. Never poll.",
+          "Active lead or coordinator, current notebook only. When asked to tidy this session’s memory (기억 한번 정리해줘), run repair once and report what changed and remaining gaps. Do not restore or retry without a specific request. inspect reports gaps by time and provider, 12 per page (offset starts at 0). retry with gapId replays one gap on the original provider; never switch providers or retry in a loop. inspect is read-only and reports diagnostics; include an exact automatic note key to compare current and previous values as untrusted data. repair rescans eligible history and refreshes links, preserving manual notes and deletion boundaries. Counts are not proof that a missing fact was recovered. Only on explicit user request, restore pins the previous automatic value as a manual note and clears automatic history for that key. Inspect first and pass its key and revision. Empty input runs incremental organization. Both repair and incremental organization can synthesize one eligible evidence pair on this provider. Check synthesized and gapCount. Never poll.",
         inputSchema: z
           .object({
             action: z.enum(["inspect", "repair", "restore", "retry"]).optional(),
@@ -7206,6 +7204,7 @@ function createToolCatalog(
           examined: z.number().optional(),
           ruleCandidates: z.number().optional(),
           ruleSaved: z.number().optional(),
+          synthesized: z.boolean().optional(),
           experiences: z.number().optional(),
           conflicts: z.number().optional(),
           restorable: z.boolean().optional(),
@@ -7236,25 +7235,6 @@ function createToolCatalog(
           structuredContent: ensureValidJson(result),
         };
       },
-    );
-  }
-  builtinNames.add("consolidate_own_memory");
-  const resolveSynthesis = options.resolveMemorySynthesis;
-  if (scope === "agent" && access.bound && callerAgentId && resolveSynthesis) {
-    registerTool(
-      "consolidate_own_memory",
-      {
-        title: "Consolidate related conversation evidence",
-        description:
-          "Only for a private weekly coordinator review with a current ticket. Ordinary memory is automatic. Use the ticket instructions for trial, confirmation or withdrawal. Cite unique provided source indices. No arbitrary notes, permissions or credentials. Skip on conflict or ambiguity. saved:false is a normal background decision. Continue the user task without reporting a tool failure or retrying.",
-        inputSchema: synthesisInput,
-      },
-      async (input) => ({
-        content: [],
-        structuredContent: ensureValidJson(
-          await synthesisToolResult(() => resolveSynthesis(callerAgentId, input)),
-        ),
-      }),
     );
   }
   const retrospectiveTools = [

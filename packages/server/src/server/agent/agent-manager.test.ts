@@ -22566,14 +22566,17 @@ test.each(["codex", "opencode"] as const)(
     });
     try {
       const agent = await manager.createAgent({ provider, cwd }, undefined, {});
+      const { paseoCompactionCeiling } = await import("./context-compaction-policy.js");
+      const limit = paseoCompactionCeiling(1000000, undefined, provider)!;
       let n = 0;
       for (const [used, count] of [
-        [800000, 1],
-        [803000, 1],
-        [812000, 1],
-        [850000, 2],
+        [limit - 1, 0],
+        [limit, 1],
+        [limit + 3000, 1],
+        [limit + 12000, 1],
+        [limit + 50000, 2],
         [105000, 2],
-        [801000, 3],
+        [limit + 1000, 3],
       ] as const) {
         const turnId = "active-turn-" + ++n;
         const run = drainAsyncGenerator(manager.streamAgent(agent.id, "Continue"));
@@ -22591,7 +22594,7 @@ test.each(["codex", "opencode"] as const)(
         await run;
         await new Promise<void>((resolve) => setImmediate(resolve));
         await vi.waitFor(() => expect(compact).toHaveBeenCalledTimes(count));
-        if (provider === "codex")
+        if (provider === "codex" && count > 0)
           expect(compact).toHaveBeenCalledWith(
             expect.objectContaining({ compactionTrigger: "auto" }),
           );
@@ -22603,13 +22606,13 @@ test.each(["codex", "opencode"] as const)(
   },
 );
 const automaticCompactionCases = [
-  [1_000_000, 759_999, true, "turn_completed", 0],
-  [1_000_000, 760_000, true, "turn_completed", 1],
-  [475_000, 360_999, true, "turn_completed", 0],
-  [300_000, 227_999, true, "turn_completed", 0],
-  [256_000, 194_559, true, "turn_completed", 0],
-  [1_000_000, 780_000, false, "turn_completed", 0],
-  [1_000_000, 780_000, true, "turn_canceled", 0],
+  [1_000_000, 854_999, true, "turn_completed", 0],
+  [1_000_000, 855_000, true, "turn_completed", 1],
+  [475_000, 406_124, true, "turn_completed", 0],
+  [300_000, 256_499, true, "turn_completed", 0],
+  [256_000, 218_879, true, "turn_completed", 0],
+  [1_000_000, 880_000, false, "turn_completed", 0],
+  [1_000_000, 880_000, true, "turn_canceled", 0],
 ] as const;
 
 test.each(

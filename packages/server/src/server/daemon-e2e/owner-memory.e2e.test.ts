@@ -292,10 +292,15 @@ test("proactive follow-up comes from a normal owner chat, not an extra lead turn
 
 test("coordinator preferences accumulate before compaction and ignore failed compactions", async () => {
   let turns = 0;
+  let handoffs = 0;
   const server = await createTestPaseoDaemon({
     agentClients: createTestAgentClients({
       onStartTurn: (prompt, config) => {
         if (config.internal && String(prompt).includes("MemoryObservation")) return;
+        if (config.internal && String(prompt).includes("MemoryHandoff")) {
+          handoffs++;
+          return;
+        }
         turns++;
       },
     }),
@@ -397,6 +402,8 @@ test("coordinator preferences accumulate before compaction and ignore failed com
       review.mockRestore();
     }
     expect(turns).toBe(4);
+    expect(handoffs).toBeGreaterThan(0);
+    expect(handoffs).toBeLessThanOrEqual(2);
   } finally {
     await guest.close();
     await owner.close();

@@ -1,6 +1,6 @@
 // Keep policy separate from the model's actual context capacity and usage telemetry.
-export const PASEO_CHECKPOINT_PERCENT = 75;
-export const PASEO_COMPACTION_CEILING = 80;
+export const PASEO_CHECKPOINT_PERCENT = 85;
+export const PASEO_COMPACTION_CEILING = 90;
 export const CUSTOM_COMPACTION_KEY = "neko.explicitCompactionThreshold";
 
 export const COMPACTION_KEY = "neko.compactionThreshold";

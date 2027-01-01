@@ -333,12 +333,6 @@ export const BUILTIN_TOOL_METADATA = {
     scope: "agent",
     permission: "workspace.write",
   },
-  consolidate_own_memory: {
-    ownerLinkedApproval: "caller_bound",
-    group: "orchestration",
-    scope: "agent",
-    permission: "workspace.write",
-  },
   restart_mcp: {
     ownerLinkedApproval: "caller_bound",
     group: "orchestration",

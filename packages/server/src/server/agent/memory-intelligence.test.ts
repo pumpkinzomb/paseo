@@ -1,5 +1,6 @@
-import { memoryGenerator } from "./memory-provider.js";
-import { memoryTokens, memoryTokenBudget } from "./memory-budget.js";
+import { AutomaticHandoff } from "./automatic-handoff.js";
+import { generateHandoff, memoryGenerator } from "./memory-provider.js";
+import { HANDOFF_TURN_TOKENS, memoryTokens, memoryTokenBudget } from "./memory-budget.js";
 import { timelineSchema } from "./timeline/index.js";
 import { credentialLabel, containsCredential } from "./memory-facts.js";
 import {
@@ -1859,6 +1860,56 @@ test("memory inspection is read-only and restore pins only an exact current infe
   ).toEqual({ status: "unavailable" });
 });
 
+test("repair synthesizes historical evidence into the map and following turn", async () => {
+  const { memory, db, accept, restart } = await fixture({
+    ...pairModel(),
+    embed: async (texts: string[]) =>
+      texts.map(() => {
+        const vector = new Float32Array(384);
+        vector[0] = 1;
+        return vector;
+      }),
+  });
+  await memory.apply({ kind: "save", key: "자막 검수", text: "자막의 가독성을 확인한다." }, accept);
+  seedHistory(db, "a", 1, decisionPair);
+  const observation = "영상 편집에서는 빠른 장면 전환을 선호한다";
+  const run = vi.fn(async () => ({
+    action: "create" as const,
+    key: "영상 편집",
+    observation,
+    sources: [0, 1],
+  }));
+  const generate = Object.assign(run, { provider: "codex" });
+  const result = await memory.organize("a", ["a"], accept, { action: "repair" }, generate);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(result).toMatchObject({
+    status: "organized",
+    synthesized: true,
+    gapCount: 0,
+    notes: 2,
+    semantic: true,
+    suggested: 1,
+  });
+  const data = await restart().recall("영상 편집");
+  const { withOwnerMemory } = await import("./owner-memory.js");
+  expect(withOwnerMemory("영상 편집", data.snapshot, "영상 편집")).toContain(observation);
+});
+
+test("failed historical synthesis leaves a recoverable gap instead of a guessed note", async () => {
+  const { memory, db, accept, restart } = await fixture(pairModel());
+  seedHistory(db, "a", 1, decisionPair);
+  const generate = Object.assign(async () => undefined, { provider: "claude" });
+  expect(await memory.organize("a", ["a"], accept, {}, generate)).toMatchObject({
+    status: "organized",
+    synthesized: false,
+    gapCount: 1,
+    notes: 0,
+  });
+  expect((await restart().context(["a"])).gaps).toMatchObject([
+    { provider: "claude", reason: "empty" },
+  ]);
+});
+
 test("repair revisits only this room's eligible evidence and never replays removed notes", async () => {
   const { memory, db, accept } = await fixture();
   seedHistory(db, "a", 1, ["나는 깔끔한 UI를 선호해", "나는 깔끔한 UI를 선호해"]);
@@ -2033,3 +2084,235 @@ test.each(["failed", "empty", "skip"])(
     expect((await store.read()).entries).toHaveLength(1);
   },
 );
+
+test("automatic handoff coalesces pressure and native compaction events and survives reopening", async () => {
+  const { memory, accept, db, restart } = await fixture();
+  seedHistory(db, "a", 1, decisionPair);
+  seedHistory(db, "other", 2, ["다른 방의 내용은 여기서 제외한다"]);
+  const handoff = new AutomaticHandoff();
+  const session = {};
+  const note = {
+    progress: "영상 편집의 전환 스타일을 논의했다",
+    nextStep: "장면 전환 속도를 검토한다",
+  };
+  const manager = {
+    getAgent: () => ({ provider: "codex", cwd: "/project", config: {} }),
+    createAgent: vi.fn(async () => ({ id: "helper" })),
+    runAgent: vi.fn(async (_id: string, _prompt: string) => ({ finalText: JSON.stringify(note) })),
+    closeAgent: vi.fn(async () => {}),
+    deleteAgentState: vi.fn(async () => {}),
+  };
+  const generate = (data: string) =>
+    generateHandoff(
+      manager as unknown as Parameters<typeof generateHandoff>[0],
+      { listModels: vi.fn(async () => [{ provider: "codex", id: "gpt-5-mini", label: "mini" }]) },
+      "a",
+      data,
+      accept,
+    );
+  const save = vi.fn(async (_note: import("./lead-context.js").LeadContextCheckpoint) => {});
+  const run = (pressure: boolean) =>
+    handoff.run(session, pressure, memory, "a", "session-a", undefined, accept, generate, save);
+  await Promise.all([run(true), run(false)]);
+  await run(false);
+  expect(manager.runAgent).toHaveBeenCalledTimes(1);
+  expect(manager.runAgent.mock.calls[0]?.[1]).toContain(decisionPair[0]);
+  expect(manager.runAgent.mock.calls[0]?.[1]).not.toContain("다른 방");
+  expect(save).toHaveBeenCalledTimes(1);
+  const store = restart();
+  const work = await store.recallWork(
+    {
+      agentId: "a",
+      ids: ["a"],
+      query: "계속",
+      pressure: false,
+      sessionId: "session-a",
+      checkpoint: save.mock.calls[0]?.[0],
+    },
+    await store.read(),
+  );
+  expect(work?.saved).toMatchObject(note);
+});
+
+test.each(["disabled", "switched"])(
+  "automatic handoff discards stale results when %s",
+  async (reason) => {
+    const { memory, db, accept } = await fixture();
+    seedHistory(db, "a", 1, decisionPair);
+    const save = vi.fn(async () => {});
+    let active = true;
+    await new AutomaticHandoff().run(
+      {},
+      false,
+      memory,
+      "a",
+      "session-a",
+      undefined,
+      () => active,
+      async () => {
+        if (reason === "disabled") await memory.apply({ kind: "toggle", enabled: false }, accept);
+        else active = false;
+        return { progress: "obsolete", nextStep: "obsolete" };
+      },
+      save,
+    );
+    expect(save).not.toHaveBeenCalled();
+  },
+);
+
+function seedExchange(
+  db: ReturnType<typeof openDaemonDatabase>,
+  seq: number,
+  request: string,
+  reply: string,
+) {
+  seedHistory(db, "a", 1, [request], seq);
+  db.write((sql) => {
+    const turn = "turn-" + seq;
+    sql.run("UPDATE timeline_rows SET turn_id=? WHERE scope_id=1 AND seq_start=?", turn, seq);
+    sql.run(
+      "INSERT INTO timeline_rows(scope_id,seq_start,seq_end,span_start,identity_live,turn_trigger,item_type,turn_id,row) VALUES(1,?,?,1,0,0,'assistant_message',?,?)",
+      seq + 1,
+      seq + 1,
+      turn,
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        item: { type: "assistant_message", text: reply },
+      }),
+    );
+  });
+}
+
+test("short turns carry their own replies, while search expands only the actual task", async () => {
+  const { db, memory } = await fixture();
+  seedExchange(db, 1, "먼저 업데이트를 준비해줘", "업데이트 준비 중");
+  seedExchange(db, 3, "계속", "업데이트와 검증 완료");
+  const turn = await memory.recallTurn({
+    agentId: "a",
+    ids: ["a"],
+    pressure: false,
+    query: "계속",
+  });
+  expect(turn?.query).toBe("계속\n먼저 업데이트를 준비해줘");
+  expect(turn?.work).toMatchObject({ latestRequest: "계속", result: "업데이트와 검증 완료" });
+  seedExchange(db, 5, "그걸로 해", "배포를 준비할게");
+  seedExchange(db, 7, "하지 마", "배포 보류");
+  seedExchange(db, 9, "취소해", "배포 취소 완료");
+  seedExchange(db, 11, "password: abcdefgh", "excluded reply");
+  seedHistory(db, "other", 2, ["unrelated"]);
+  expect((await memory.readHandoff("a", "s"))?.turns).toEqual([
+    { request: "먼저 업데이트를 준비해줘", reply: "업데이트 준비 중" },
+    { request: "계속", reply: "업데이트와 검증 완료" },
+    { request: "그걸로 해", reply: "배포를 준비할게" },
+    { request: "하지 마", reply: "배포 보류" },
+    { request: "취소해", reply: "배포 취소 완료" },
+  ]);
+  seedHistory(db, "a", 1, ["중단해"], 13);
+  const next = await memory.recallTurn({
+    agentId: "a",
+    ids: ["a"],
+    pressure: true,
+    query: "다음은?",
+  });
+  expect(next?.work?.latestRequest).toBe("중단해");
+  expect(next?.work?.result).toBeUndefined();
+  expect((await memory.read()).entries).toHaveLength(0);
+});
+
+test("a newer compaction wins over in-flight generation and actually persists across reopen", async () => {
+  const { db, memory, home, restart } = await fixture();
+  const { AgentStorage, parseStoredAgentRecord } = await import("./agent-storage.js");
+  const open = () => new AgentStorage(join(home, "agents"), createTestLogger());
+  const registry = open();
+  const now = new Date().toISOString();
+  await registry.upsert(
+    parseStoredAgentRecord({
+      id: "a",
+      provider: "codex",
+      cwd: home,
+      createdAt: now,
+      updatedAt: now,
+      labels: { "paseo.role": "assistant" },
+      persistence: { provider: "codex", sessionId: "s" },
+    }),
+  );
+  const runner = new AutomaticHandoff();
+  const session = {};
+  const start = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  seedExchange(db, 1, "준비해", "준비 중");
+  const generate = vi.fn(async (data: string) => {
+    if (!data.includes("취소해")) {
+      start.resolve();
+      await release.promise;
+      return { progress: "준비 중", nextStep: "배포" };
+    }
+    return { progress: "배포가 취소되었다", nextStep: "다음 요청 대기" };
+  });
+  const run = (pressure: boolean) =>
+    runner.run(
+      session,
+      pressure,
+      memory,
+      "a",
+      "s",
+      undefined,
+      () => true,
+      generate,
+      (note) => registry.saveLeadContextCheckpoint("a", note, () => {}, null),
+    );
+  const first = run(true);
+  await start.promise;
+  seedExchange(db, 3, "취소해", "배포 취소 완료");
+  const loading = run(false),
+    completed = run(false);
+  release.resolve();
+  await Promise.all([first, loading, completed]);
+  expect(generate).toHaveBeenCalledTimes(2);
+  const checkpoint = (await open().get("a"))?.leadContextCheckpoint;
+  expect(checkpoint?.progress).toBe("배포가 취소되었다");
+  const reopened = restart();
+  const turn = await reopened.recallTurn({
+    agentId: "a",
+    ids: ["a"],
+    pressure: false,
+    query: "계속",
+    checkpoint,
+    sessionId: "s",
+  });
+  expect(turn?.work?.saved?.progress).toBe("배포가 취소되었다");
+});
+
+test("handoff evidence stays within its token budget and retains the newest correction", async () => {
+  const { db, memory } = await fixture();
+  seedHistory(db, "a", 1, [...Array(12).fill("산책 일정과 식사 계획 ".repeat(210)), "취소"]);
+  const data = await memory.readHandoff("a", "s");
+  expect(data?.turns.at(-1)?.request).toBe("취소");
+  expect(memoryTokens(JSON.stringify(data?.turns))).toBeLessThanOrEqual(HANDOFF_TURN_TOKENS);
+});
+
+test("duplicate compaction events do not repeat a failed handoff for identical input", async () => {
+  const { db, memory } = await fixture();
+  seedExchange(db, 1, "먼저 업데이트를 준비해줘", "업데이트 준비 중");
+  const runner = new AutomaticHandoff(),
+    session = {};
+  const generate = vi.fn(async () => undefined);
+  const run = () =>
+    runner.run(
+      session,
+      false,
+      memory,
+      "a",
+      "s",
+      undefined,
+      () => true,
+      generate,
+      async () => {},
+    );
+  await expect(run()).rejects.toThrow("No usable handoff");
+  await run();
+  expect(generate).toHaveBeenCalledTimes(1);
+  seedExchange(db, 3, "취소해", "배포 취소 완료");
+  await expect(run()).rejects.toThrow("No usable handoff");
+  expect(generate).toHaveBeenCalledTimes(2);
+});

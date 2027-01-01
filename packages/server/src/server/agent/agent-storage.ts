@@ -898,6 +898,7 @@ export class AgentStorage {
     agentId: string,
     input: LeadContextCheckpoint,
     assertCurrent: () => void,
+    expectedSavedAt?: string | null,
   ): Promise<void> {
     await this.load();
     const checkpoint = LeadContextCheckpointSchema.parse(input);
@@ -905,6 +906,12 @@ export class AgentStorage {
       assertCurrent();
       if (!record || record.internal || record.owner || record.background || record.archivedAt)
         throw new Error("Conversation is not available.");
+      if (
+        expectedSavedAt !== undefined &&
+        ((record.leadContextCheckpoint?.savedAt ?? null) !== expectedSavedAt ||
+          record.persistence?.sessionId !== checkpoint.sessionId)
+      )
+        throw Error("Handoff superseded");
       return { ...record, leadContextCheckpoint: checkpoint };
     });
     if (this.cache.get(agentId)?.leadContextCheckpoint?.savedAt !== checkpoint.savedAt)

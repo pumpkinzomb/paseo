@@ -2,6 +2,9 @@ import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
 
 import type { SessionRole } from "./session-role.js";
 
+// Working handoff evidence only. Durable notes have a separate recall budget.
+export const HANDOFF_TURN_TOKENS = 4096;
+
 const policy = {
   worker: { weight: 1, maximum: 8000 },
   lead: { weight: 2, maximum: 16000 },

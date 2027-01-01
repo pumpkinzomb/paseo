@@ -447,7 +447,6 @@ const BUILTIN_APPROVAL_MATRIX = {
     "desktop_window",
     "external_agent",
     "organize_own_memory",
-    "consolidate_own_memory",
     "report_paseo_product_gap",
     "request_project_lead_link",
     "respond_to_permission",
