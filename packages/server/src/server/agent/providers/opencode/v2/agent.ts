@@ -115,11 +115,17 @@ export class OpenCodeV2AgentClient implements AgentClient {
         activity("agent.list", () => connection.client.agent.list({ location }, request)),
         activity("provider.list", () => connection.client.provider.list({ location }, request)),
       ]);
-      if (!providers.data.length)
+      const connected = new Set(
+        providers.data.filter((p) => p.activation !== "disabled").map((p) => p.id),
+      );
+      if (!connected.size)
         throw new Error(
           "OpenCode has no connected providers. Authenticate using opencode auth login.",
         );
-      return { models: modelsFromV2(models.data), modes: modesFromV2(agents.data) };
+      return {
+        models: modelsFromV2(models.data.filter((m) => connected.has(m.providerID))),
+        modes: modesFromV2(agents.data),
+      };
     } finally {
       await connection.release();
     }

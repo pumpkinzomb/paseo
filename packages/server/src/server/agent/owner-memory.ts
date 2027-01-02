@@ -1,3 +1,4 @@
+import { beginHistory, progressOf, reviewBatch } from "./memory-backfill.js";
 import { inferAutomaticOwnerPreferences } from "./memory-preferences.js";
 import { scanHistory, resumeRecovery } from "./memory-history-scan.js";
 export { inferAutomaticOwnerPreferences };
@@ -73,7 +74,7 @@ interface CaptureSource {
 }
 
 const EVIDENCE_TTL_MS = 14 * 24 * 60 * 60_000;
-const SAME_SESSION_GAP_MS = 20 * 60_000;
+
 const DAILY_REVIEW_GAP_MS = 24 * 60 * 60_000;
 export function isPersonalMemoryLead(
   home: string,
@@ -96,6 +97,23 @@ export function isPersonalMemoryLead(
   // A Git-external home sits beside the checkout containing this daemon's home.
   const path = relative(dirname(dirname(dirname(directory))), resolve(home));
   return path === "" || (path !== ".." && !path.startsWith(".." + sep));
+}
+
+// Never persist provider error text, which can contain private dialogue.
+function failureKind(error: unknown) {
+  if (!(error instanceof Error)) return "unknown";
+  if (
+    error.name === "AbortError" ||
+    /cancel|abort|denied|forbidden|refus|policy|unauthoriz|permission|\b(?:401|403)\b/i.test(
+      error.message,
+    )
+  )
+    return "rejected";
+  if (/ETIMEDOUT|timed? ?out/i.test(error.message)) return "timeout";
+  if (/\b429\b|rate.?limit/i.test(error.message)) return "rate_limit";
+  if (/\b(?:502|503|504|ECONNRESET|ECONNREFUSED)\b|fetch failed/i.test(error.message))
+    return "transport";
+  return "unknown";
 }
 
 export class OwnerMemory {
@@ -216,6 +234,7 @@ export class OwnerMemory {
         id: g.id,
         provider: g.provider,
         reason: g.reason,
+        failureKind: g.failureKind,
         from: new Date(g.refs[0]!.at).toISOString(),
         to: new Date(g.refs.at(-1)!.at).toISOString(),
       })),
@@ -226,6 +245,7 @@ export class OwnerMemory {
     provider: string,
     reason: "pending" | "failed" | "empty" | "invalid" | undefined,
     active: () => boolean,
+    kind?: ReturnType<typeof failureKind>,
   ) {
     await this.candidates.run(async (state) => {
       if (!active() || this.closed) return;
@@ -239,7 +259,8 @@ export class OwnerMemory {
         return;
       state.outstanding = state.outstanding?.filter((w) => w.id !== work.id);
       state.gaps = (state.gaps ?? []).filter((g) => g.id !== work.id);
-      if (reason) state.gaps.push({ ...work, provider, reason });
+      if (reason) state.gaps.push({ ...work, provider, reason, failureKind: kind });
+      if (reason === "pending") state.lastOffer = this.now();
       await this.candidates.save(state);
     });
   }
@@ -253,6 +274,7 @@ export class OwnerMemory {
     const valid = () => active() && !this.closed && this.engine.owns(agentId, request.ticket);
     await this.markGap(work, generate.provider, "pending", active);
     let reason: "failed" | "empty" | "invalid" | undefined = "failed";
+    let kind: ReturnType<typeof failureKind> | undefined;
     try {
       const output = await generate(request, valid);
       if (!valid()) return "unavailable" as const;
@@ -265,10 +287,11 @@ export class OwnerMemory {
       return result.saved ? ("saved" as const) : ("skipped" as const);
     } catch (error) {
       if (error instanceof SynthesisSkipped) reason = "invalid";
+      else kind = failureKind(error);
       return "pending" as const;
     } finally {
       this.engine.release(request.ticket);
-      await this.markGap(work, generate.provider, reason, active);
+      await this.markGap(work, generate.provider, reason, active, kind);
     }
   }
   private async retryGap(
@@ -300,9 +323,41 @@ export class OwnerMemory {
       valid,
     );
     if (!request) return unavailable;
-    const status = await this.generateNote(agentId, request, work, valid, generate);
+    const retry = { ...work, issued: this.now(), attempts: Math.min(3, work.attempts + 1) };
+    const status = await this.generateNote(agentId, request, retry, valid, generate);
     if (status === "saved") await this.refreshNetwork(active);
     return { status };
+  }
+  private async retryTransientGap(
+    agentId: string,
+    ids: string[],
+    active: () => boolean,
+    generate: import("./memory-provider.js").BoundGenerator,
+  ) {
+    const now = this.now();
+    const snapshot = await this.currentSnapshot();
+    const state = this.candidates.current;
+    if (
+      !state ||
+      !snapshot.enabled ||
+      !active() ||
+      this.closed ||
+      now - (state.lastOffer ?? 0) < 300000
+    )
+      return false;
+    const gap = state.gaps?.find(
+      (g) =>
+        g.provider === generate.provider &&
+        g.reason === "failed" &&
+        (g.failureKind === "timeout" ||
+          g.failureKind === "transport" ||
+          g.failureKind === "rate_limit") &&
+        this.pendingWork(g, snapshot) &&
+        g.refs.every((r) => ids.includes(r.agentId)) &&
+        now - g.issued >= (g.attempts === 1 ? 300000 : 1800000),
+    );
+    if (!gap) return false;
+    return (await this.retryGap(agentId, ids, active, gap.id, generate)).status === "saved";
   }
   async consolidateLocally(
     agentId: string,
@@ -311,8 +366,13 @@ export class OwnerMemory {
     generate?: import("./memory-provider.js").BoundGenerator,
   ) {
     if (!active() || this.closed) return false;
+    if (
+      generate?.reviewHistory &&
+      progressOf(this.candidates.current?.backfill)?.phase === "pending"
+    )
+      return this.repairBatch(ids, active, generate, false);
     const request = await this.prepareSynthesis(agentId, await this.read(), active, ids, 15000);
-    if (!request) return false;
+    if (!request) return generate ? this.retryTransientGap(agentId, ids, active, generate) : false;
     const work = this.engine.checkpoint(request.ticket);
     if (generate && work)
       return (await this.generateNote(agentId, request, work, active, generate)) === "saved";
@@ -419,13 +479,16 @@ export class OwnerMemory {
     const { key, text, prior, revision, active, inference } = validated;
     if (prior) {
       const old = this.catalog?.inference(prior);
-      if (!old || prior.source.kind !== "conversation" || prior.text === text)
-        return { saved: false };
+      if (!old || prior.source.kind !== "conversation") return { saved: false };
       const fresh = inference.evidence.filter(
-        (e) => !old.evidence.some((x) => x.messageId === e.messageId),
+        (e) => !old.evidence.some((x) => x.agentId === e.agentId && x.messageId === e.messageId),
       );
       if (!fresh.length) return { saved: false };
-      inference.evidence = [...old.evidence, ...fresh].slice(-12);
+      Object.assign(inference, support([...old.evidence, ...fresh]));
+      if (prior.text === text) {
+        if (active()) this.catalog?.rememberInference(prior, inference);
+        return { saved: false };
+      }
     }
     const latest = inference.evidence.at(-1)!;
     const result = await this.apply(
@@ -540,6 +603,7 @@ export class OwnerMemory {
       return { status: "unavailable" as const };
     return {
       status: "inspected" as const,
+      ...this.historyReport(),
       revision: initial.revision,
       legacy: initial.entries.filter(isLegacyMemoryTopic).length,
       examined: recovery?.examined ?? 0,
@@ -619,6 +683,105 @@ export class OwnerMemory {
     }
     return this.finishMaintenance(agentId, ids, allowed, action, generate);
   }
+  private repairingHistory = false;
+  async repairBatch(
+    ids: string[],
+    active: () => boolean,
+    generate: import("./memory-provider.js").BoundGenerator,
+    start: boolean,
+  ) {
+    const catalog = this.catalog,
+      review = generate.reviewHistory;
+    if (this.repairingHistory || !catalog || !review || !active() || this.closed) return false;
+    this.repairingHistory = true;
+    try {
+      const initial = await this.currentSnapshot();
+      if (!initial.enabled) return false;
+      const after = await this.recoveryBoundary(initial);
+      const current = () => !this.closed && active();
+      const job = await this.candidates.run(async (state) => {
+        if (!current()) return;
+        const prior = state.backfill;
+        if (!start) return prior?.after === after && !prior.paused ? prior : undefined;
+        const next = beginHistory(catalog, ids, generate.provider, after);
+        if (
+          prior?.after === after &&
+          prior.provider !== generate.provider &&
+          progressOf(prior)?.remaining
+        ) {
+          prior.paused = "provider_mismatch";
+          await this.candidates.save(state);
+          return;
+        }
+        if (prior?.after === after && prior.policyVersion === next.policyVersion) {
+          for (const scope of next.scopes) {
+            const old = prior.scopes.find(
+              (c) => c.agent === scope.agent && c.epoch === scope.epoch,
+            );
+            if (old && catalog.recoveryPrefixCount(scope.agent, old.seq) === old.done) {
+              scope.seq = old.seq;
+              scope.done = old.done;
+            }
+          }
+        }
+        state.backfill = next;
+        await this.candidates.save(state);
+        return structuredClone(next);
+      });
+      if (!job || !current() || !progressOf(job)?.remaining) return false;
+      const count = job.created + job.merged;
+      try {
+        await reviewBatch(job, {
+          catalog,
+          ids,
+          active: current,
+          provider: generate.provider,
+          review,
+          read: () => this.currentSnapshot(),
+          save: async (snapshot, note, inference, valid) => {
+            const { agentId, messageId } = inference.evidence.at(-1)!;
+            const result = await this.apply(
+              { kind: "save", key: note.key, text: note.text, revision: snapshot.revision },
+              valid,
+              { agentId, messageId },
+              true,
+              inference,
+              true,
+            );
+            return result.revision > snapshot.revision;
+          },
+        });
+      } catch {
+        job.paused = "failed";
+      }
+      await this.candidates.run(async (state) => {
+        const latest = await this.currentSnapshot();
+        if (
+          !current() ||
+          !latest.enabled ||
+          !state.backfill ||
+          after !== (await this.recoveryBoundary(latest))
+        )
+          return;
+        state.backfill = job;
+        await this.candidates.save(state);
+      });
+      return job.created + job.merged > count;
+    } finally {
+      this.repairingHistory = false;
+    }
+  }
+  private historyReport() {
+    const history = this.historyProgress();
+    return {
+      history,
+      historyStatus: history?.phase ?? "not_started",
+      historyRemaining: history?.remaining,
+    };
+  }
+  historyProgress() {
+    return progressOf(this.candidates.current?.backfill);
+  }
   private async finishMaintenance(
     agentId: string,
     ids: string[],
@@ -628,19 +791,25 @@ export class OwnerMemory {
   ) {
     await this.recoverHistory(ids, allowed);
     await this.consolidateCandidates("conversation", allowed, agentId);
-    const synthesized = await this.consolidateLocally(agentId, allowed, ids, generate);
+    const synthesized =
+      action === "repair" && generate?.reviewHistory
+        ? await this.repairBatch(ids, allowed, generate, true)
+        : await this.consolidateLocally(agentId, allowed, ids, generate);
     await this.refreshNetwork(allowed);
     const snapshot = await this.currentSnapshot();
     if (!allowed() || !snapshot.enabled) return { status: "unavailable" as const };
     return {
       status: "organized" as const,
       synthesized,
+      ...this.historyReport(),
       gapCount: this.gapSummary(ids, await this.recoveryBoundary(snapshot)).gapCount,
       revision: snapshot.revision,
       ...(action === "repair"
         ? {
             examined: this.candidates.current?.recovery?.examined ?? 0,
             ruleSaved: this.candidates.current?.recovery?.saved ?? 0,
+            ruleCandidates: this.candidates.current?.recovery?.eligible ?? 0,
+            experiences: this.candidates.current?.recovery?.episodes?.length ?? 0,
           }
         : {}),
       semantic: this.mapIndex.has(snapshot.revision),
@@ -710,14 +879,8 @@ export class OwnerMemory {
     catalog: LocalMemoryCatalog,
     current: () => boolean,
   ) {
-    const existing = new Set(snapshot.entries.map((note) => note.key.toLowerCase()));
     for (const group of progress.groups) {
-      if (
-        existing.has(group.key.toLowerCase()) ||
-        group.conflict ||
-        group.refs.length < 2 ||
-        !group.refs.every((r) => ids.includes(r.agentId))
-      )
+      if (group.conflict || !group.refs.length || !group.refs.every((r) => ids.includes(r.agentId)))
         continue;
       const latest = await this.read();
       if (
@@ -726,14 +889,24 @@ export class OwnerMemory {
         (latest.recoveryAfter !== snapshot.recoveryAfter && latest.recoveryAfter !== progress.after)
       )
         return false;
-      if (latest.entries.some((n) => n.key.toLowerCase() === group.key.toLowerCase())) continue;
+      const prior = latest.entries.find((n) => n.key.toLowerCase() === group.key.toLowerCase());
+      if (prior && prior.source.kind !== "conversation") continue;
       const signals = verifiedSignals(
         group,
         catalog.admittedExcerpts(group.refs),
         inferAutomaticOwnerPreferences,
       );
-      if (signals.length < 2) continue;
+      if (!signals.length) continue;
       const last = signals.at(-1)!;
+      if (prior) {
+        const old = catalog.inference(prior);
+        if (old && prior.text === last.text && current()) {
+          const merged = support([...old.evidence, ...signals]);
+          if (JSON.stringify(merged) !== JSON.stringify(old))
+            catalog.rememberInference(prior, merged);
+        }
+        continue;
+      }
       const result = await this.apply(
         { kind: "save", key: group.key, text: last.text, revision: latest.revision },
         current,
@@ -964,6 +1137,10 @@ export class OwnerMemory {
     return info?.isFile() && Number.isFinite(info.mtimeMs) ? info.mtime.toISOString() : undefined;
   }
 
+  excludeNonOwner(agent: string, message: string) {
+    this.catalog?.excludeNonOwner(agent, message);
+  }
+
   async captureFromConversation(
     message: string,
     authorize: () => boolean,
@@ -1025,6 +1202,7 @@ export class OwnerMemory {
       if (!accept()) return;
       this.engine.clear();
       this.patternIndex.clear();
+      state.backfill = undefined;
       state.reviewedSources = undefined;
       state.outstanding = undefined;
       const current = await this.currentSnapshot();
@@ -1121,7 +1299,8 @@ export class OwnerMemory {
     const last = items.at(-1)!;
     const text = synthesize(items, prior);
     if (!text) return "wait";
-    const inference = support(items);
+    let inference = support(items);
+    let additive = false;
     if (prior) {
       const previous = this.catalog?.inference(prior);
       if (!previous) return "unchanged";
@@ -1133,7 +1312,19 @@ export class OwnerMemory {
           this.catalog?.rememberInference(prior, merged);
         return "unchanged";
       }
-      if (!canRevise(prior, inference, previous)) return "wait";
+      // Controlled verification stages add to the existing list without replacing it.
+      if (
+        key === "Coding workflow" &&
+        prior.source.kind === "conversation" &&
+        /^(?:(?:빌드|배포|설치|업데이트) 전에 테스트를 먼저 확인하는 방식을 선호해요|변경을 적용하기 전에 검증을 먼저 하는 편을 선호해요|Prefer verification before |Prefer verifying changes before applying them across )/u.test(
+          prior.text,
+        ) &&
+        items.every((item) => item.variant.startsWith("verify:")) &&
+        text !== last.text
+      ) {
+        inference = support([...previous.evidence, ...items]);
+        additive = true;
+      } else if (!canRevise(prior, inference, previous)) return "wait";
     }
     const result = await this.apply(
       { kind: "save", key, text, revision: before.revision },
@@ -1141,6 +1332,7 @@ export class OwnerMemory {
       { agentId: last.agentId, messageId: last.messageId },
       true,
       inference,
+      additive,
     );
     if (!result.enabled || !active()) return "stop";
     return result.revision > before.revision ? "saved" : "unchanged";
@@ -1272,13 +1464,7 @@ function reviewTooSoon(reason: string, lastReviewAt: number | undefined, now: nu
 }
 function corroborated(items: CandidateState["evidence"], reason: string, agentId?: string) {
   if (reason === "compaction" && !items.some((item) => item.agentId === agentId)) return false;
-  if (!synthesize(items)) return false;
-  if (reason === "conversation") return new Set(items.map((item) => item.messageId)).size >= 2;
-  const first = items[0]!;
-  return (
-    items.some((item) => item.agentId !== first.agentId) ||
-    (items.length >= 2 && items.at(-1)!.at - first.at >= SAME_SESSION_GAP_MS)
-  );
+  return items.length > 0 && !!synthesize(items);
 }
 
 function validatePreference(input: string, key: string, automatic = false) {

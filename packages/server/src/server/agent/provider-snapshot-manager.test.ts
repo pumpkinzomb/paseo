@@ -4938,3 +4938,32 @@ describe.skipIf(isPlatform("win32"))("Claude catalog freshness", () => {
     expect(await claude.fastModeSessionPatch("claude-opus-5-9")).toEqual({ fast_mode: false });
   });
 });
+
+test("live model checks never reuse a cached model after disconnect", async () => {
+  const model = {
+    provider: "opencode",
+    id: "openrouter/deepseek/deepseek-v4-flash",
+    label: "Flash",
+  };
+  const live = vi.fn(async () => ({ models: [model], modes: [] }));
+  const available = vi.fn(async () => true);
+  const manager = new ProviderSnapshotManager({
+    logger: createTestLogger(),
+    extraClients: {
+      opencode: createExtraClient("opencode", { isAvailable: available, fetchCatalog: live }),
+    },
+  });
+  try {
+    const check = () => manager.hasLiveModel("opencode", model.id, "/tmp/memory");
+    expect(await check()).toBe(true);
+    live.mockResolvedValueOnce({ models: [], modes: [] });
+    expect(await check()).toBe(false);
+    available.mockResolvedValueOnce(false);
+    expect(await check()).toBe(false);
+    live.mockRejectedValueOnce(Error("disconnected"));
+    expect(await check()).toBe(false);
+    expect(await check()).toBe(true);
+  } finally {
+    manager.destroy();
+  }
+});

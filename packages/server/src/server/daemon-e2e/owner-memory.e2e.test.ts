@@ -173,7 +173,9 @@ test("personal memory follows provider changes but never reaches project or uncr
     await owner.waitForFinish(room);
     await send(room, "나는 React 웹 개발자야");
     await owner.waitForFinish(room);
-    await expect.poll(async () => (await loadRoom()).context?.pending, { timeout: 5000 }).toBe(1);
+    await expect
+      .poll(async () => (await loadRoom()).entries.map((e) => e.key), { timeout: 5000 })
+      .toEqual(["style", "Occupation"]);
     await send(room, "저는 React 웹 개발자입니다");
     await owner.waitForFinish(room);
     await expect
@@ -292,13 +294,13 @@ test("proactive follow-up comes from a normal owner chat, not an extra lead turn
 
 test("coordinator preferences accumulate before compaction and ignore failed compactions", async () => {
   let turns = 0;
-  let handoffs = 0;
+  const handoffs: string[] = [];
   const server = await createTestPaseoDaemon({
     agentClients: createTestAgentClients({
       onStartTurn: (prompt, config) => {
         if (config.internal && String(prompt).includes("MemoryObservation")) return;
         if (config.internal && String(prompt).includes("MemoryHandoff")) {
-          handoffs++;
+          handoffs.push(String(prompt));
           return;
         }
         turns++;
@@ -341,9 +343,17 @@ test("coordinator preferences accumulate before compaction and ignore failed com
       await owner.updateAgent(agentId, { labels: { "neko.coordinator": "true" } });
     const id = randomUUID();
     await owner.sendAgentMessage(a, "앞으로 답변은 짧게 해줘", { messageId: id });
-    await expect.poll(evidenceCount, { timeout: 5000 }).toBe(1);
+    await owner.waitForFinish(a);
+    await expect
+      .poll(async () => (await owner.manageOwnerMemory({ kind: "read" })).entries, {
+        timeout: 5000,
+      })
+      .toMatchObject([{ key: "Reply length", source: { agentId: a, messageId: id } }]);
+    // A single preference can be committed before the first poll.
+    // Verify the durable result before compaction, then check idempotency.
+    await expect.poll(evidenceCount, { timeout: 5000 }).toBe(0);
     await finishCompaction(a);
-    expect((await owner.manageOwnerMemory({ kind: "read" })).entries).toEqual([]);
+    expect((await owner.manageOwnerMemory({ kind: "read" })).entries).toHaveLength(1);
     await guest.sendAgentMessage(b, "By default reply in English.", { messageId: randomUUID() });
     const projectDir = join(server.paseoHome, "fixture-project");
     await mkdir(projectDir, { recursive: true });
@@ -355,6 +365,7 @@ test("coordinator preferences accumulate before compaction and ignore failed com
     await owner.sendAgentMessage(b, "짧은 답변이 좋아", { messageId: secondId });
     await expect.poll(evidenceCount, { timeout: 5000 }).toBe(0);
     const memoryFile = join(server.paseoHome, "personal-memory-v1.json");
+    await owner.waitForFinish(b);
     await finishCompaction(b, "loading");
     await finishCompaction(project.id);
     await server.daemon.agentManager.appendTimelineItem(b, {
@@ -384,7 +395,7 @@ test("coordinator preferences accumulate before compaction and ignore failed com
       entries: [
         {
           key: "Reply length",
-          source: { kind: "conversation", agentId: b, messageId: secondId },
+          source: { kind: "conversation", agentId: a, messageId: id },
         },
       ],
     });
@@ -402,8 +413,9 @@ test("coordinator preferences accumulate before compaction and ignore failed com
       review.mockRestore();
     }
     expect(turns).toBe(4);
-    expect(handoffs).toBeGreaterThan(0);
-    expect(handoffs).toBeLessThanOrEqual(2);
+    expect(handoffs.join(" ")).not.toContain("By default reply in English.");
+    expect(handoffs.length).toBeGreaterThan(0);
+    expect(handoffs.length).toBeLessThanOrEqual(2);
   } finally {
     await guest.close();
     await owner.close();
@@ -473,7 +485,7 @@ test("coordinator daily review survives provider handoff and restart without a m
     const memory = () => restored.manageOwnerMemory({ kind: "read" });
     await expect.poll(async () => (await memory()).entries.length, { timeout: 5000 }).toBe(1);
     const [note] = (await memory()).entries;
-    expect(note).toMatchObject({ key: "Reply length", source: { agentId: id } });
+    expect(note).toMatchObject({ key: "Reply length", source: { agentId: first.id } });
     expect(prompts).toHaveLength(before);
     await restored.sendAgentMessage(id, "다음 일 알려줘", { messageId: randomUUID() });
     await restored.waitForFinish(id);
@@ -499,7 +511,7 @@ test(
             ? JSON.stringify({
                 action: "create",
                 key: "영상 편집 검수",
-                sources: [0, 1],
+                sources: [0],
                 observation: preference,
               })
             : undefined,
@@ -528,7 +540,6 @@ test(
       };
       const request = "영상 편집 검수는 원본 해상도를 선호해";
       await send(request);
-      await send("평소 영상 편집 검수는 원본 해상도를 더 선호해");
       await expect
         .poll(
           async () =>
@@ -538,6 +549,7 @@ test(
           { timeout: 10000 },
         )
         .toContain(preference);
+      await send("평소 영상 편집 검수는 원본 해상도를 더 선호해");
       expect(synthesis).toHaveLength(1);
       expect(synthesis[0]).toContain(request);
       expect(synthesis[0]).toContain("MemoryObservation");

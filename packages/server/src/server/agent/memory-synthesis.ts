@@ -13,10 +13,13 @@ export interface Inference {
   evidence: { agentId: string; messageId: string; at: number }[];
 }
 export function support(signals: Inference["evidence"]): Inference {
-  const distinct = new Map(
-    signals.map((item) => [JSON.stringify([item.agentId, item.messageId]), item]),
-  );
+  const distinct = new Map<string, Inference["evidence"][number]>();
+  for (const item of signals) {
+    const id = JSON.stringify([item.agentId, item.messageId]);
+    if (!distinct.has(id)) distinct.set(id, item);
+  }
   const evidence = [...distinct.values()]
+    .sort((a, b) => a.at - b.at)
     .slice(-12)
     .map(({ agentId, messageId, at }) => ({ agentId, messageId, at }));
   const high =

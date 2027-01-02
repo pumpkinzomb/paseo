@@ -256,6 +256,7 @@ function promptEntries(
       Number(linked.has(x.entry.key)) * 150 -
       Number(second.has(x.entry.key)) * 75 +
       Number(x.meta?.strength === "strong") * 3 +
+      Math.min(8, 2 * Math.log2(Math.max(1, x.meta?.evidence ?? 1))) +
       freshness -
       Math.min(x.index, 64)
     );

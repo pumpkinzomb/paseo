@@ -2378,6 +2378,13 @@ const proactiveSnapshot = z
     current: ProactiveSuggestionSchema.nullable(),
   })
   .strict();
+export const MemoryFailureKindSchema = z.enum([
+  "timeout",
+  "transport",
+  "rate_limit",
+  "rejected",
+  "unknown",
+]);
 export const MemoryLookupSchema = z
   .object({
     query: z.string().max(200),
@@ -2480,6 +2487,7 @@ export const OwnerMemorySnapshotSchema = z
             z.object({
               id: z.string(),
               provider: z.string(),
+              failureKind: MemoryFailureKindSchema.optional(),
               reason: z.enum(["failed", "empty", "invalid", "pending"]),
               from: z.string(),
               to: z.string(),

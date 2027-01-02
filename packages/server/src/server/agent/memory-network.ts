@@ -89,6 +89,6 @@ export function networkSummary(notes: Note[], insights: { key: string; related: 
     direct,
     suggested: seen.size - direct,
     isolated: visible.length - connected.size,
-    missing,
+    missingLinks: missing,
   };
 }

@@ -12,13 +12,13 @@ export function recency(at: number, now: number) {
   return Number.isFinite(at) ? 1 / (1 + Math.max(0, now - at) / (30 * 86400000)) : 0;
 }
 
-function ordinal(text: string) {
+export function ordinal(text: string) {
   const match = text.match(/([1-9])\s*번|([첫두세네])\s*번째/u);
   if (!match) return;
   return match[1] ? Number(match[1]) : "첫두세네".indexOf(match[2]) + 1;
 }
 
-function selectedLine(reply: string, choice: number) {
+export function selectedLine(reply: string, choice: number) {
   const lines = reply.split(/\n/u).map((line) => line.trim().replace(/^[-*# ]+/u, ""));
   const options = lines.flatMap((line) => {
     const m = line.match(/^([1-9])(?:번[.:)]?|[.):])\s*(.+)$/u);

@@ -910,6 +910,35 @@ export class ProviderSnapshotManager {
     });
   }
 
+  // A persisted model list can outlive a logout. Probe the runtime without
+  // replacing a running server or republishing its workspace catalogue.
+  async hasLiveModel(provider: AgentProvider, modelId: string, cwd: string): Promise<boolean> {
+    const generation = this.generation;
+    const definition = generation.definitions[provider];
+    if (!definition?.enabled || this.stopped.signal.aborted) return false;
+    const options = { scope: "workspace", cwd, force: false } as const;
+    try {
+      const client = this.ensureClient(provider, definition);
+      const found = await runProviderRefreshWithDeadline({
+        label: definition.label,
+        timeoutMs: Math.min(this.refreshTimeoutMs, 8000),
+        signal: this.stopped.signal,
+        operation: async (context) => {
+          if (!(await client.isAvailable(context.signal, options))) return false;
+          context.signal.throwIfAborted();
+          const live = await client.fetchCatalog(options, context);
+          return live.models.some(
+            (m) =>
+              m.provider === provider && m.id === modelId && !m.legacy && m.isSelectable !== false,
+          );
+        },
+      });
+      return found && generation === this.generation && !this.stopped.signal.aborted;
+    } catch {
+      return false;
+    }
+  }
+
   async listModels(input: ProviderSnapshotProviderOptions): Promise<AgentModelDefinition[]> {
     const entry = await this.getReadyProvider(input);
     return filterSelectableAgentModels(entry.models);

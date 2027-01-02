@@ -114,7 +114,7 @@ test("recognizes a specific durable preference and never persists dialogue, cred
     expect(inferAutomaticOwnerPreferences(message), message).toEqual([]);
 });
 
-test("personal memory keeps a private candidate until corroborated and consolidated", async () => {
+test("personal memory keeps an explicit preference from the first authorized statement", async () => {
   const home = await createTempDir("neko-owner-auto-memory-", { cleanup: "manual" });
   try {
     let now = Date.parse("2026-12-04T10:00:00Z");
@@ -125,15 +125,15 @@ test("personal memory keeps a private candidate until corroborated and consolida
     await memory.captureFromConversation("I prefer concise replies.", () => false, a);
     await memory.captureFromConversation("I prefer concise replies.", auth, a);
     await memory.captureFromConversation("I prefer concise replies.", auth, a);
-    expect(await memory.consolidateCandidates("compaction", auth, "lead1")).toBe(0);
-    expect((await memory.read()).entries).toEqual([]);
+    expect(await memory.consolidateCandidates("compaction", auth, "lead1")).toBe(1);
+    expect((await memory.read()).entries).toHaveLength(1);
     const restored = new OwnerMemory(home, () => now);
     await restored.captureFromConversation("짧은 답변이 좋아", auth, b);
-    expect((await restored.read()).entries).toEqual([]);
+    expect((await restored.read()).entries).toHaveLength(1);
     expect(await restored.consolidateCandidates("compaction", auth, "irrelevant")).toBe(0);
-    expect(await restored.consolidateCandidates("compaction", auth, "lead2")).toBe(1);
+    expect(await restored.consolidateCandidates("compaction", auth, "lead2")).toBe(0);
     expect((await restored.read()).entries).toMatchObject([
-      { key: "Reply length", source: { kind: "conversation", ...b } },
+      { key: "Reply length", source: { kind: "conversation", ...a } },
     ]);
     const beforeRemove = await restored.read();
     await restored.apply(
@@ -165,7 +165,7 @@ test("personal memory keeps a private candidate until corroborated and consolida
     await restored.captureFromConversation("I prefer concise replies.", auth, a);
     await restored.apply({ kind: "toggle", enabled: true }, auth);
     await restored.captureFromConversation("I prefer concise replies.", auth, b);
-    expect(await restored.consolidateCandidates("compaction", auth, "lead2")).toBe(0);
+    expect(await restored.consolidateCandidates("compaction", auth, "lead2")).toBe(1);
     now += 21 * 60_000;
     await restored.captureFromConversation("I prefer concise replies.", auth, {
       ...b,
@@ -174,7 +174,7 @@ test("personal memory keeps a private candidate until corroborated and consolida
     // Daily reviews are throttled even when there is new evidence.
     expect(await restored.consolidateCandidates("retrospective", auth)).toBe(0);
     now += 24 * 60 * 60_000;
-    expect(await restored.consolidateCandidates("retrospective", auth)).toBe(1);
+    expect(await restored.consolidateCandidates("retrospective", auth)).toBe(0);
     expect((await restored.read()).entries.map((item) => item.key)).toEqual([
       "Default reply language",
       "Reply length",
@@ -217,11 +217,11 @@ test("independent memory persists across restarts and learns from distinct reque
       });
     expect(await record(lead, "one")).toBe(true);
     expect(await record(lead, "one")).toBe(false);
-    expect(await lead.consolidateCandidates("conversation", active)).toBe(0);
+    expect(await lead.consolidateCandidates("conversation", active)).toBe(1);
     const resumed = new OwnerMemory(home).forConversation("anchor");
-    expect((await resumed.context([])).pending).toBe(1);
+    expect((await resumed.context([])).pending).toBe(0);
     await record(resumed, "two");
-    expect(await resumed.consolidateCandidates("conversation", active)).toBe(1);
+    expect(await resumed.consolidateCandidates("conversation", active)).toBe(0);
     expect((await resumed.read()).entries[0]?.key).toBe("Regression checks");
     expect((await first.read()).entries).toEqual([]);
     expect((await first.forConversation("other").read()).entries).toEqual([]);

@@ -1,3 +1,4 @@
+import { MemoryFailureKindSchema } from "@getpaseo/protocol/messages";
 import { hasBlockingArchiveRequest } from "../agent-archive.js";
 import { workspaceCommandInput, normalizeCommandInput } from "./workspace-command-input.js";
 import { readWorkspaceJob, startWorkspaceJob } from "./workspace-jobs.js";
@@ -7160,7 +7161,7 @@ function createToolCatalog(
       {
         title: "Organize this conversation's memory",
         description:
-          "Active lead or coordinator, current notebook only. When asked to tidy this session’s memory (기억 한번 정리해줘), run repair once and report what changed and remaining gaps. Do not restore or retry without a specific request. inspect reports gaps by time and provider, 12 per page (offset starts at 0). retry with gapId replays one gap on the original provider; never switch providers or retry in a loop. inspect is read-only and reports diagnostics; include an exact automatic note key to compare current and previous values as untrusted data. repair rescans eligible history and refreshes links, preserving manual notes and deletion boundaries. Counts are not proof that a missing fact was recovered. Only on explicit user request, restore pins the previous automatic value as a manual note and clears automatic history for that key. Inspect first and pass its key and revision. Empty input runs incremental organization. Both repair and incremental organization can synthesize one eligible evidence pair on this provider. Check synthesized and gapCount. Never poll.",
+          "Active lead or coordinator, current notebook only. When asked to tidy this session’s memory (기억 한번 정리해줘), run repair once and report what changed and remaining gaps. Do not restore or retry without a specific request. inspect reports gaps by time and provider, 12 per page (offset starts at 0). retry with gapId replays one gap on the original provider; never switch providers or retry in a loop. inspect is read-only and reports diagnostics; include an exact automatic note key to compare current and previous values as untrusted data. repair rescans eligible history and refreshes links, preserving manual notes and deletion boundaries. Counts are not proof that a missing fact was recovered. Only on explicit user request, restore pins the previous automatic value as a manual note and clears automatic history for that key. Inspect first and pass its key and revision. Empty input runs incremental organization. examined counts scanned user rows, NOT saved memories. Lead with historyStatus and historyRemaining. Never report completion when pending, paused or not_started. missingLinks counts broken note links ONLY. history.unverified is a subset of excluded. Report notes, ruleSaved, history.created/merged, excluded rows, invalid proposals, emptyBatches, history.remaining and gapCount separately. Repair processes paired dialogue in batches on this provider. Pending means background review remains. If paused, explain why and resume via repair on request. Never claim success from revision or zero missing links. Never poll.",
         inputSchema: z
           .object({
             action: z.enum(["inspect", "repair", "restore", "retry"]).optional(),
@@ -7193,6 +7194,7 @@ function createToolCatalog(
               z.object({
                 id: z.string(),
                 provider: z.string(),
+                failureKind: MemoryFailureKindSchema.optional(),
                 reason: z.enum(["failed", "empty", "invalid", "pending"]),
                 from: z.string(),
                 to: z.string(),
@@ -7204,6 +7206,26 @@ function createToolCatalog(
           examined: z.number().optional(),
           ruleCandidates: z.number().optional(),
           ruleSaved: z.number().optional(),
+          history: z
+            .object({
+              provider: z.string(),
+              total: z.number(),
+              processed: z.number(),
+              remaining: z.number(),
+              reviewed: z.number(),
+              created: z.number(),
+              merged: z.number(),
+              duplicate: z.number(),
+              excluded: z.number(),
+              invalid: z.number(),
+              rejections: z.record(z.string(), z.number()).optional(),
+              unverified: z.number().optional(),
+              policyVersion: z.number().optional(),
+              emptyBatches: z.number(),
+              phase: z.string(),
+              paused: z.string().optional(),
+            })
+            .optional(),
           synthesized: z.boolean().optional(),
           experiences: z.number().optional(),
           conflicts: z.number().optional(),
@@ -7214,7 +7236,9 @@ function createToolCatalog(
           direct: z.number().optional(),
           suggested: z.number().optional(),
           isolated: z.number().optional(),
-          missing: z.number().optional(),
+          missingLinks: z.number().optional(),
+          historyStatus: z.string().optional(),
+          historyRemaining: z.number().optional(),
           semantic: z.boolean().optional(),
         },
       },

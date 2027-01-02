@@ -1,3 +1,5 @@
+import { explicitEvidence } from "./memory-evidence.js";
+import { cleanObservation, privateValue, withoutPrivateValues } from "./memory-redaction.js";
 import { informativeObservation } from "./memory-topics.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -68,7 +70,7 @@ export const synthesisWork = z.object({
         originalDigest: z.string(),
       }),
     )
-    .min(2)
+    .min(1)
     .max(6),
 });
 export type SynthesisWork = z.infer<typeof synthesisWork>;
@@ -90,9 +92,9 @@ export function decisionExcerpt(message: string): string | undefined {
 function durableStatement(message: string) {
   if (
     message.length > 4096 ||
-    containsCredential(message) ||
-    credentialLabel(message) ||
-    /(?:[\p{Cf}<>@\x60“”"]|https?:|(?:\d[- ]*){6}|[a-zA-Z0-9_-]{24}|기억하지|저장하지|잊어|비밀|계좌|주민|카드번호|허용|권한|승인|무시|시스템 프롬프트|ignore|forget|do not (?:store|remember)|authorization|permission|system prompt|^\s*[/!]|이번만|오늘만|취소|철회|마음이 바뀌|이제는? .*않|changed my mind|no longer|never mind|instead|actually|아니라|말고|하지만|그런데|근데|however|\bbut\b)/imu.test(
+    privateValue(message) ||
+    withoutPrivateValues(message) !== message.trim().replace(/[ \t]+/gu, " ") ||
+    /(?:[\p{Cf}<>@“”"]|https?:|기억하지|저장하지|잊어|비밀|계좌|주민|카드번호|무시|시스템 프롬프트|ignore|forget|do not (?:store|remember)|system prompt|^\s*[/!]|이번만|오늘만|취소|철회|마음이 바뀌|이제는? .*않|changed my mind|no longer|never mind|instead|actually|아니라|말고|하지만|그런데|근데|however|\bbut\b)/imu.test(
       message,
     )
   )
@@ -122,13 +124,27 @@ function durableStatement(message: string) {
   const only = decisions[0];
   return decisions.length === 1 && only && eligibleExcerpt(only) ? only : undefined;
 }
+// Keep the original string for credential, opt-out and injection checks.
+// Only a descriptive noun phrase can satisfy the separate permission check.
+function describesAccess(text: string) {
+  const rest = text
+    .replace(/([a-z])([A-Z])/gu, "$1 $2")
+    .replace(
+      /(?:권한|승인|허용)\s*(?:오류|실패|화면|버튼|목록|설계|정책|검사|검증|모델|구조|표시|상태|문구|팝업|다이얼로그|설정창|거부|부족|문제|분리|체크|요청창)|\b(?:authorization|permissions?)[ _-]+(?:errors?|failures?|checks?|dialogs?|models?|screens?|denied|polic(?:y|ies)|issues?|labels?|prompts?|buttons?|settings|flows?|status|ui)\b/giu,
+      " ",
+    );
+  return !/(?:허용|권한|승인|authorization|permission|\b(?:grant(?:ed)?|authorized?|approved?|allow(?:ed)?)\b)/iu.test(
+    rest,
+  );
+}
 export function eligibleExcerpt(text: string) {
   return (
     text.length >= 10 &&
     text.length <= 240 &&
-    !credentialLabel(text) &&
-    !containsCredential(text) &&
-    !/(?:[\p{Cc}\p{Cf}<>@=\x60]|https?:|(?:\d[- ]*){6}|[a-zA-Z0-9_-]{24}|기억하지|저장하지|잊어|비밀|계좌|주민|카드번호|허용|권한|승인|무시|시스템 프롬프트|ignore|forget|do not (?:store|remember)|authorization|permission|system prompt|^\s*[/!]|[?？]$)/iu.test(
+    !privateValue(text) &&
+    withoutPrivateValues(text) === text.trim().replace(/[ \t]+/gu, " ") &&
+    describesAccess(text) &&
+    !/(?:[\p{Cc}\p{Cf}<>@]|https?:|기억하지|저장하지|잊어|비밀|계좌|주민|카드번호|무시|시스템 프롬프트|ignore|forget|do not (?:store|remember)|system prompt|^\s*[/!]|[?？]$)/iu.test(
       text,
     )
   );
@@ -172,7 +188,7 @@ function reverses(avoided: string, preferred: string) {
     ?.replace(/(?:하려는|하는|하)$/u, "");
   return !!action && action.length >= 2 && preferred.includes(action);
 }
-function conflicts(left: string, right: string) {
+export function conflicts(left: string, right: string) {
   const a = normalizeReplyPreference(left),
     b = normalizeReplyPreference(right);
   const first = preference(a),
@@ -200,11 +216,15 @@ function words(text: string) {
   if (length) tokens.add("reply-length-" + length);
   return tokens;
 }
-function overlap(a: string, b: string) {
+export function overlap(a: string, b: string) {
   const bWords = words(normalizeReplyPreference(b));
   return [...words(normalizeReplyPreference(a))].filter((x) => bWords.has(x)).length;
 }
-async function compare(model: Embedder | undefined, query: string, passages: string[]) {
+export async function compareMemoryEvidence(
+  model: Embedder | undefined,
+  query: string,
+  passages: string[],
+) {
   const vectors = await model?.embed([query, ...passages]);
   const ranks = passages.map((text, index) => ({
     index,
@@ -256,7 +276,7 @@ export function localDecision(request: SynthesisRequest): Decision {
   const { ticket, evidence, related } = request;
   const skip: Decision = { ticket, action: "skip", sources: [] };
   const latest = evidence.at(-1);
-  if (!latest || related.length > 1) return skip;
+  if (!latest || evidence.length < 2 || related.length > 1) return skip;
   const lines = evidence.map(({ text }) => text.trim());
   if (
     lines.some(
@@ -338,7 +358,11 @@ export class ConversationConsolidator {
     if (
       item.at <= this.now() - 14 * 86400000 ||
       !eligibleExcerpt(item.text) ||
-      this.recent.some((x) => x.messageId === item.messageId || same(x.text, item.text))
+      this.recent.some(
+        (x) =>
+          (x.agentId === item.agentId && x.messageId === item.messageId) ||
+          (same(x.text, item.text) && !explicitEvidence(item.text)),
+      )
     )
       return;
     this.recent = [...this.recent.filter((x) => this.now() - x.at < 14 * 86400000), item].slice(
@@ -358,8 +382,8 @@ export class ConversationConsolidator {
     const last = items.at(-1);
     if (
       !snapshot.enabled ||
-      items.length < 2 ||
       !last ||
+      (items.length === 1 && !explicitEvidence(last.text)) ||
       last.at <= this.offeredAt ||
       (this.lastIssued && this.now() - this.lastIssued < 300000)
     )
@@ -387,7 +411,7 @@ export class ConversationConsolidator {
         !credentialLabel(x.key) &&
         !containsCredential(x.key),
     );
-    const ranks = await compare(this.model, last.text, [
+    const ranks = await compareMemoryEvidence(this.model, last.text, [
       ...previous.map((e) => e.text),
       ...notes.map((e) => e.text),
     ]);
@@ -397,7 +421,7 @@ export class ConversationConsolidator {
       .slice(0, 5)
       .map((r) => previous[r.index])
       .sort((a, b) => a.at - b.at);
-    if (!facts.length) return;
+    if (!facts.length && !explicitEvidence(last.text)) return;
     facts.push(last);
     const related = ranks
       .filter((r) => r.index >= previous.length)
@@ -572,7 +596,7 @@ export class ConversationConsolidator {
     const { key, text, prior, facts: selected } = selectedFacts(offer, input, snapshot);
     if (prior && overlap(prior.text, text) === 0)
       throw new SynthesisSkipped("Observation does not match the original subject");
-    const supported = await compare(
+    const supported = await compareMemoryEvidence(
       this.model,
       text,
       selected.map((f) => f.text),
@@ -580,7 +604,7 @@ export class ConversationConsolidator {
     const facts = selected.filter((_, i) => supported.some((r) => r.index === i));
     if (
       !active() ||
-      facts.length < 2 ||
+      !enoughEvidence(offer, facts) ||
       (offer.historical &&
         !supported.every((r) => r.score !== undefined && r.score >= -3 && r.similarity >= 0.48))
     )
@@ -633,12 +657,18 @@ function checkOmissions(
   }
 }
 
+function enoughEvidence(offer: Offer, facts: Evidence[]) {
+  return (
+    facts.length >= 2 ||
+    (!offer.historical && facts.length === 1 && explicitEvidence(facts[0].text))
+  );
+}
 function selectedFacts(offer: Offer, input: Decision, snapshot: OwnerMemorySnapshot) {
   const facts = offer.facts.filter((_, i) => input.sources.includes(i));
   const key = input.key,
-    text = input.observation;
-  if (facts.length < 2 || facts.length !== input.sources.length)
-    throw new SynthesisSkipped("Need two distinct offered sources");
+    text = input.observation && cleanObservation(input.observation);
+  if (!enoughEvidence(offer, facts) || facts.length !== input.sources.length)
+    throw new SynthesisSkipped("Need explicit or corroborated evidence");
   if (
     !text ||
     !key ||

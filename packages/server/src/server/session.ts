@@ -16037,6 +16037,11 @@ export class Session {
     try {
       const agentId = resolved.agentId;
       let destinationAgentId = agentId;
+      const nonOwner = this.ownerMemory && !msg.sourceAgentId && !this.nativeMemoryOwner(source);
+      if (nonOwner && !msg.messageId) msg = { ...msg, messageId: crypto.randomUUID() };
+      const excludeNonOwner = (id: string) => {
+        if (nonOwner && msg.messageId) this.ownerMemory?.excludeNonOwner(id, msg.messageId);
+      };
       const requestSignal = this.delivery.requestSignal;
       requestSignal.throwIfAborted();
       const remoteProjectCommand = isRemoteProjectCreateCommand(msg.text);
@@ -16123,6 +16128,7 @@ export class Session {
         requestSignal.throwIfAborted();
         if (!this.authorization.allowsInbound(msg))
           throw new Error("Agent message permission was revoked.");
+        excludeNonOwner(agentId);
         const receipt = await this.agentMessages.enqueue({
           prepareRecipient: msg.sourceAgentId
             ? undefined
@@ -16161,6 +16167,7 @@ export class Session {
       // A single guarded dispatch keeps the handoff and message receipts atomic.
       // oxlint-disable-next-line complexity
       const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
+        excludeNonOwner(destinationAgentId);
         let handoffJournaled = false;
         const assertSendPermission = () => {
           if (!this.authorization.allowsInbound(msg))
@@ -16808,6 +16815,7 @@ export class Session {
                   this.agentManager,
                   this.providerSnapshotManager,
                   destinationAgentId,
+                  this.paseoHome,
                 ),
               );
               await memory.refreshNetwork(active);

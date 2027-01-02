@@ -1,3 +1,5 @@
+import { MemoryFailureKindSchema } from "@getpaseo/protocol/messages";
+import { backfillState } from "./memory-backfill.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -20,6 +22,7 @@ const EvidenceSchema = z
 const CandidateStateSchema = z
   .object({
     evidence: z.array(EvidenceSchema).max(EVIDENCE_CAP),
+    backfill: backfillState.optional(),
     topics: z.unknown().optional(), // Read and discard the retired candidate window.
     recentEpisodes: z.array(episodeSchema).max(128).optional(),
     recovery: recoverySchema.optional(),
@@ -30,6 +33,7 @@ const CandidateStateSchema = z
       .array(
         synthesisWork.extend({
           provider: z.string(),
+          failureKind: MemoryFailureKindSchema.optional(),
           reason: z.enum(["failed", "empty", "invalid", "pending"]),
         }),
       )

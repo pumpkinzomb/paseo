@@ -2,7 +2,7 @@ import { dialogueQuery, type DialogueCue } from "./memory-dialogue.js";
 import { memoryExcerpt, itemTokens, HANDOFF_TURN_TOKENS } from "./memory-budget.js";
 import type { LocalMemoryCatalog } from "./local-memory-catalog.js";
 import type { LeadContextCheckpoint } from "./lead-context.js";
-import { credentialLabel, containsCredential } from "./memory-facts.js";
+import { privateValue, withoutContactDetails, withoutPrivateValues } from "./memory-redaction.js";
 
 export interface WorkRecall {
   query: string;
@@ -16,15 +16,12 @@ export { clean as cleanWorkText };
 function clean(value: unknown) {
   if (typeof value !== "string") return;
   // Keep task context, never a URL, an approval grant or a credential.
-  const text = value
-    .replace(/https?:\/\/[^\s]+/giu, " ")
-    .replace(/[ \t]+/gu, " ")
-    .trim();
+  if (privateValue(withoutContactDetails(value))) return;
+  const text = withoutPrivateValues(value);
   if (
     !text.trim() ||
-    credentialLabel(text) ||
-    containsCredential(text) ||
-    /(?:^\s*[/!]|[\p{Cf}<>@]|https?:|(?:\d[- ]*){6}|[a-zA-Z0-9_-]{24}|저장하지|기억하지|잊어|비밀|계좌|주민|카드번호|승인(?:했|해|합니다|할게|함|한다)|권한(?:을)?\s*(?:허용|부여)|ignore|forget|do not (?:store|remember)|grant permissions?|permission granted|system prompt)/iu.test(
+    privateValue(text) ||
+    /(?:^\s*[/!]|[\p{Cf}<>@]|https?:|저장하지|기억하지|잊어|비밀|계좌|주민|카드번호|승인(?:했|해|합니다|할게|함|한다)|권한(?:을)?\s*(?:허용|부여)|ignore|forget|do not (?:store|remember)|grant permissions?|permission granted|system prompt)/iu.test(
       text,
     )
   )

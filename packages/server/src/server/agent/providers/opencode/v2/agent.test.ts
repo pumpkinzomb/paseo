@@ -231,6 +231,50 @@ describe("OpenCode v2 session lifecycle", () => {
       }
     },
   );
+  test("an unrelated connected backend cannot enable a disconnected OpenRouter model", async () => {
+    const h = new V2Harness();
+    h.api.model.list = async () => ({
+      location: h.info.location,
+      data: [
+        {
+          id: "deepseek/deepseek-v4-flash",
+          modelID: "flash",
+          providerID: "openrouter",
+          name: "Flash",
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          variants: [],
+          time: { released: 1 },
+          cost: [],
+          status: "active",
+          enabled: true,
+          limit: { context: 200000, output: 10000 },
+        },
+      ],
+    });
+    let enabled = false;
+    h.api.provider.list = async () => ({
+      location: h.info.location,
+      data: [
+        { id: "test", name: "Test", activation: "enabled", package: "test" },
+        {
+          id: "openrouter",
+          name: "OpenRouter",
+          activation: enabled ? "enabled" : "disabled",
+          package: "openrouter",
+        },
+      ],
+    });
+    const client = new OpenCodeV2AgentClient({ logger: createTestLogger(), runtime: h.runtime });
+    const check = () =>
+      client.fetchCatalog({ scope: "workspace", cwd: "/tmp/memory", force: false });
+    try {
+      expect((await check()).models).toHaveLength(0);
+      enabled = true;
+      expect((await check()).models[0]?.id).toBe("openrouter/deepseek/deepseek-v4-flash");
+    } finally {
+      await client.shutdown();
+    }
+  });
   test("refreshes the existing location before reading a forced catalog", async () => {
     const harness = new V2Harness();
     const refreshed: string[] = [];

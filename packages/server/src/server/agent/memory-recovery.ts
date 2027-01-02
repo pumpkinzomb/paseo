@@ -14,7 +14,7 @@ export const episodeSchema = reference.extend({
 });
 export type Episode = z.infer<typeof episodeSchema>;
 export const RECOVERY_PAGE_SIZE = 64;
-export const RECOVERY_VERSION = 6;
+export const RECOVERY_VERSION = 7;
 export const receiptSchema = reference.extend({
   originalDigest: z.string().regex(/^[0-9a-f]{64}$/),
 });

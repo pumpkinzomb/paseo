@@ -1,3 +1,4 @@
+import { historicalSubmission } from "./memory-history-origin.js";
 import { RECOVERY_PAGE_SIZE, type Receipt } from "./memory-recovery.js";
 import type { ReadSql } from "../database/index.js";
 import { decisionExcerpt, originalDigest } from "./memory-consolidation.js";
@@ -49,8 +50,21 @@ export const localMemorySchema: SchemaModule = {
     },
     ledgerMigration,
     projectInferenceMigration,
+    {
+      up(sql) {
+        sql.exec(
+          "CREATE TABLE local_memory_exclusions (agent TEXT NOT NULL, message TEXT NOT NULL, PRIMARY KEY(agent,message)) WITHOUT ROWID",
+        );
+      },
+    },
   ],
 };
+
+// Provider admission confirms text fidelity, never the author's identity.
+// Keep excluded rows as turn boundaries, without exposing text to memory readers.
+const admittedAuthor = `NOT EXISTS (SELECT 1 FROM local_memory_exclusions x
+ WHERE x.agent=(SELECT agent_id FROM timeline_scopes WHERE id=timeline_rows.scope_id)
+ AND x.message=timeline_rows.client_message_id)`;
 
 interface Profile {
   user_id: string;
@@ -84,6 +98,16 @@ export class LocalMemoryCatalog {
     private readonly scope = "",
   ) {}
 
+  excludeNonOwner(agent: string, message: string) {
+    this.db.write((sql) => {
+      sql.run(
+        "INSERT OR IGNORE INTO local_memory_exclusions(agent,message) VALUES(?,?)",
+        agent,
+        message,
+      );
+    });
+  }
+
   // Per-notebook receipts, never a global timeline flag. Revalidate live content
   // on every lookup so a rewind, edit or reused message ID cannot replay a note.
   private receipts = new Map<string, Receipt>();
@@ -105,7 +129,7 @@ export class LocalMemoryCatalog {
       AND json_type(row,'$.item.text')='text' AND length(json_extract(row,'$.item.text')) BETWEEN 2 AND 4096
       THEN json_extract(row,'$.item.text') END text
     FROM timeline_rows WHERE scope_id=(SELECT id FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL)
-    AND client_message_id=? AND retired_by IS NULL AND item_type='user_message' LIMIT 2`,
+    AND ${admittedAuthor} AND client_message_id=? AND retired_by IS NULL AND item_type='user_message' LIMIT 2`,
       agentId,
       messageId,
     );
@@ -139,7 +163,32 @@ export class LocalMemoryCatalog {
         )?.total ?? 0,
     );
   }
-  recoveryPage(agent: string, cursor?: { epoch: string; seq: number }) {
+  repairRange(agent: string) {
+    return this.db.read((sql) =>
+      sql.get<{ epoch: string; end: number; total: number }>(
+        `SELECT s.epoch, max(r.seq_start) AS "end", count(*) AS total FROM timeline_scopes s JOIN timeline_rows r ON r.scope_id=s.id
+        WHERE s.agent_id=? AND s.subagent_id IS NULL AND r.item_type='user_message' AND r.retired_by IS NULL GROUP BY s.id`,
+        agent,
+      ),
+    );
+  }
+  private pairedReply(scope: number, turn: string | null, seq: number, end: number) {
+    if (!turn) return null;
+    return this.db.read((reader) => {
+      const answer = reader.get<{ seq: number; text: string | null }>(
+        `SELECT seq_start seq, CASE WHEN json_extract(row,'$.item.source') IS NULL AND json_extract(row,'$.item.voiceCallId') IS NULL
+        AND length(json_extract(row,'$.item.text'))<=4096 THEN json_extract(row,'$.item.text') END text
+        FROM timeline_rows INDEXED BY timeline_rows_turn WHERE scope_id=? AND retired_by IS NULL AND turn_id=?
+        AND seq_start>? AND seq_start<? AND item_type='assistant_message' ORDER BY seq_start DESC LIMIT 1`,
+        scope,
+        turn,
+        seq,
+        end,
+      );
+      return answer ? replyText(reader, scope, answer.seq, answer.text) : null;
+    });
+  }
+  recoveryPage(agent: string, cursor?: { epoch: string; seq: number }, withReplies = false) {
     return this.db.read((sql) => {
       const scope = sql.get<{ id: number; epoch: string }>(
         "SELECT id,epoch FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL",
@@ -149,27 +198,47 @@ export class LocalMemoryCatalog {
       const seq = cursor?.epoch === scope.epoch ? cursor.seq : -1;
       const rows = sql.all<{
         seq: number;
+        turn: string | null;
         timestamp: string;
         id: string | null;
         text: string | null;
       }>(
-        `SELECT seq_start seq,json_extract(row,'$.timestamp') timestamp,client_message_id id,
-        CASE WHEN json_extract(row,'$.item.confirmedPlainUserText')=1
+        `SELECT seq_start seq,turn_id turn,json_extract(row,'$.timestamp') timestamp,CASE WHEN ${admittedAuthor} THEN client_message_id END id,
+        CASE WHEN ${admittedAuthor} AND json_extract(row,'$.item.confirmedPlainUserText')=1
         AND json_extract(row,'$.item.source') IS NULL
-        AND length(json_extract(row,'$.item.text')) BETWEEN 2 AND 4096
+        AND length(json_extract(row,'$.item.text')) BETWEEN ${withReplies ? 1 : 2} AND 4096
         THEN json_extract(row,'$.item.text') END text
         FROM timeline_rows INDEXED BY timeline_rows_type WHERE scope_id=? AND retired_by IS NULL
-        AND item_type='user_message' AND seq_start>? ORDER BY seq_start LIMIT ${RECOVERY_PAGE_SIZE}`,
+        AND item_type='user_message' AND seq_start>? ORDER BY seq_start LIMIT ${RECOVERY_PAGE_SIZE + Number(withReplies)}`,
         scope.id,
         seq,
       );
       return {
         epoch: scope.epoch,
         seq: rows.at(-1)?.seq ?? seq,
-        rows: rows.map((r) => ({
+        rows: rows.slice(0, RECOVERY_PAGE_SIZE).map((r, i) => ({
+          seq: r.seq,
+          reply: withReplies
+            ? () =>
+                this.pairedReply(
+                  scope.id,
+                  r.turn,
+                  r.seq,
+                  rows[i + 1]?.seq ?? Number.MAX_SAFE_INTEGER,
+                )
+            : undefined,
           agent,
           id: r.id ?? "",
-          text: r.text ?? this.restored(sql, agent, r.id, r.seq) ?? "",
+          text:
+            r.text ??
+            this.restored(sql, agent, r.id, r.seq) ??
+            (withReplies &&
+            r.id &&
+            Date.parse(r.timestamp) > this.receiptBoundary &&
+            !this.receipts.has(JSON.stringify([agent, r.id]))
+              ? historicalSubmission(sql, scope.id, r.seq, r.id)
+              : undefined) ??
+            "",
           kind: "user_message",
           at: Date.parse(r.timestamp),
         })),
@@ -227,7 +296,7 @@ export class LocalMemoryCatalog {
        coalesce(client_message_id,json_extract(row,'$.item.clientMessageId')) AS id,
        CASE WHEN item_type='assistant_message' AND json_extract(row,'$.item.source') IS NULL AND json_extract(row,'$.item.voiceCallId') IS NULL AND length(json_extract(row,'$.item.text'))<=4096 THEN json_extract(row,'$.item.text')
        WHEN item_type='assistant_message' THEN NULL
-       WHEN json_extract(row,'$.item.confirmedPlainUserText')=1 AND json_extract(row,'$.item.source') IS NULL
+       WHEN ${admittedAuthor} AND json_extract(row,'$.item.confirmedPlainUserText')=1 AND json_extract(row,'$.item.source') IS NULL
        AND length(json_extract(row,'$.item.text')) BETWEEN 2 AND 240 THEN json_extract(row,'$.item.text') END AS text
        FROM timeline_rows INDEXED BY timeline_rows_type WHERE scope_id=? AND retired_by IS NULL
        AND item_type=? AND seq_start<? ORDER BY seq_start DESC LIMIT ?`,
@@ -265,7 +334,7 @@ export class LocalMemoryCatalog {
         }>(
           `SELECT seq_start seq,turn_id turnId,client_message_id id,item_type kind,json_extract(row,'$.timestamp') at,
         CASE WHEN json_extract(row,'$.item.source') IS NULL AND
-          json_extract(row,'$.item.confirmedPlainUserText')=1
+          ${admittedAuthor} AND json_extract(row,'$.item.confirmedPlainUserText')=1
           AND length(json_extract(row,'$.item.text'))<=4096 THEN json_extract(row,'$.item.text') END text
         FROM timeline_rows INDEXED BY timeline_rows_type WHERE scope_id=? AND retired_by IS NULL AND item_type=?
         AND (item_type!='compaction' OR (json_extract(row,'$.item.status')='completed'
@@ -289,20 +358,7 @@ export class LocalMemoryCatalog {
         // A lazy seek avoids reading any reply for unrelated turns.
         const reply = () => {
           if (!row.turnId || !row.text || row.kind !== "user_message") return null;
-          return this.db.read((reader) => {
-            const answer = reader.get<{ seq: number; text: string | null }>(
-              `SELECT seq_start seq,
-              CASE WHEN json_extract(row,'$.item.source') IS NULL AND json_extract(row,'$.item.voiceCallId') IS NULL
-              AND length(json_extract(row,'$.item.text'))<=4096 THEN json_extract(row,'$.item.text') END text
-              FROM timeline_rows INDEXED BY timeline_rows_turn WHERE scope_id=? AND retired_by IS NULL AND turn_id=?
-              AND seq_start>? AND seq_start<? AND item_type='assistant_message' ORDER BY seq_start DESC LIMIT 1`,
-              scope.id,
-              row.turnId,
-              row.seq,
-              end,
-            );
-            return answer ? replyText(reader, scope.id, answer.seq, answer.text) : null;
-          });
+          return this.pairedReply(scope.id, row.turnId, row.seq, end);
         };
         return Object.assign(row, { reply });
       });
@@ -327,7 +383,7 @@ export class LocalMemoryCatalog {
             summary: string | null;
           }>(
             `SELECT seq_start seq,turn_id turnId,client_message_id id,item_type kind, json_extract(row,'$.timestamp') at,
-        CASE WHEN item_type='user_message' AND json_extract(row,'$.item.confirmedPlainUserText')=1
+        CASE WHEN item_type='user_message' AND ${admittedAuthor} AND json_extract(row,'$.item.confirmedPlainUserText')=1
           AND json_extract(row,'$.item.source') IS NULL THEN substr(json_extract(row,'$.item.text'),1,239) END text,
         json_extract(row,'$.item.trigger') AS "trigger", json_extract(row,'$.item.preTokens') pre,
         substr(json_extract(row,'$.item.summary'),1,3000) summary
@@ -393,7 +449,7 @@ export class LocalMemoryCatalog {
             `SELECT json_extract(row,'$.item.clientMessageId') id,json_extract(row,'$.item.text') text,
           json_extract(row,'$.item.confirmedPlainUserText') confirmed,json_extract(row,'$.item.source') source
          FROM timeline_rows WHERE scope_id=(SELECT id FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL)
-          AND client_message_id=? AND retired_by IS NULL AND item_type='user_message' LIMIT 2`,
+          AND ${admittedAuthor} AND client_message_id=? AND retired_by IS NULL AND item_type='user_message' LIMIT 2`,
             agentId,
             messageId,
           );

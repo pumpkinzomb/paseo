@@ -913,12 +913,65 @@ export class VoiceAssistantWebSocketServer {
     const { store, ids } = notebook;
     const needsModel = input?.action !== "inspect" && input?.action !== "restore";
     const generate = needsModel
-      ? memoryGenerator(this.agentManager, this.providerSnapshotManager, agentId)
+      ? memoryGenerator(this.agentManager, this.providerSnapshotManager, agentId, this.paseoHome)
       : undefined;
     if (needsModel && !generate) return unavailable;
-    return selection.withActiveMessageSegment(agentId, () =>
+    const result = await selection.withActiveMessageSegment(agentId, () =>
       store.organize(agentId, ids, current, input, generate),
     );
+    if (
+      input?.action === "repair" &&
+      generate?.reviewHistory &&
+      store.historyProgress()?.phase === "pending"
+    ) {
+      this.drainHistory(agentId, store, ids, generate);
+    }
+    return result;
+  }
+
+  private readonly historyDrains = new Set<OwnerMemory>();
+  private drainHistory(
+    agentId: string,
+    store: OwnerMemory,
+    ids: string[],
+    generate: NonNullable<ReturnType<typeof memoryGenerator>>,
+  ) {
+    if (this.historyDrains.has(store)) return;
+    this.historyDrains.add(store);
+    const selection = defaultAssistantSelection(this.agentManager, this.paseoHome);
+    const active = () => {
+      const agent = this.agentManager.getAgent(agentId);
+      return (
+        this.connectionLifecycle === "accepting" &&
+        !!agent &&
+        agent.provider === generate.provider &&
+        !agent.owner &&
+        managementRecord(agent)
+      );
+    };
+    const run = async () => {
+      while (active() && store.historyProgress()?.phase === "pending") {
+        await new Promise<void>((resolve) => setTimeout(resolve, 5000).unref());
+        if (!active()) break;
+        const room = await conversationNotebook(
+          this.paseoHome,
+          this.ownerMemory,
+          this.agentStorage,
+          selection,
+          agentId,
+        );
+        if (room?.store !== store || JSON.stringify(room.ids) !== JSON.stringify(ids)) break;
+        const before = store.historyProgress()?.processed;
+        const updated = await selection.withActiveMessageSegment(agentId, () =>
+          store.repairBatch(ids, active, generate, false),
+        );
+        if (updated) await store.refreshNetwork(active);
+        if (before === store.historyProgress()?.processed) break;
+      }
+    };
+    void run()
+      .catch(() => this.logger.warn("History review interrupted; retained last verified batch"))
+      .finally(() => this.historyDrains.delete(store));
   }
   private unsubscribeMemoryCompaction?: () => void;
   private readonly proactiveSuggestions: ProactiveSuggestions;
@@ -2108,7 +2161,12 @@ export class VoiceAssistantWebSocketServer {
               .catch(() => this.logger.warn("Could not create automatic handoff"));
           if (!completed) return;
           await store.consolidateCandidates("compaction", active, id);
-          const generate = memoryGenerator(this.agentManager, this.providerSnapshotManager, id);
+          const generate = memoryGenerator(
+            this.agentManager,
+            this.providerSnapshotManager,
+            id,
+            this.paseoHome,
+          );
           if (generate && active()) {
             await store.recoverHistory(ids, active);
             await store.consolidateLocally(id, active, ids, generate);
