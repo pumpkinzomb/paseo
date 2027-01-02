@@ -1,3 +1,4 @@
+import { recency } from "./memory-dialogue.js";
 import { decisionExcerpt, eligibleExcerpt, originalDigest } from "./memory-consolidation.js";
 import { memoryConcept } from "./memory-recall.js";
 import { z } from "zod";
@@ -12,6 +13,7 @@ export const episodeSchema = reference.extend({
   terms: z.array(z.string()).max(12),
 });
 export type Episode = z.infer<typeof episodeSchema>;
+export const RECOVERY_PAGE_SIZE = 64;
 export const RECOVERY_VERSION = 6;
 export const receiptSchema = reference.extend({
   originalDigest: z.string().regex(/^[0-9a-f]{64}$/),
@@ -164,9 +166,11 @@ export function relatedEpisodes(query: string, episodes: Episode[]) {
     .filter((x) => x.score >= 2);
   const latest = candidates.toSorted((a, b) => b.item.at - a.item.at)[0];
   if (!latest) return [];
-  const ranked = candidates.sort((a, b) => b.score - a.score || b.item.at - a.item.at);
+  const now = Date.now();
+  const weight = (c: typeof latest) => c.score + 0.75 * recency(c.item.at, now);
+  const ranked = candidates.sort((a, b) => weight(b) - weight(a) || b.item.at - a.item.at);
   const unique = new Map<string, Episode>();
-  for (const { item } of [latest, ...ranked]) {
+  for (const { item } of [ranked[0], latest, ...ranked]) {
     const key = JSON.stringify([item.agentId, item.messageId]);
     if (!unique.has(key)) unique.set(key, item);
     if (unique.size === 6) break;

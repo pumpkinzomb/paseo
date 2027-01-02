@@ -1,4 +1,4 @@
-import type { Receipt } from "./memory-recovery.js";
+import { RECOVERY_PAGE_SIZE, type Receipt } from "./memory-recovery.js";
 import type { ReadSql } from "../database/index.js";
 import { decisionExcerpt, originalDigest } from "./memory-consolidation.js";
 import { containsCredential, credentialLabel } from "./memory-facts.js";
@@ -159,7 +159,7 @@ export class LocalMemoryCatalog {
         AND length(json_extract(row,'$.item.text')) BETWEEN 2 AND 4096
         THEN json_extract(row,'$.item.text') END text
         FROM timeline_rows INDEXED BY timeline_rows_type WHERE scope_id=? AND retired_by IS NULL
-        AND item_type='user_message' AND seq_start>? ORDER BY seq_start LIMIT 64`,
+        AND item_type='user_message' AND seq_start>? ORDER BY seq_start LIMIT ${RECOVERY_PAGE_SIZE}`,
         scope.id,
         seq,
       );
@@ -535,14 +535,17 @@ export class LocalMemoryCatalog {
   }
   async recall(project: string | null, query: string, items: VectorInput[]) {
     if (!this.model) return;
+    // Starting the local model is slower than scoring a warm query. Read its state
+    // before similarity starts the worker. Never extend the reranking budget.
+    const budget = project === null ? 350 : 3000;
+    const limit = project === null && this.model.cold ? 1500 : budget;
+    const start = performance.now();
     const work = similarity(this.db, this.model, project, query, items, this.scope).catch(() => {
       this.warn();
       return undefined;
     });
-    const limit = project === null ? 350 : 3000;
-    const start = performance.now();
     const base = await boundedRecall(work, limit);
-    const remaining = Math.min(1000, limit - (performance.now() - start));
+    const remaining = Math.min(1000, budget - (performance.now() - start));
     if (!base || remaining < 50 || !this.model.rerank || items.length < 4) return base;
     const refined = crossRank(this.model, items, query, base).catch(() => base);
     return (await boundedRecall(refined, remaining)) ?? base;

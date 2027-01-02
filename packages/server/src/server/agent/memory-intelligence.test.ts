@@ -1279,7 +1279,7 @@ test("a short correction stays in the shortlist even when long earlier decisions
   );
   expect(
     relatedEpisodes("렌더 해상도 자막 위치 화면", [...source, ...source]).map((x) => x.messageId),
-  ).toEqual(["7", "6", "5", "4", "3", "2"]);
+  ).toEqual(["6", "7", "5", "4", "3", "2"]);
 });
 
 test("v2 migration automatically recovers only exact native receipts and resumes past its old cursor", async () => {
@@ -2183,7 +2183,7 @@ function seedExchange(
   });
 }
 
-test("short turns carry their own replies, while search expands only the actual task", async () => {
+test("short turns carry their own replies and connect the result with the task", async () => {
   const { db, memory } = await fixture();
   seedExchange(db, 1, "먼저 업데이트를 준비해줘", "업데이트 준비 중");
   seedExchange(db, 3, "계속", "업데이트와 검증 완료");
@@ -2193,7 +2193,8 @@ test("short turns carry their own replies, while search expands only the actual 
     pressure: false,
     query: "계속",
   });
-  expect(turn?.query).toBe("계속\n먼저 업데이트를 준비해줘");
+  expect(turn?.query).toContain("먼저 업데이트를 준비해줘");
+  expect(turn?.query).toContain("업데이트와 검증 완료");
   expect(turn?.work).toMatchObject({ latestRequest: "계속", result: "업데이트와 검증 완료" });
   seedExchange(db, 5, "그걸로 해", "배포를 준비할게");
   seedExchange(db, 7, "하지 마", "배포 보류");
@@ -2354,4 +2355,214 @@ test("daily map reconciliation repairs missing rows without rewriting notes or h
   await memory.reconcileMap(accept);
   expect(sync).toHaveBeenCalledTimes(1);
   expect(await memory.read()).toEqual(before);
+});
+
+test("invalidating a map during indexing discards stale links even for the same revision", async () => {
+  const { MemoryMapIndex } = await import("./memory-map-index.js");
+  const snapshot: import("@getpaseo/protocol/messages").OwnerMemorySnapshot = {
+    enabled: true,
+    revision: 1,
+    entries: ["A", "B"].map((key) => ({
+      key,
+      text: key + " distinct preference",
+      updatedAt: new Date().toISOString(),
+      source: { kind: "settings" },
+    })),
+  };
+  const stale = Promise.withResolvers<Float32Array[]>();
+  const started = Promise.withResolvers<void>();
+  const notebookVectors = vi
+    .fn()
+    .mockImplementationOnce(() => {
+      started.resolve();
+      return stale.promise;
+    })
+    .mockResolvedValue([new Float32Array([1, 0]), new Float32Array([0, 1])]);
+  const index = new MemoryMapIndex(
+    { notebookVectors },
+    async () => snapshot,
+    () => true,
+  );
+  const active = () => true;
+  const first = index.refresh(active);
+  await started.promise;
+  index.invalidate();
+  const second = index.refresh(active);
+  stale.resolve([new Float32Array([1, 0]), new Float32Array([1, 0])]);
+  await Promise.all([first, second]);
+  expect(notebookVectors).toHaveBeenCalledTimes(2);
+  expect(index.has(1)).toBe(true);
+  expect(index.linksFor(1)?.get("A") ?? []).not.toContain("B");
+  expect(index.linksFor(2)).toBeUndefined();
+});
+
+test("candidate recovery retries a failed initialization and serializes edits without sharing drafts", async () => {
+  const { MemoryCandidateStore } = await import("./memory-candidate-store.js");
+  const home = await createTempDir("candidates-");
+  const boundary = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValue({ enabled: true, after: 0 });
+  const store = new MemoryCandidateStore(home, new ConversationConsolidator(Date.now), boundary);
+  await expect(store.run(async () => {})).rejects.toThrow("unavailable");
+  expect(store.current).toBeUndefined();
+  await Promise.all(
+    [1, 2].map(() =>
+      store.run(async (state) => {
+        state.lastReviewAt++;
+        await store.save(state);
+      }),
+    ),
+  );
+  await store.run(async (state) => {
+    state.lastReviewAt = 999;
+  });
+  expect(store.current?.lastReviewAt).toBe(2);
+  const reopened = new MemoryCandidateStore(home, new ConversationConsolidator(Date.now), boundary);
+  expect(await reopened.run(async (state) => state.lastReviewAt)).toBe(2);
+});
+
+test.runIf(worker)(
+  "real local recall after cold restart selects current decisions in the right room under a tight budget",
+  async () => {
+    const { withOwnerMemory } = await import("./memory-prompt.js");
+    const model = new LocalEmbeddings(worker!, vi.fn());
+    onTestFinished(() => model.close());
+    const { memory, accept, restart } = await fixture(model);
+    const room = memory.forConversation("travel");
+    const control = memory.forConversation("other");
+    const cases = [
+      [
+        "공항 이동",
+        "공항까지 택시를 이용한다.",
+        "공항까지 공항철도를 이용한다.",
+        "비행기를 타러 갈 때 교통편은?",
+      ],
+      [
+        "식사 취향",
+        "저녁에는 스테이크를 즐긴다.",
+        "저녁에는 두부 요리를 선호한다.",
+        "저녁 메뉴를 추천해줘",
+      ],
+      [
+        "사진 보정",
+        "사진은 채도를 높게 조정한다.",
+        "사진은 채도를 낮추고 부드럽게 보정한다.",
+        "사진 색감은 어떻게 맞출까?",
+      ],
+      [
+        "방송 자막",
+        "자막 글자는 회색으로 표시한다.",
+        "자막 글자는 노란색으로 표시한다.",
+        "영상에 쓸 자막 색상은?",
+      ],
+    ] as const;
+    for (const [key, prior, current] of cases) {
+      await control.apply(
+        { kind: "save", key, text: "별도 방에서만 사용하는 규칙입니다." },
+        accept,
+      );
+      for (const text of [prior, current]) await room.apply({ kind: "save", key, text }, accept);
+    }
+    for (let i = 0; i < 20; i++)
+      await room.apply(
+        {
+          kind: "save",
+          key: "정원 관리 " + i,
+          text: "정원에서 꽃과 허브를 키울 때 화분이 마르면 아침에 충분히 물을 준다. " + i,
+        },
+        accept,
+      );
+    const restored = restart().forConversation("travel");
+    // A cold read must deliver useful context even if inference misses the deadline.
+    const cold = await restored.read();
+    const fallbackPrompt = String(
+      withOwnerMemory(
+        cases[0][3],
+        cold,
+        cases[0][3],
+        undefined,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        4096,
+        "lead",
+      ),
+    );
+    expect(fallbackPrompt).toContain(cases[0][2]);
+    expect(fallbackPrompt.match(/정원 관리/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(fallbackPrompt).not.toContain(cases[0][1]);
+    expect(fallbackPrompt).not.toContain("별도 방");
+    expect(memoryTokens(fallbackPrompt.slice(0, -cases[0][3].length))).toBeLessThanOrEqual(512);
+    // Separately require real semantic results once the notebook has been indexed.
+    await restored.refreshNetwork(accept);
+    for (const [, prior, current, query] of cases) {
+      const result = await restored.recall(query);
+      expect(result.similarities, query).toBeDefined();
+      const prompt = String(
+        withOwnerMemory(
+          query,
+          result.snapshot,
+          query,
+          undefined,
+          result.similarities,
+          result.insights,
+          [],
+          undefined,
+          undefined,
+          undefined,
+          4096,
+          "lead",
+        ),
+      );
+      expect.soft(prompt.includes(current), query).toBe(true);
+      expect.soft(prompt.includes(prior), query).toBe(false);
+      expect.soft(prompt.includes("별도 방"), query).toBe(false);
+      expect
+        .soft(memoryTokens(prompt.slice(0, -query.length)))
+        .toBeLessThanOrEqual(memoryTokenBudget(4096, "lead"));
+    }
+  },
+  60000,
+);
+
+test("compound Korean particles preserve relevance without any embedding worker", () => {
+  const note = { title: "식사 취향", text: "저녁에는 두부 요리를 즐긴다.", updated: Date.now() };
+  expect(rankMemory("저녁 메뉴를 추천해줘", [note], (x) => x)[0]?.relevant).toBe(true);
+  expect(rankMemory("주말 일정을 알려줘", [note], (x) => x)[0]?.relevant).toBe(false);
+});
+
+test.each(["응, 그걸로 하자", "두 번째로 하자", "응 2번으로 하자"])(
+  "ground %s in the live dialogue, never write proposals",
+  async (query) => {
+    const { db, memory } = await fixture();
+    seedExchange(db, 1, "저녁 메뉴를 추천해줘", "1. 버섯전골\n2. 해물파스타");
+    const input = { agentId: "a", ids: ["a"], pressure: false };
+    const result = await memory.recallTurn({ ...input, query });
+    expect(result?.query).toContain("해물파스타");
+    if (query.includes("번째") || query.includes("2번"))
+      expect(result?.query).not.toContain("버섯전골");
+    expect((await memory.read()).entries).toHaveLength(0);
+    expect(
+      (await memory.recallTurn({ ...input, query: "응 내일 제주도 날씨 알려줘" }))?.query,
+    ).toBe("응 내일 제주도 날씨 알려줘");
+    db.write((sql) => sql.run("UPDATE timeline_rows SET retired_by=3 WHERE seq_start=2"));
+    expect((await memory.recallTurn({ ...input, query }))?.query).not.toContain("해물파스타");
+  },
+);
+
+test("elapsed time softly weights dialogue evidence and never expires an explicit choice", async () => {
+  const { dialogueQuery, recency } = await import("./memory-dialogue.js");
+  const now = Date.UTC(2027, 0, 1),
+    past = Date.UTC(2025, 0, 1);
+  expect(recency(past, now)).toBeGreaterThan(0);
+  expect(recency(now, now)).toBeGreaterThan(recency(past, now));
+  const cues = [
+    { request: "응", reply: "다른 주제", followup: true, at: now },
+    { request: "일정 골라줘", reply: "1. 부산\n2. 제주", followup: false, at: past },
+  ];
+  expect(dialogueQuery("2번", cues, undefined, now)).toBe("2번\n일정 골라줘\n제주");
 });

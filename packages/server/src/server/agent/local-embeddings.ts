@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 export const MODEL_ID = "paraphrase-multilingual-MiniLM-L12-v2@2c4055b1:mean128-v1";
 export interface Embedder {
+  readonly cold?: boolean;
   embed(texts: string[]): Promise<Float32Array[] | null>;
   rerank?(query: string, passages: string[]): Promise<Float32Array | null>;
   close?(): void;
@@ -17,6 +18,9 @@ export function packagedEmbedder(warn: () => void) {
 // One inference worker per daemon. Never queue turns behind a cold model or retry in a loop.
 export class LocalEmbeddings implements Embedder {
   private worker?: Worker;
+  get cold() {
+    return !this.worker && !this.closed && Date.now() >= this.retryAt;
+  }
   private idle?: NodeJS.Timeout;
   private retryAt = 0;
   private pending?: (vectors: Float32Array[] | null) => void;

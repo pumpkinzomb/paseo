@@ -1,3 +1,4 @@
+import { dialogueQuery, type DialogueCue } from "./memory-dialogue.js";
 import { memoryExcerpt, itemTokens, HANDOFF_TURN_TOKENS } from "./memory-budget.js";
 import type { LocalMemoryCatalog } from "./local-memory-catalog.js";
 import type { LeadContextCheckpoint } from "./lead-context.js";
@@ -34,7 +35,7 @@ function isFollowup(query: string) {
   if (query.length > 80) return false;
   const stripped = query
     .trim()
-    .replace(/[.!?,。！？\s]+/gu, " ")
+    .replace(/[.!?,。！？，\s]+/gu, " ")
     .trim();
   if (
     /^(?:(?:응|네|그래|좋아|오케이|그럼|그거|그대로|이어서|마저|계속|좀)\s*)+(?:개선|수정|진행|구현|작업)(?:해줘|하자|해봐|해줄래)$/u.test(
@@ -42,12 +43,17 @@ function isFollowup(query: string) {
     )
   )
     return true;
-  return /^(?:(?:응|네|그래|좋아|오케이|그럼|이제|일단|아까|그거|그것|그걸|이거|이어서|이전|계속|마저|다음|단계|진행|해줘|해봐|하자|해|해줄래|부탁해|좀|부터|도|을|를|[1-9]번)\s*)+$|^(?:(?:yes|ok|please|continue|resume|go ahead|carry on|next|step|with that|it|do it)\s*)+$/iu.test(
+  return /^(?:(?:응|네|그래|좋아|오케이|그럼|이제|일단|아까|그거|그것|그걸로|그걸|이거|이어서|이전|계속|마저|다음|단계|진행|해줘|해봐|하자|해|해줄래|부탁해|좀|부터|도|을|를|[1-9]번(?:으로)?|[첫두세네]\s*번째(?:로)?)\s*)+$|^(?:(?:yes|ok|please|continue|resume|go ahead|carry on|next|step|with that|it|do it)\s*)+$/iu.test(
     stripped,
   );
 }
 
-export function workRecall(catalog: LocalMemoryCatalog, input: WorkRecall, after: number) {
+export function workRecall(
+  catalog: LocalMemoryCatalog,
+  input: WorkRecall,
+  after: number,
+  cues?: DialogueCue[],
+) {
   const { agentId, ids, pressure, query } = input;
   const index = ids.indexOf(agentId);
   if (index < 0) return;
@@ -59,15 +65,15 @@ export function workRecall(catalog: LocalMemoryCatalog, input: WorkRecall, after
   );
   const switched = index > 0 && current.filter((r) => r.kind === "user_message").length < 2;
   const resume = !!boundary && recent.length < 2;
-  const continuation =
-    isFollowup(query) ||
-    (query.length <= 100 &&
-      /^(?:응|네(?:$|\s|[,.!])|그래|좋아|그거|이어서|아까|이전|계속|마저|다음|진행|[1-9]번|continue\b|resume\b|go ahead\b|carry on\b)/iu.test(
-        query.trim(),
-      ));
+  const continuation = needsContinuation(query);
   if (!pressure && !switched && !resume && !continuation) return;
   const rows = switched ? [...current, ...live(ids[index - 1]!)] : current;
-  const { requests, result, latestRequest } = recentWork(rows, query, switched || resume);
+  const { requests, result, latestRequest } = recentWork(
+    rows,
+    query,
+    switched || resume,
+    isFollowup(query) ? cues : undefined,
+  );
   const saved = savedWork(input, current, after);
   let reason = "continuation";
   if (pressure) reason = "checkpoint";
@@ -84,9 +90,29 @@ export function workRecall(catalog: LocalMemoryCatalog, input: WorkRecall, after
   };
 }
 type Rows = ReturnType<LocalMemoryCatalog["workWindow"]>;
+function needsContinuation(query: string) {
+  return (
+    isFollowup(query) ||
+    (query.length <= 100 &&
+      /^(?:응|네(?:$|\s|[,.!])|그래|좋아|그거|이어서|아까|이전|계속|마저|다음|진행|[1-9]번|continue\b|resume\b|go ahead\b|carry on\b)/iu.test(
+        query.trim(),
+      ))
+  );
+}
+
+function readPair(row: Rows[number], text: string, latest: boolean, cues?: DialogueCue[]) {
+  const sample = cues && cues.length < 6;
+  if (!latest && !sample) return;
+  const reply = clean(row.reply());
+  const followup = isFollowup(text);
+  if (sample && (reply || !followup)) {
+    cues.push({ request: text, reply, at: Date.parse(row.at), followup });
+  }
+  return reply;
+}
 // Keep the latest outcome tied to its actual request. Only search anchors
 // need enough standalone context to expand a later "continue".
-function recentWork(rows: Rows, query: string, restoring: boolean) {
+function recentWork(rows: Rows, query: string, restoring: boolean, cues?: DialogueCue[]) {
   const requests: string[] = [];
   let result: string | undefined;
   let latestRequest: string | undefined;
@@ -95,9 +121,10 @@ function recentWork(rows: Rows, query: string, restoring: boolean) {
     const text = clean(row.text);
     if (!text) continue;
     const anchor = text !== query.trim() && !isFollowup(text) && text.length >= 6;
-    if (!requests.length && !latestRequest) {
-      const reply = clean(row.reply());
-      if (text === query.trim() && !reply) continue;
+    const latest = !requests.length && !latestRequest;
+    const reply = readPair(row, text, latest, !requests.length ? cues : undefined);
+    if (latest && text === query.trim() && !reply) continue;
+    if (latest) {
       if (reply) result = memoryExcerpt(reply, restoring ? 1536 : 192);
       if (!anchor) latestRequest = memoryExcerpt(text, 128);
     }
@@ -168,8 +195,11 @@ function savedWork(
 
 // Expand only referential prompts. A new subject after compaction must still
 // search for itself. The derived query is local and never replaces user input.
-export function continuationQuery(query: string, work?: ReturnType<typeof workRecall>) {
+export function continuationQuery(
+  query: string,
+  work?: ReturnType<typeof workRecall>,
+  cues: DialogueCue[] = [],
+) {
   if (!work || !isFollowup(query)) return query;
-  const topic = work.requests[0] ?? work.saved?.nextStep;
-  return topic ? query + "\n" + memoryExcerpt(topic, 192) : query;
+  return dialogueQuery(query, cues, work.saved?.nextStep ?? work.requests[0]);
 }
