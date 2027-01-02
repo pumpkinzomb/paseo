@@ -103,6 +103,19 @@ export function HostIdentity({
   const memoryHeader = useMemo(() => ({ title: t("leadIdentity.memory.title") }), [t]);
   const canOpenMemory = connected && memorySupported;
   const ownerError = t("avatar.memoryOwnerRequired");
+  const subscribeToFinish = useCallback(
+    (refresh: () => void) => {
+      if (!client || !memoryAgentId) return;
+      let running = false;
+      return client.on("agent_update", ({ payload }) => {
+        if (payload.kind !== "upsert" || payload.agent.id !== memoryAgentId) return;
+        const active = payload.agent.status === "running" || !!payload.agent.activeTurn;
+        if (!active && running && payload.agent.status === "idle") refresh();
+        running = active;
+      });
+    },
+    [client, memoryAgentId],
+  );
   const manageMemory = useCallback(
     async (operation: OwnerMemoryOperation) => {
       if (!connected || !client) throw new Error("Host disconnected");
@@ -157,7 +170,8 @@ export function HostIdentity({
       return (
         <PersonalMemorySheet
           showProactive={showProactive}
-          key={serverId}
+          key={JSON.stringify([serverId, memoryAgentId])}
+          subscribeToFinish={subscribeToFinish}
           name={name}
           manage={manageMemory}
           onClose={closeMemory}

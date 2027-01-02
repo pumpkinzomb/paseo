@@ -140,9 +140,9 @@ test.describe("Project picker search", () => {
 });
 
 // Projects are parents in the sidebar. Archiving the last workspace leaves the
-// project row in place with a ghost "+ New workspace" child row.
+// project row in place with only the header creation action.
 test.describe("Project with no workspaces persists", () => {
-  test("adding a project starts with only a new-workspace child row", async ({ page }) => {
+  test("adding a project starts with only a header creation action", async ({ page }) => {
     const repo = await createTempGitRepo("empty-project-add-");
     const client = await connectSeedClient();
     let projectId: string | null = null;
@@ -157,9 +157,11 @@ test.describe("Project with no workspaces persists", () => {
       await expect(projectRow).toContainText(path.basename(repo.path));
       await expect(page.getByTestId(`sidebar-workspace-list-${projectId}`)).toHaveCount(0);
 
-      const newWorkspaceRow = page.getByTestId(`sidebar-project-new-workspace-row-${projectId}`);
-      await expect(newWorkspaceRow).toBeVisible({ timeout: 30_000 });
-      await expect(newWorkspaceRow).toContainText("New workspace");
+      const leadButton = page.getByTestId(`sidebar-project-new-worktree-${projectId}-lead`);
+      await expect(leadButton).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator('[data-testid^="sidebar-project-new-workspace-row-"]')).toHaveCount(
+        0,
+      );
 
       const workspaces = await client.fetchWorkspaces({ filter: { projectId } });
       expect(workspaces.entries).toEqual([]);
@@ -180,10 +182,8 @@ test.describe("Project with no workspaces persists", () => {
     try {
       const projectViewKey = projectEquivalenceViewKey(workspace.projectKey);
       const projectRow = page.getByTestId(`sidebar-project-row-${projectViewKey}`);
-      const newWorkspaceRow = page.getByTestId(
-        `sidebar-project-new-workspace-row-${projectViewKey}`,
-      );
-      const globalNewWorkspace = page.getByTestId("sidebar-global-new-workspace");
+      const leadButton = page.getByTestId(`sidebar-project-new-worktree-${projectViewKey}-lead`);
+      const globalNewWorkspace = page.getByTestId("sidebar-section-new-workspace");
 
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
@@ -197,22 +197,25 @@ test.describe("Project with no workspaces persists", () => {
 
       await archiveWorkspaceFromSidebar(page, workspace.workspaceId);
 
-      // The workspace row goes away, but its project parent stays and exposes a
-      // child row for creating the next workspace.
+      // The workspace row goes away, but its project parent stays and keeps its header action.
       await expect(page.getByTestId(workspaceRowTestId(workspace.workspaceId))).toHaveCount(0, {
         timeout: 30_000,
       });
       expect(existsSync(workspace.repoPath)).toBe(true);
       await expect(projectRow).toBeVisible({ timeout: 30_000 });
-      await expect(newWorkspaceRow).toBeVisible({ timeout: 30_000 });
-      await expect(newWorkspaceRow).toContainText("New workspace");
+      await expect(leadButton).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator('[data-testid^="sidebar-project-new-workspace-row-"]')).toHaveCount(
+        0,
+      );
+      await expect(projectRow).not.toHaveAttribute("aria-expanded");
+      await expect(projectRow.getByTestId("sidebar-group-chevron")).toHaveCount(0);
       await expect(globalNewWorkspace).toBeVisible({ timeout: 30_000 });
 
       // The project survives a reload after its last workspace is archived.
       await page.reload();
       await waitForSidebarHydration(page);
       await expect(projectRow).toBeVisible({ timeout: 30_000 });
-      await expect(newWorkspaceRow).toBeVisible({ timeout: 30_000 });
+      await expect(leadButton).toBeVisible({ timeout: 30_000 });
     } finally {
       await workspace.cleanup();
     }
@@ -262,7 +265,7 @@ test.describe("Project remove", () => {
       await expect(projectRow).not.toContainText(workspace.repoPath);
       await expect(
         page.getByTestId(
-          `sidebar-project-new-workspace-row-${projectEquivalenceViewKey(readdedProjectKey)}`,
+          `sidebar-project-new-worktree-${projectEquivalenceViewKey(readdedProjectKey)}-lead`,
         ),
       ).toBeVisible({ timeout: 30_000 });
     } finally {

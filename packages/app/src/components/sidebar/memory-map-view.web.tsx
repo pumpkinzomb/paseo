@@ -75,13 +75,14 @@ function GraphPanel({
   const { t } = useTranslation();
   const host = useRef<HTMLDivElement>(null);
   const graph = useRef<ReturnType<typeof mountNetwork> | null>(null);
-  const [selected, pick] = useState<Point>();
+  const [selection, pick] = useState<Point>();
   const [error, fail] = useState(false);
   const [retry, setRetry] = useState(0);
   const data = useMemo(
     () => buildMemoryMap(snapshot.entries, snapshot.context?.insights, false),
     [snapshot],
   );
+  const selected = selection && data.nodes.find((n) => n.note.key === selection.note.key);
   useEffect(() => {
     let live = true;
     void import("./memory-network.web")

@@ -357,6 +357,7 @@ export class ProactiveSuggestions {
       workspaces: () => Promise<Workspace[]>;
       readFacts?: ReadFacts;
       readTurns?: ReadTurns;
+      maintainMemory?: (anchor: string, active: () => boolean) => Promise<void>;
       reviewDaily?: (
         anchor: string,
         turns: DailyTurn[],
@@ -597,7 +598,7 @@ export class ProactiveSuggestions {
     const notes = result && dailyNotes(result, proofs);
     if (!notes || this.stopped) return;
     const fresh = refs.length ? (await inputs()).reader : reader;
-    await this.write(async (live) => {
+    const committed = await this.write(async (live) => {
       const day = live.weekly?.daily;
       if (
         !day ||
@@ -610,7 +611,12 @@ export class ProactiveSuggestions {
       day.pending = day.pending.filter((r) => !consumed.has(r.originalDigest));
       day.since = at;
       delete day.retryAfter;
+      return true;
     });
+    if (committed && this.deps.maintainMemory && (await this.reviewsFor(anchor))) {
+      const current = this.cached;
+      await this.deps.maintainMemory(anchor, () => !this.stopped && this.cached === current);
+    }
   }
   private async weekReader(w: NonNullable<State["weekly"]>, at: number) {
     const read = this.deps.readTurns;

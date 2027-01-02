@@ -185,7 +185,7 @@ export type SidebarWorkspaceRowSubject = Pick<
   | "waitingOn"
   | "heartbeatCount"
   | "prHint"
->;
+> & { projectName?: string | null };
 
 // A selection checkbox while selecting, the project icon on rows that sit outside their project's
 // group, and the workspace status otherwise. A workspace with no project has no icon to show.
@@ -292,6 +292,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   const workspaceLabel = resolveSidebarWorkspacePrimaryLabel({
     workspace,
     workspaceTitleSource,
+    leadingProjectName,
     summaryProjectName,
   });
   // The workspace carries label names; their colors live in its host's catalog, so the row is

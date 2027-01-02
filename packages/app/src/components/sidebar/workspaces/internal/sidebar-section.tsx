@@ -17,7 +17,7 @@ import { SidebarSectionBody } from "@/components/sidebar/sidebar-section-header"
 import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pin";
 import { useSidebarModelStores } from "./model-provider";
 import { SidebarDragSequence } from "./sidebar-drag-sequence";
-import { SidebarCreateAction, SidebarHeader } from "./sidebar-header";
+import { SidebarHeader } from "./sidebar-header";
 import { SidebarWorkspaceRow } from "./sidebar-workspace-row";
 import type {
   Block,
@@ -360,8 +360,6 @@ function blockKey(block: Block, index: number): string {
       return `sections:${block.testID ?? index}`;
     case "empty":
       return `empty:${block.view}`;
-    case "create":
-      return `create:${block.target.ghostTestID}`;
   }
 }
 
@@ -403,16 +401,6 @@ function SectionBlockView({
         <SidebarProjectEmptyState
           onAddProject={callbacks.onAddProject}
           onImportSession={callbacks.onImportSession}
-        />
-      );
-
-    case "create":
-      return (
-        <SidebarCreateAction
-          visible
-          emptyRow
-          create={block.target}
-          onBeforeCreateNavigate={callbacks.onBeforeCreateNavigate}
         />
       );
   }

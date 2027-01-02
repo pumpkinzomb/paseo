@@ -142,8 +142,30 @@ it.skipIf(process.platform !== "darwin")(
       source.indexOf("struct Item {"),
     );
     const input = `import Foundation
-import CoreGraphics
+import AppKit
 ${logic}
+let target = CGRect(x:-800,y:100,width:600,height:400)
+let point = CGPoint(x:-700,y:200)
+let pair = chromeMousePair(343,target,point)!
+precondition(pair.map { $0.type } == [.leftMouseDown,.leftMouseUp])
+for event in pair {
+  precondition(event.location == point && NSEvent(cgEvent:event)?.windowNumber == 343)
+  precondition(event.getIntegerValueField(.mouseEventClickState) == 1)
+}
+precondition(chromeMousePair(343,target,.zero) == nil)
+precondition(chromeMousePair(0,target,point) == nil)
+let spa = webPressResult("tab",dispatched:true,changed:false,contentChanged:true)
+precondition(spa["contentChangeObserved"] as? Bool == true && spa["navigationObserved"] as? Bool == false)
+precondition(spa["unconfirmed"] as? Bool == true)
+let hit = destinationMatches("Social channels", before:"Workspace", after:" SOCIAL   channels ")
+precondition(hit)
+let result = webPressResult("tab",dispatched:true,changed:false,destination:hit)
+precondition(result["destinationObserved"] as? Bool == true && result["unconfirmed"] as? Bool == false)
+precondition(result["navigationObserved"] as? Bool == false && result["contentChangeObserved"] as? Bool == true)
+for (before,after) in [(nil,"Social channels"),("Social channels","Social channels"),("Workspace","Social channels saved"),("Workspace",nil)] as [(String?,String?)] {
+  precondition(!destinationMatches("Social channels",before:before,after:after))
+}
+precondition(webPressResult("tab",dispatched:false,changed:false,destination:true)["unconfirmed"] as? Bool == true)
 precondition(movieSize(CGSize(width:1400,height:795),scale:1) == CGSize(width:1400,height:794))
 precondition(movieSize(CGSize(width:1400,height:795),scale:2) == CGSize(width:1600,height:908))
 precondition(movieSize(.zero,scale:1) == .zero)
@@ -473,3 +495,75 @@ it("keeps Chrome window selection and recording controls behind the user's work"
   expect(chrome).toContain("event.postToPid(pid)");
   expect(chrome).not.toMatch(/isActive|activate\(|CreateSystemWide|warpMouse|event\.post\(/);
 });
+
+// macOS integration runner with PostEvent permission. Only target our own
+// helper window, never the foreground process or the global mouse stream.
+it.skipIf(process.platform !== "darwin" || process.env.NEKO_TEST_WINDOW_INPUT !== "1")(
+  "delivers exactly one local click inside a background window across processes",
+  () => {
+    const source = readFileSync(
+      new URL("../../native/window-assist.swift", import.meta.url),
+      "utf8",
+    );
+    const pair = source.slice(
+      source.indexOf("func chromeMousePair("),
+      source.indexOf("struct Item {"),
+    );
+    const post = source.slice(
+      source.indexOf("    for event in pair {", source.indexOf("static func handleChromePress")),
+      source.indexOf("    let deadline", source.indexOf("static func handleChromePress")),
+    );
+    const dir = mkdtempSync(join(tmpdir(), "neko-click-"));
+    try {
+      const file = join(dir, "probe.swift");
+      const exe = join(dir, "probe");
+      writeFileSync(
+        file,
+        `import AppKit
+${pair}
+if CommandLine.arguments.count == 4 {
+  let pid = getppid()
+  let args = CommandLine.arguments
+  let frame = CGRect(x:Double(args[2])!,y:Double(args[3])!,width:200,height:180)
+  let pair = chromeMousePair(UInt32(args[1])!,frame,CGPoint(x:frame.minX+75,y:frame.minY+50))!
+  precondition(CGPreflightPostEventAccess())
+  ${post}
+  RunLoop.current.run(until:Date(timeIntervalSinceNow:0.25))
+  exit(0)
+}
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+class Receiver:NSView {
+  var points = [CGPoint]()
+  override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
+  override func mouseDown(with event:NSEvent) { precondition(points.isEmpty); points.append(event.locationInWindow) }
+  override func mouseUp(with event:NSEvent) { precondition(points.count == 1); points.append(event.locationInWindow) }
+}
+let w = NSWindow(contentRect:CGRect(x:20,y:20,width:200,height:180),styleMask:.borderless,backing:.buffered,defer:false)
+w.isOpaque=false
+w.backgroundColor = .clear
+w.hasShadow=false
+let receiver = Receiver(frame:CGRect(x:0,y:0,width:200,height:180))
+w.contentView = receiver
+w.level = NSWindow.Level(rawValue:-1)
+w.orderBack(nil)
+let child = Process()
+child.executableURL = URL(fileURLWithPath:CommandLine.arguments[0])
+child.arguments = [String(w.windowNumber),String(Double(w.frame.minX)),String(Double(NSScreen.screens[0].frame.height-w.frame.maxY))]
+DispatchQueue.main.async { try! child.run() }
+Timer.scheduledTimer(withTimeInterval:2,repeats:false) { _ in
+  precondition(receiver.points == [CGPoint(x:75,y:130),CGPoint(x:75,y:130)])
+  print("ok")
+  exit(0)
+}
+app.run()
+`,
+      );
+      execFileSync("swiftc", [file, "-o", exe], { timeout: 30000 });
+      expect(execFileSync(exe, [], { encoding: "utf8", timeout: 8000 }).trim()).toBe("ok");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  42000,
+);

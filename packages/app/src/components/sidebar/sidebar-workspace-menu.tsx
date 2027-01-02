@@ -1,3 +1,4 @@
+import { SIDEBAR_ACTION_INK, SIDEBAR_ACTION_RADIUS } from "./sidebar-metrics";
 import { useMemo, type ComponentProps, type PropsWithChildren, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { GestureResponderEvent, PressableStateCallbackType } from "react-native";
@@ -58,7 +59,7 @@ const foregroundMutedColorMapping = (theme: Theme) => ({
 
 const ThemedMoreVertical = withUnistyles(MoreVertical);
 /** Larger on touch so the kebab is an easy tap target. */
-const KEBAB_BOX = { touch: 32, pointer: 18 };
+const KEBAB_BOX = { touch: 32, pointer: SIDEBAR_ACTION_INK };
 /** Trimmed top slop prevents overlap with the touch project '+' button immediately above. */
 const KEBAB_HIT_SLOP = { top: 4, bottom: 8, left: 8, right: 8 } as const;
 const ThemedCopy = withUnistyles(Copy);
@@ -83,7 +84,7 @@ const pinLeadingIcon = <ThemedPin size={14} uniProps={foregroundMutedColorMappin
 const unpinLeadingIcon = <ThemedPinOff size={14} uniProps={foregroundMutedColorMapping} />;
 
 /** Pointer-only, so it is always the kebab's pointer size. */
-const ARCHIVE_BUTTON_SIZE = 18;
+const ARCHIVE_BUTTON_SIZE = SIDEBAR_ACTION_INK;
 /** Keeps a press aimed at the kebab from landing on the one-click archive. */
 const ARCHIVE_BUTTON_KEBAB_GAP = 8;
 /** The width the archive button and its gap take up left of the kebab. */
@@ -555,7 +556,7 @@ const styles = StyleSheet.create((theme) => ({
     height: bySizing(KEBAB_BOX),
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 4,
+    borderRadius: SIDEBAR_ACTION_RADIUS,
     // The padded hit box grows out from the dots, which sit on the trailing glyph rail.
     marginRight: trailingRailMargin(KEBAB_BOX),
   },
@@ -570,6 +571,6 @@ const styles = StyleSheet.create((theme) => ({
     marginRight: ARCHIVE_BUTTON_KEBAB_GAP,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 4,
+    borderRadius: SIDEBAR_ACTION_RADIUS,
   },
 }));

@@ -13,6 +13,9 @@ const observation = "화면을 만들 때 기존 화면과 결과를 비교해�
 import type { DailyOutput, DailyTurn } from "./daily-review.js";
 import type { Hit } from "./linked-memory.js";
 async function fixture(daily = false) {
+  const maintainMemory = vi.fn(async (_anchor: string, active: () => boolean) => {
+    expect(active()).toBe(true);
+  });
   const hits: Hit[] = [];
   const reflect = vi.fn(
     async (_turns: DailyTurn[]): Promise<DailyOutput | undefined> => ({
@@ -49,6 +52,7 @@ async function fixture(daily = false) {
                 : [];
             })
         : undefined,
+      maintainMemory,
       reviewDaily: daily ? async (_, turns) => reflect(turns) : undefined,
       readFacts: (refs) =>
         refs.flatMap((r) => {
@@ -80,6 +84,7 @@ async function fixture(daily = false) {
   };
   return {
     home,
+    maintainMemory,
     reflect,
     hits,
     now: () => now,
@@ -309,6 +314,8 @@ test("daily review includes short responses once across restart and supplies wee
     await Promise.all([f.e.check(), f.e.check()]);
     await f.make().check();
     expect(f.reflect).toHaveBeenCalledTimes(1);
+    expect(f.maintainMemory).toHaveBeenCalledTimes(1);
+    expect(f.maintainMemory.mock.calls[0]?.[0]).toBe("root");
     expect(f.reflect.mock.calls[0]?.[0][0]?.request).toBe("두 번째로");
     f.advance(6 * 86400000);
     await f.make().check();

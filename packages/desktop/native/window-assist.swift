@@ -1292,10 +1292,46 @@ func movieSize(_ size: CGSize, scale: CGFloat) -> CGSize {
   return CGSize(width:max(2,floor(size.width * ratio / 2)*2),
                 height:max(2,floor(size.height * ratio / 2)*2))
 }
-func webPressResult(_ ref:String, dispatched:Bool, changed:Bool) -> [String:Any] {
+func destinationMatches(_ label:String, before:String?, after:String?) -> Bool {
+  func normalize(_ text:String) -> String {
+    text.split(whereSeparator: { $0.isWhitespace }).joined(separator:" ").lowercased()
+  }
+  guard let before, let after, !label.isEmpty, label.count < 120, after.count < 120 else { return false }
+  let target = normalize(label)
+  return !target.isEmpty && normalize(before) != target && normalize(after) == target
+}
+func webPressResult(_ ref:String, dispatched:Bool, changed:Bool, contentChanged:Bool = false,
+                    destination:Bool = false) -> [String:Any] {
   // A navigation signal is evidence, never a claim that the requested task succeeded.
-  ["ref":ref,"dispatched":dispatched,"navigationObserved":dispatched && changed,
-   "unconfirmed":true,"refreshRequired":true,"retryAutomatically":false]
+  ["ref":ref,"dispatched":dispatched,"navigationObserved":dispatched && changed,"contentChangeObserved":dispatched && (contentChanged || destination),
+   "destinationObserved":dispatched && destination,"unconfirmed":!(dispatched && destination),"refreshRequired":true,"retryAutomatically":false]
+}
+// Construct a window-addressed AppKit event, then restore Quartz screen coordinates.
+// The pointer hint fields alone do not set the NSWindow receiving a posted event.
+func chromeMousePair(_ number: CGWindowID, _ frame: CGRect, _ point: CGPoint) -> [CGEvent]? {
+  guard number != 0, frame.contains(point) else { return nil }
+  let local = CGPoint(x:point.x - frame.minX, y:frame.maxY - point.y)
+  // AppKit discards the local point on cross-process delivery (often -1,-1).
+  // This optional CoreGraphics SPI uses top-left window coordinates. Never
+  // substitute an untargeted click if the running OS lacks it.
+  guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern:-2), "CGEventSetWindowLocation") else { return nil }
+  let setLocal = unsafeBitCast(symbol, to:(@convention(c) (CGEvent, CGPoint) -> Void).self)
+  let now = ProcessInfo.processInfo.systemUptime
+  var pair = [CGEvent]()
+  for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+    guard let event = NSEvent.mouseEvent(with:type, location:local, modifierFlags:[],
+      timestamp:now, windowNumber:Int(number), context:nil, eventNumber:1, clickCount:1,
+      pressure:type == .leftMouseDown ? 1 : 0)?.cgEvent else { return nil }
+    event.location = point
+    setLocal(event,CGPoint(x:local.x,y:point.y-frame.minY))
+    event.flags = []
+    event.setIntegerValueField(.mouseEventClickState,value:1)
+    event.setIntegerValueField(.mouseEventWindowUnderMousePointer,value:Int64(number))
+    event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,value:Int64(number))
+    guard NSEvent(cgEvent:event)?.windowNumber == Int(number) else { return nil }
+    pair.append(event)
+  }
+  return pair
 }
 struct Item {
   let node: AXUIElement
@@ -1482,6 +1518,55 @@ var refs = [String: Item]()
     guard let index = target.resolve(in:candidates).index else { return nil }
     return candidates[index].number
   }
+  // Observe SPA state without returning page text or interpreting unrelated changes as success.
+  static func webState(_ node: AXUIElement) -> [String]? {
+    guard let owner = attr(node,kAXWindowAttribute), CFEqual(owner,window) else { return nil }
+    return ["AXSelected","AXExpanded","AXCurrent","AXValue"].map { key in
+      if let value = attr(node,key) as? NSNumber { return value.stringValue }
+      return attr(node,key) as? String ?? ""
+    }
+  }
+  // Stay in the clicked document. A sidebar label, tooltip, toast or unrelated
+  // DOM mutation is not evidence that the requested view opened.
+  static func navigationArea(_ node: AXUIElement) -> AXUIElement? {
+    var area: AXUIElement?
+    var navigation = string(node,kAXRoleAttribute) == "AXTab"
+    _ = ancestor(node) { parent in
+      let role = string(parent,kAXRoleAttribute)
+      if role == "AXTabGroup" || string(parent,kAXSubroleAttribute) == "AXLandmarkNavigation" { navigation = true }
+      if role != "AXWebArea" { return false }
+      if navigation { area = parent }
+      return true
+    }
+    return area
+  }
+  static func mainHeading(_ area: AXUIElement) -> String? {
+    guard let owner = attr(area,kAXWindowAttribute), CFEqual(owner,window),
+          let frame = bounds(area) else { return nil }
+    let limit = ProcessInfo.processInfo.systemUptime + 0.2
+    var stack = [(area,false,false)]
+    for _ in 0..<180 {
+      guard ProcessInfo.processInfo.systemUptime < limit else { return nil }
+      guard let (node,inMain,inHeader) = stack.popLast() else { return "" }
+      let role = string(node,kAXRoleAttribute)
+      let sub = string(node,kAXSubroleAttribute)
+      if ["AXLandmarkNavigation","AXLandmarkComplementary","AXLandmarkBanner","AXApplicationAlert","AXApplicationStatus"].contains(sub)
+          || ["AXButton","AXLink","AXTextField","AXTextArea","AXMenu","AXDialog"].contains(role)
+          || (role == "AXWebArea" && !CFEqual(node,area)) || attr(node,"AXHidden") as? Bool == true { continue }
+      let main = inMain || sub == "AXLandmarkMain"
+      let header = inHeader || (main && sub == "AXSectionHeader") || role == "AXHeading"
+      if header && (role == "AXStaticText" || role == "AXHeading"),
+         let rect = bounds(node), !rect.isEmpty, frame.intersects(rect) {
+        let title = string(node,kAXTitleAttribute)
+        let value = title.isEmpty ? string(node,kAXValueAttribute) : title
+        if !value.isEmpty { return value }
+      }
+      let children = attr(node,kAXChildrenAttribute) as? [AXUIElement] ?? []
+      guard children.count <= 180 else { return nil }
+      stack.append(contentsOf: children.reversed().map { ($0,main,header) })
+    }
+    return nil
+  }
   static func handleChromePress(_ item: Item, _ ref:String) -> Bool {
     var pid:pid_t = 0
     guard !conversationOnly, AXUIElementGetPid(window,&pid) == .success,
@@ -1490,6 +1575,9 @@ var refs = [String: Item]()
       ancestor(item.node,matches:{string($0,kAXRoleAttribute) == "AXWebArea"}) else { return false }
     refs.removeAll()
     let before = webDocument(window)
+    let initial = webState(item.node)
+    let area = navigationArea(item.node)
+    let originalHeading = area.flatMap(mainHeading)
     let point = CGPoint(x:item.rect.midX,y:item.rect.midY)
     var hit: AXUIElement?
     guard valid(), !item.rect.isEmpty, let number = chromeWindowNumber(pid),
@@ -1498,29 +1586,40 @@ var refs = [String: Item]()
       let hit, ancestor(hit,matches:{CFEqual($0,item.node)}),
       let owner = attr(item.node,kAXWindowAttribute), CFEqual(owner,window),
       bounds(item.node) == item.rect,
-      let down = CGEvent(mouseEventSource:nil,mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),
-      let up = CGEvent(mouseEventSource:nil,mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left),
+      let frame = bounds(window),
+      bounds(window) == frame,
       valid(), chromeWindowNumber(pid) == number, string(window,kAXTitleAttribute) == snapshotTitle else {
         var result = webPressResult(ref,dispatched:false,changed:false)
         result["reason"] = "web_window_or_control_changed"
         send(result); return true
     }
-    for event in [down,up] {
-      event.setIntegerValueField(.mouseEventClickState,value:1)
-      event.flags = []
-      event.setIntegerValueField(.mouseEventWindowUnderMousePointer,value:Int64(number))
-      event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,value:Int64(number))
+    guard let pair = chromeMousePair(number,frame,point) else {
+      var result = webPressResult(ref,dispatched:false,changed:false)
+      result["reason"] = "window_input_unavailable_use_connected_tab"
+      send(result); return true
+    }
+    for event in pair {
+      event.setIntegerValueField(.eventTargetUnixProcessID,value:Int64(pid))
       event.postToPid(pid)
     }
-    let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+    let deadline = ProcessInfo.processInfo.systemUptime + 1.2
+    var destination = false
+    var nextHeadingCheck = 0.0
+    var contentChanged = false
     var changed = false
     repeat {
       RunLoop.current.run(until:Date(timeIntervalSinceNow:0.08))
       guard valid() else { break }
+      if let initial, let current = webState(item.node), initial != current { contentChanged = true }
+      if let area, let originalHeading, ProcessInfo.processInfo.systemUptime >= nextHeadingCheck {
+        destination = destinationMatches(item.text,before:originalHeading,after:mainHeading(area))
+        nextHeadingCheck = ProcessInfo.processInfo.systemUptime + 0.2
+      }
       if string(window,kAXTitleAttribute) != snapshotTitle { changed = true; break }
       if let before, let after = webDocument(window), before != after { changed = true; break }
-    } while ProcessInfo.processInfo.systemUptime < deadline
-    send(webPressResult(ref,dispatched:true,changed:changed))
+    } while !destination && ProcessInfo.processInfo.systemUptime < deadline
+    destination = destination && valid() && chromeWindowNumber(pid) == number
+    send(webPressResult(ref,dispatched:true,changed:changed,contentChanged:contentChanged,destination:destination))
     return true
   }
   static func list() {

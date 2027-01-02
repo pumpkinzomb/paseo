@@ -2316,3 +2316,42 @@ test("duplicate compaction events do not repeat a failed handoff for identical i
   await expect(run()).rejects.toThrow("No usable handoff");
   expect(generate).toHaveBeenCalledTimes(2);
 });
+
+test("repair rebuilds missing semantic edges at the same notebook revision", async () => {
+  const { memory, catalog, accept } = await fixture();
+  for (const key of ["A", "B"])
+    await memory.apply({ kind: "save", key, text: key + " unique note" }, accept);
+  const vectors = vi
+    .spyOn(catalog, "notebookVectors")
+    .mockResolvedValueOnce([new Float32Array([1, 0]), new Float32Array([0, 1])])
+    .mockResolvedValue([new Float32Array([1, 0]), new Float32Array([1, 0])]);
+  await memory.refreshNetwork(accept);
+  const before = await memory.read();
+  const result = await memory.organize("a", ["a"], accept, { action: "repair" });
+  expect(vectors).toHaveBeenCalledTimes(2);
+  expect(result).toMatchObject({
+    revision: before.revision,
+    notes: 2,
+    semantic: true,
+    suggested: 1,
+  });
+  expect(await memory.read()).toEqual(before);
+  expect((await memory.context(["a"])).insights?.[0]?.related).toContain("B");
+});
+
+test("daily map reconciliation repairs missing rows without rewriting notes or healthy indexes", async () => {
+  const { memory, catalog, accept, db } = await fixture();
+  for (const key of ["A", "B"])
+    await memory.apply({ kind: "save", key, text: key + " unique note" }, accept);
+  const before = await memory.read();
+  const sync = vi.spyOn(catalog, "personal");
+  db.write((sql) => sql.exec("DELETE FROM local_memory_records WHERE kind='personal'"));
+  await memory.reconcileMap(() => false);
+  expect(sync).not.toHaveBeenCalled();
+  expect(catalog.notebookHealth(before).stale).toBe(true);
+  await memory.reconcileMap(accept);
+  expect(catalog.notebookHealth(before).stale).toBe(false);
+  await memory.reconcileMap(accept);
+  expect(sync).toHaveBeenCalledTimes(1);
+  expect(await memory.read()).toEqual(before);
+});

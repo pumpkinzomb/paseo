@@ -1,6 +1,6 @@
 import { isLegacyMemoryTopic } from "@getpaseo/protocol/memory-quality";
 import { MemoryMap } from "./memory-map-view";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -15,6 +15,12 @@ import { confirmDialog } from "@/utils/confirm-dialog";
 type Manage = (operation: OwnerMemoryOperation) => Promise<OwnerMemorySnapshot>;
 type Entry = OwnerMemorySnapshot["entries"][number];
 
+function savedEntries(snapshot: OwnerMemorySnapshot) {
+  return snapshot.entries
+    .filter((entry) => !isLegacyMemoryTopic(entry))
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+}
+
 const pageSize = 25;
 function useNotebookPage(snapshot?: OwnerMemorySnapshot) {
   const { t } = useTranslation();
@@ -25,7 +31,7 @@ function useNotebookPage(snapshot?: OwnerMemorySnapshot) {
   const previous = useCallback(() => setRequested(page - 1), [page]);
   const next = useCallback(() => setRequested(page + 1), [page]);
   const reveal = useCallback((data: OwnerMemorySnapshot, key: string) => {
-    const index = data.entries.findIndex(
+    const index = savedEntries(data).findIndex(
       (item) => item.key.toLowerCase() === key.normalize("NFKC").trim().toLowerCase(),
     );
     if (index >= 0) setRequested(Math.floor(index / pageSize));
@@ -49,12 +55,14 @@ function useNotebookPage(snapshot?: OwnerMemorySnapshot) {
 
 export function PersonalMemorySheet({
   name,
+  subscribeToFinish,
   manage,
   onClose,
   showProactive = false,
   fromProfile = false,
 }: {
   name: string;
+  subscribeToFinish?: (refresh: () => void) => (() => void) | undefined;
   showProactive?: boolean;
   fromProfile?: boolean;
   manage: Manage;
@@ -62,7 +70,11 @@ export function PersonalMemorySheet({
 }) {
   const { t, i18n } = useTranslation();
   const [snapshot, setSnapshot] = useState<OwnerMemorySnapshot>();
-  const { visibleEntries, pager, reveal } = useNotebookPage(snapshot);
+  const notebook = useMemo(
+    () => snapshot && { ...snapshot, entries: savedEntries(snapshot) },
+    [snapshot],
+  );
+  const { visibleEntries, pager, reveal } = useNotebookPage(notebook);
   const [failure, setFailure] = useState("");
   const [loading, setLoading] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -79,6 +91,8 @@ export function PersonalMemorySheet({
     [t, name, local],
   );
 
+  const deferred = useRef(false);
+  const editing = !!editor || busy;
   const loadError = t("leadIdentity.failed");
   useEffect(() => {
     let live = true;
@@ -248,31 +262,27 @@ export function PersonalMemorySheet({
     const editNote = (entry: Entry) => () => select(entry);
     return { saveNote, removeNote, toggleMemory, addNote, editNote };
   }, [snapshot, change, keyInput, textInput, select, t]);
-  const mapSnapshot = useMemo(
-    () =>
-      snapshot && {
-        ...snapshot,
-        entries: snapshot.entries.filter((entry) => !isLegacyMemoryTopic(entry)),
-      },
-    [snapshot],
-  );
-  const memoryMap = mapSnapshot && (
-    <MemoryMap snapshot={mapSnapshot} edit={select} busy={busy} editing={!!editor} />
-  );
-  const linkedVisible = snapshot ? showLinked(snapshot, editor) : false;
-  const linkedPanel = linkedVisible ? <LinkedMemorySearch manage={manage} /> : null;
-  function renderExcludedHint() {
-    const excluded =
-      snapshot && mapSnapshot ? snapshot.entries.length - mapSnapshot.entries.length : 0;
-    return snapshot?.enabled && !editor && excluded > 0 ? (
-      <Text style={styles.detail} testID="memory-map-excluded">
-        {t("leadIdentity.history.mapExcluded", { total: excluded })}
-      </Text>
-    ) : null;
+  useEffect(() => {
+    if (!editing && deferred.current) {
+      deferred.current = false;
+      reload();
+    }
+    return subscribeToFinish?.(() => {
+      if (editing) deferred.current = true;
+      else reload();
+    });
+  }, [subscribeToFinish, reload, editing]);
+  function renderExtras() {
+    if (!snapshot) return null;
+    return (
+      <>
+        {snapshot.enabled && snapshot.context && <MemoryGaps context={snapshot.context} />}
+        {showProactive && proactiveActions && renderProactive(proactiveActions)}
+      </>
+    );
   }
-
   function renderNotebook() {
-    if (!actions || !snapshot) return null;
+    if (!actions || !snapshot || !notebook) return null;
     const newKey = keyInput.normalize("NFKC").trim().toLowerCase();
     const duplicate =
       editor === "add" &&
@@ -280,10 +290,9 @@ export function PersonalMemorySheet({
     const { saveNote, removeNote, toggleMemory, addNote, editNote } = actions;
     return (
       <>
-        {linkedPanel}
         <View style={styles.listHeader}>
           <Text accessibilityRole="header" style={styles.heading}>
-            {t("avatar.memoryEntries")}
+            {t("avatar.memoryEntries")} · {notebook.entries.length}
           </Text>
           <Button
             size="sm"
@@ -295,8 +304,10 @@ export function PersonalMemorySheet({
             {t("leadIdentity.memory.new")}
           </Button>
         </View>
-        {memoryMap}
-        {renderExcludedHint()}
+        <MemoryMap snapshot={notebook} edit={select} busy={busy} editing={!!editor} />
+        {showLinked(snapshot, editor) && (
+          <LinkedNotebooks manage={manage} hasNotes={!!notebook.entries.length} />
+        )}
         {editor ? (
           <View style={styles.panel} testID="lead-memory-editor">
             <Text accessibilityRole="header" style={styles.heading}>
@@ -341,7 +352,7 @@ export function PersonalMemorySheet({
             </View>
           </View>
         ) : null}
-        {!snapshot.entries.length && !editor ? (
+        {!notebook.entries.length && !editor ? (
           <Text selectable style={styles.detail} testID="lead-memory-empty">
             {t("avatar.memoryEmpty")}
           </Text>
@@ -384,8 +395,7 @@ export function PersonalMemorySheet({
         <Button variant="outline" disabled={busy || editor !== null} onPress={toggleMemory}>
           {t(snapshot.enabled ? "leadIdentity.memory.pause" : "leadIdentity.memory.resume")}
         </Button>
-        {snapshot.enabled && snapshot.context && <ConversationHistory context={snapshot.context} />}
-        {showProactive && proactiveActions && renderProactive(proactiveActions)}
+        {renderExtras()}
       </>
     );
   }
@@ -465,118 +475,24 @@ const styles = StyleSheet.create((theme) => ({
   actions: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[2] },
 }));
 
-function ConversationHistory({
-  context,
-}: {
-  context: NonNullable<OwnerMemorySnapshot["context"]>;
-}) {
+function MemoryGaps({ context }: { context: NonNullable<OwnerMemorySnapshot["context"]> }) {
   const { t, i18n } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
-  const { checkpoint, compactions, episodes } = context;
-  const [past, setPast] = useState(false);
-  const togglePast = useCallback(() => setPast((v) => !v), []);
-  const toggleExpanded = useCallback(() => setExpanded((v) => !v), []);
+  if (!context.gaps?.length) return null;
   const date = (at: string) => new Date(at).toLocaleString(i18n.language);
   return (
-    <>
-      <View style={styles.panel}>
-        <Text style={styles.heading}>{t("leadIdentity.history.recent")}</Text>
-        <Text style={styles.detail}>
-          {t("leadIdentity.history.pending", { total: context.pending })}
+    <View style={styles.panel}>
+      <Text style={styles.heading}>
+        {t("leadIdentity.history.gaps", { total: context.gapCount ?? context.gaps.length })}
+      </Text>
+      {context.gaps.map((gap) => (
+        <Text selectable key={gap.id} style={styles.detail}>
+          {date(gap.from)} – {date(gap.to)} · {gap.provider} ·{" "}
+          {t(`leadIdentity.history.gap_${gap.reason}` as const)}
         </Text>
-        {context.gaps?.length ? (
-          <View>
-            <Text style={styles.heading}>
-              {t("leadIdentity.history.gaps", { total: context.gapCount ?? context.gaps.length })}
-            </Text>
-            {context.gaps.map((gap) => (
-              <Text selectable key={gap.id} style={styles.detail}>
-                {date(gap.from)} – {date(gap.to)} · {gap.provider} ·{" "}
-                {t(`leadIdentity.history.gap_${gap.reason}` as const)}
-              </Text>
-            ))}
-            <Text style={styles.detail}>{t("leadIdentity.history.retryHint")}</Text>
-          </View>
-        ) : null}
-        {context.recovery && (
-          <Text selectable style={styles.detail}>
-            {t("leadIdentity.history.recovery", { experiences: 0, ...context.recovery })}
-          </Text>
-        )}
-        {episodes.slice(0, past ? 6 : 1).map((episode) => (
-          <View key={episode.at}>
-            <Text style={styles.heading}>{date(episode.at)}</Text>
-            {episode.requests.map((request) => (
-              <Text selectable key={request} style={styles.detail}>
-                • {request}
-              </Text>
-            ))}
-          </View>
-        ))}
-        {episodes.length > 1 && (
-          <Button variant="outline" onPress={togglePast}>
-            {t(past ? "leadIdentity.history.less" : "leadIdentity.history.earlier")}
-          </Button>
-        )}
-      </View>
-      {checkpoint && (
-        <View style={styles.panel}>
-          <Text style={styles.heading}>
-            {t("leadIdentity.history.checkpoint")} · {date(checkpoint.savedAt)}
-          </Text>
-          <Text selectable style={styles.detail}>
-            {checkpoint.progress}
-          </Text>
-          <Text selectable style={styles.detail}>
-            {checkpoint.nextStep}
-          </Text>
-        </View>
-      )}
-      <View style={styles.panel}>
-        <Text style={styles.heading}>{t("leadIdentity.history.compactions")}</Text>
-        {!compactions.length && (
-          <Text style={styles.detail}>{t("leadIdentity.history.empty")}</Text>
-        )}
-        {compactions.slice(0, expanded ? 5 : 1).map((event) => (
-          <View key={event.at} style={styles.panel}>
-            <Text style={styles.heading}>
-              {date(event.at)}
-              {event.preTokens != null
-                ? " · " +
-                  t("leadIdentity.history.before", { total: event.preTokens.toLocaleString() })
-                : ""}
-            </Text>
-            <Text style={styles.detail}>
-              {t(
-                event.summary
-                  ? "leadIdentity.history.provider"
-                  : fallbackLabel(event.requests.length),
-              )}
-            </Text>
-            {event.summary ? (
-              <Text selectable style={styles.detail}>
-                {event.summary}
-              </Text>
-            ) : (
-              Array.from(new Set(event.requests)).map((request) => (
-                <Text selectable key={request} style={styles.detail}>
-                  • {request}
-                </Text>
-              ))
-            )}
-          </View>
-        ))}
-        {compactions.length > 1 && (
-          <Button variant="outline" onPress={toggleExpanded}>
-            {t(expanded ? "leadIdentity.history.less" : "leadIdentity.history.more")}
-          </Button>
-        )}
-      </View>
-    </>
+      ))}
+      <Text style={styles.detail}>{t("leadIdentity.history.retryHint")}</Text>
+    </View>
   );
-}
-function fallbackLabel(count: number) {
-  return count ? "leadIdentity.history.restored" : "leadIdentity.history.unavailable";
 }
 
 function Insight({ snapshot, name }: { snapshot: OwnerMemorySnapshot; name: string }) {
@@ -615,6 +531,21 @@ function Insight({ snapshot, name }: { snapshot: OwnerMemorySnapshot; name: stri
 }
 function showLinked(snapshot: OwnerMemorySnapshot, editor: string | null) {
   return snapshot.enabled && snapshot.context?.canSearchLeads && !editor;
+}
+function LinkedNotebooks({ manage, hasNotes }: { manage: Manage; hasNotes: boolean }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const toggle = useCallback(() => setOpen((value) => !value), []);
+  return (
+    <>
+      {hasNotes && (
+        <Button variant="outline" onPress={toggle} testID="linked-memory-toggle">
+          {t(open ? "leadIdentity.history.less" : "leadIdentity.history.network")}
+        </Button>
+      )}
+      {(open || !hasNotes) && <LinkedMemorySearch manage={manage} />}
+    </>
+  );
 }
 function LinkedMemorySearch({ manage }: { manage: Manage }) {
   const { t } = useTranslation();

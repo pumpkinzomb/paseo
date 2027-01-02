@@ -1,3 +1,4 @@
+import { userEvent } from "vitest/browser";
 import { noteReply, useCoordinatorInbox } from "@/default-assistant/coordinator-unread";
 import React, { type ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -321,7 +322,7 @@ it("shows the full host on hover without crowding the coordinator name", async (
   await screen.findByText("Nova");
   const button = screen.getByTestId("sidebar-coordinator");
   expect(button.textContent).toBe("Nova");
-  fireEvent.mouseEnter(button);
+  await userEvent.hover(button);
   expect(await screen.findByText("zombcat-home Pro")).toBeTruthy();
 });
 it("keeps the personal lead while its host is offline", async () => {

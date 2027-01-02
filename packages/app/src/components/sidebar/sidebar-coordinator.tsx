@@ -1,3 +1,4 @@
+import { SidebarActionGlyph } from "@/components/sidebar/sidebar-action-glyph";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { useCoordinatorInbox, unreadCount } from "@/default-assistant/coordinator-unread";
 import { useCoordinatorFollowUps } from "./sidebar-proactive-suggestions";
@@ -615,7 +616,6 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  hover: { backgroundColor: theme.colors.surfaceSidebarHover },
   name: {
     flexShrink: 1,
     minWidth: 0,
@@ -792,20 +792,23 @@ function CoordinatorRow({
           testID="coordinator-brief-button"
           disabled={open.isPending}
           style={styles.settings}
-          highlightStyle={styles.hover}
           onPress={brief}
         >
-          <DensityIcon icon={Inbox} size="sm" color="foregroundMuted" />
-          {alerts + suggestions > 0 && (
-            <View
-              pointerEvents="none"
-              style={[styles.badge, alerts > 0 && styles.warningBadge]}
-              testID="coordinator-brief-count"
-            >
-              <Text style={[styles.count, alerts > 0 && styles.warningCount]}>
-                {alerts + suggestions > 9 ? "9+" : alerts + suggestions}
-              </Text>
-            </View>
+          {(state) => (
+            <>
+              <SidebarActionGlyph icon={Inbox} {...state} />
+              {alerts + suggestions > 0 && (
+                <View
+                  pointerEvents="none"
+                  style={[styles.badge, alerts > 0 && styles.warningBadge]}
+                  testID="coordinator-brief-count"
+                >
+                  <Text style={[styles.count, alerts > 0 && styles.warningCount]}>
+                    {alerts + suggestions > 9 ? "9+" : alerts + suggestions}
+                  </Text>
+                </View>
+              )}
+            </>
           )}
         </PressHighlight>
       )}
@@ -816,10 +819,9 @@ function CoordinatorRow({
           testID="coordinator-settings"
           disabled={open.isPending}
           style={styles.settings}
-          highlightStyle={styles.hover}
           onPress={choose}
         >
-          <DensityIcon icon={Settings2} size="sm" color="foregroundMuted" />
+          {(state) => <SidebarActionGlyph icon={Settings2} {...state} />}
         </PressHighlight>
       )}
     </View>

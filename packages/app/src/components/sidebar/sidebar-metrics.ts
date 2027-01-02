@@ -77,7 +77,9 @@ export const SIDEBAR_TITLE_GAP = SPACING[2];
 /** A workspace row's padding, above its title line and below its last line. */
 const ROW_PADDING = { touch: SPACING[2], pointer: 5 } satisfies SizingValue;
 
-const MIN_HEIGHT = { touch: ROW_HEIGHTS.touch, pointer: 30 };
+export const MIN_HEIGHT = { touch: ROW_HEIGHTS.touch, pointer: 30 };
+export const SIDEBAR_ACTION_INK = 18;
+export const SIDEBAR_ACTION_RADIUS = 4;
 export const SIDEBAR_MIN_HEIGHT = bySizing(MIN_HEIGHT);
 export const SIDEBAR_NESTING = bySizing({ touch: SPACING[4], pointer: SPACING[3] });
 /** A workspace row's title line, which centres its avatar. */

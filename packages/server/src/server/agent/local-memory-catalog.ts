@@ -567,6 +567,23 @@ export class LocalMemoryCatalog {
     );
   }
 
+  notebookHealth(snapshot: OwnerMemorySnapshot) {
+    const rows = this.db.read((sql) =>
+      sql.all<{ locator: string; fingerprint: string | null; missing: number }>(
+        `SELECT locator,fingerprint,vector IS NULL AS missing FROM local_memory_records
+         WHERE user_id=(SELECT user_id FROM local_memory_profile WHERE singleton=1)
+         AND kind='personal' AND project_id=? AND deleted_at IS NULL`,
+        this.scope,
+      ),
+    );
+    const fingerprints = new Map(rows.map((r) => [r.locator, r.fingerprint]));
+    return {
+      stale:
+        rows.length !== snapshot.entries.length ||
+        snapshot.entries.some((e) => fingerprints.get(this.locator(e.key)) !== digest(e)),
+      missingVectors: !!this.model && rows.some((r) => r.missing),
+    };
+  }
   personal(snapshot: OwnerMemorySnapshot) {
     return this.sync(
       "personal",
@@ -625,7 +642,7 @@ function reconcile(
         locator,
       )
     : sql.all<Row>(
-        "SELECT id, project_id, locator, fingerprint FROM local_memory_records WHERE user_id=? AND kind=? AND (kind!='personal' OR project_id=?)",
+        "SELECT id, project_id, locator, CASE WHEN deleted_at IS NULL THEN fingerprint END AS fingerprint FROM local_memory_records WHERE user_id=? AND kind=? AND (kind!='personal' OR project_id=?)",
         profile.user_id,
         kind,
         scope,

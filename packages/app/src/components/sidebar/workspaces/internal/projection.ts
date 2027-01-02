@@ -168,7 +168,6 @@ function areCreateTargetsEqual(a: CreateTarget | null, b: CreateTarget | null): 
     return (
       a.displayName === b.displayName &&
       a.testID === b.testID &&
-      a.ghostTestID === b.ghostTestID &&
       areProjectHostTargetEqual(a.fallbackHost, b.fallbackHost) &&
       areProjectHostTargetsEqual(a.connectedHosts, b.connectedHosts)
     );
@@ -257,9 +256,6 @@ function reuseBlock(prev: Block | undefined, next: Block): Block {
   }
   if (prev.kind === "empty" && next.kind === "empty") {
     return prev.view === next.view ? prev : next;
-  }
-  if (prev.kind === "create" && next.kind === "create") {
-    return areCreateTargetsEqual(prev.target, next.target) ? prev : next;
   }
   return next;
 }
@@ -456,11 +452,20 @@ function isNekoDevelopmentProject(project: SidebarProjectEntry): boolean {
   return project.viewKey.toLowerCase() === "remote:github.com/pumpkinzomb/paseo";
 }
 
+function isVisibleProject(project: SidebarProjectEntry): boolean {
+  return project.workspaces.length > 0 || !isNekoDevelopmentProject(project);
+}
+
+// Internal task rows have no project controls. Ignore a persisted fold from older versions.
+function isProjectFolded(input: SidebarProjectionInput, project: SidebarProjectEntry) {
+  return !isNekoDevelopmentProject(project) && input.collapsedProjectKeys.has(project.viewKey);
+}
+
 function orderProjectGroups(projects: SidebarProjectEntry[]): SidebarProjectEntry[] {
   if (!projects.some(isNekoDevelopmentProject)) return projects;
   return [
     ...projects.filter((project) => !isNekoDevelopmentProject(project)),
-    ...projects.filter(isNekoDevelopmentProject),
+    ...projects.filter((project) => isNekoDevelopmentProject(project) && isVisibleProject(project)),
   ];
 }
 
@@ -479,7 +484,7 @@ function computeShortcutModel(
         for (const project of pinnedGroups.unpinnedProjects) {
           sections.push({
             workspaces: project.workspaces,
-            collapsed: input.collapsedProjectKeys.has(project.viewKey),
+            collapsed: isProjectFolded(input, project),
           });
         }
         if (pinnedGroups.unpinnedUnownedWorkspaces.length > 0) {
@@ -861,7 +866,7 @@ function buildProjectWorkspacesSection(args: {
   const { input, reuse, pinnedGroups, hasPinnedSection, rows } = args;
   const { unpinnedProjects, unpinnedUnownedWorkspaces } = pinnedGroups;
   const layout = resolveWorkspacesSectionLayout({
-    projectCount: input.projects.length,
+    projectCount: input.projects.filter(isVisibleProject).length,
     unpinnedGroupCount: unpinnedProjects.length + (unpinnedUnownedWorkspaces.length > 0 ? 1 : 0),
     hasActiveFilter: input.hasActiveFilter,
     sidebarFilterEmpty: input.sidebarFilterEmpty,
@@ -1119,89 +1124,108 @@ function buildProjectModeBody(args: {
   }
 
   // Draggable sibling project sections.
-  const projectSections: SidebarSection[] = unpinnedProjects.map((project) => {
-    const projectKey = `project:${project.viewKey}`;
-    const collapsed = input.collapsedProjectKeys.has(project.viewKey);
-    const projectExpanded = input.expanded.has(project.viewKey);
-    const capableHosts = resolveCapableProjectHosts(project, supportsMultiplicityByServerId);
-    const fallbackHost = capableHosts[0];
-    const createTarget: Extract<CreateTarget, { kind: "inProject" }> | null = fallbackHost
-      ? {
-          kind: "inProject",
-          fallbackHost,
-          connectedHosts: capableHosts.filter((host) => input.connected.has(host.serverId)),
-          displayName: project.projectName,
-          testID: `sidebar-project-new-worktree-${project.viewKey}`,
-          ghostTestID: `sidebar-project-new-workspace-row-${project.viewKey}`,
-        }
-      : null;
+  const projectSections: SidebarSection[] = unpinnedProjects
+    .filter(isVisibleProject)
+    .map((project) => {
+      if (isNekoDevelopmentProject(project)) {
+        const key = "flat:" + project.viewKey;
+        return reuseSection(reuse, {
+          key,
+          orderKey: null,
+          expandKey: project.viewKey,
+          layout: "group",
+          header: null,
+          rows: partitionSidebarGroupRows({
+            items: project.workspaces,
+            collapsed: false,
+            expanded: input.expanded.has(project.viewKey),
+            policy: workspacePolicy,
+            toRow: (item) => makeRowFromPlacement(key, item, "none"),
+            order: null,
+            listTestID: "sidebar-internal-workspaces",
+            moreTestID: "sidebar-internal-show-more",
+          }),
+          body: EMPTY_BLOCKS,
+        });
+      }
+      const projectKey = `project:${project.viewKey}`;
+      const collapsed = isProjectFolded(input, project);
+      const projectExpanded = input.expanded.has(project.viewKey);
+      const capableHosts = resolveCapableProjectHosts(project, supportsMultiplicityByServerId);
+      const fallbackHost = capableHosts[0];
+      const createTarget: Extract<CreateTarget, { kind: "inProject" }> | null = fallbackHost
+        ? {
+            kind: "inProject",
+            fallbackHost,
+            connectedHosts: capableHosts.filter((host) => input.connected.has(host.serverId)),
+            displayName: project.projectName,
+            testID: `sidebar-project-new-worktree-${project.viewKey}`,
+          }
+        : null;
 
-    let projectRows: SectionRowVisibility | null = null;
-    let body: readonly Block[] = EMPTY_BLOCKS;
-    if (collapsed) {
-      projectRows = partitionSidebarGroupRows({
-        items: project.workspaces,
-        collapsed: true,
-        expanded: false,
-        policy: workspacePolicy,
-        toRow: (item) => makeRowFromPlacement(projectKey, item, "none"),
-        order: null,
-        listTestID: `sidebar-workspace-list-${project.viewKey}`,
-        moreTestID: `sidebar-project-show-more-${project.viewKey}`,
-        leadingListTestID: `sidebar-workspace-list-${project.viewKey}`,
-      });
-    } else if (project.workspaces.length > 0) {
-      projectRows = partitionSidebarGroupRows({
-        items: project.workspaces,
-        collapsed: false,
-        expanded: projectExpanded,
-        policy: workspacePolicy,
-        toRow: (item) => makeRowFromPlacement(projectKey, item, "none"),
-        order: manualSort ? { kind: "workspaces", viewKey: project.viewKey } : null,
-        listTestID: `sidebar-workspace-list-${project.viewKey}`,
-        moreTestID: `sidebar-project-show-more-${project.viewKey}`,
-      });
-    } else if (createTarget) {
-      body = [{ kind: "create", target: createTarget }];
-    }
+      let projectRows: SectionRowVisibility | null = null;
+      if (collapsed) {
+        projectRows = partitionSidebarGroupRows({
+          items: project.workspaces,
+          collapsed: true,
+          expanded: false,
+          policy: workspacePolicy,
+          toRow: (item) => makeRowFromPlacement(projectKey, item, "none"),
+          order: null,
+          listTestID: `sidebar-workspace-list-${project.viewKey}`,
+          moreTestID: `sidebar-project-show-more-${project.viewKey}`,
+          leadingListTestID: `sidebar-workspace-list-${project.viewKey}`,
+        });
+      } else if (project.workspaces.length > 0) {
+        projectRows = partitionSidebarGroupRows({
+          items: project.workspaces,
+          collapsed: false,
+          expanded: projectExpanded,
+          policy: workspacePolicy,
+          toRow: (item) => makeRowFromPlacement(projectKey, item, "none"),
+          order: manualSort ? { kind: "workspaces", viewKey: project.viewKey } : null,
+          listTestID: `sidebar-workspace-list-${project.viewKey}`,
+          moreTestID: `sidebar-project-show-more-${project.viewKey}`,
+        });
+      }
 
-    const aggregateStatus = collapsed
-      ? aggregateCollapsedProjectStatus(project.workspaces, input.workspaceEntriesByKey)
-      : null;
+      const aggregateStatus = collapsed
+        ? aggregateCollapsedProjectStatus(project.workspaces, input.workspaceEntriesByKey)
+        : null;
 
-    return reuseSection(reuse, {
-      key: projectKey,
-      orderKey: isNekoDevelopmentProject(project) ? null : project.viewKey,
-      expandKey: project.viewKey,
-      layout: "group",
-      accessibilityLabel: project.projectName,
-      header: {
-        level: "group",
-        title: project.projectName,
-        label: project.projectName,
-        mark: {
-          kind: "icon",
-          viewKey: project.viewKey,
-          uri: projectIconForViewKey(input.icons, project.viewKey),
-          status: aggregateStatus,
+      return reuseSection(reuse, {
+        key: projectKey,
+        orderKey: project.viewKey,
+        expandKey: project.viewKey,
+        layout: "group",
+        accessibilityLabel: project.projectName,
+        header: {
+          level: "group",
+          title: project.projectName,
+          label: project.projectName,
+          mark: {
+            kind: "icon",
+            viewKey: project.viewKey,
+            uri: projectIconForViewKey(input.icons, project.viewKey),
+            status: aggregateStatus,
+          },
+          fold: { kind: "project", viewKey: project.viewKey },
+          collapsed,
+          chevron: project.workspaces.length ? "adaptive" : "none",
+          displayMenu: false,
+          create: createTarget,
+          menu: {
+            viewKey: project.viewKey,
+            hosts: project.hosts,
+            projectName: project.projectName,
+          },
+          testID: `sidebar-project-row-${project.viewKey}`,
+          inlineChevronTestID: `sidebar-project-chevron-${project.viewKey}`,
         },
-        fold: { kind: "project", viewKey: project.viewKey },
-        collapsed,
-        chevron: "adaptive",
-        displayMenu: false,
-        create: createTarget,
-        menu: {
-          viewKey: project.viewKey,
-          hosts: project.hosts,
-          projectName: project.projectName,
-        },
-        testID: `sidebar-project-row-${project.viewKey}`,
-        inlineChevronTestID: `sidebar-project-chevron-${project.viewKey}`,
-      },
-      rows: projectRows,
-      body,
+        rows: projectRows,
+        body: EMPTY_BLOCKS,
+      });
     });
-  });
 
   const draggable = projectSections.filter((section) => section.orderKey !== null);
   const fixed = projectSections.filter((section) => section.orderKey === null);

@@ -712,6 +712,21 @@ export class OwnerMemory {
   }
   private network?: { revision: number; links: Neighbors };
   private indexing?: { revision: number; work: Promise<void> };
+  async reconcileMap(active: () => boolean) {
+    const catalog = this.catalog;
+    const allowed = () => !this.closed && active();
+    if (!catalog || !allowed()) return;
+    if (this.indexing) await this.indexing.work;
+    const enabled = await this.withWriter(async () => {
+      const snapshot = await this.loadLocked();
+      if (!allowed() || !snapshot.enabled) return false;
+      const health = catalog.notebookHealth(snapshot);
+      if (health.stale && !catalog.personal(snapshot)) throw Error("Memory index repair failed");
+      if (health.stale || health.missingVectors) this.network = undefined;
+      return true;
+    });
+    if (enabled) await this.refreshNetwork(allowed);
+  }
   async refreshNetwork(active: () => boolean) {
     if (!active() || this.closed || !this.catalog) return;
     const snapshot = await this.currentSnapshot();
@@ -840,6 +855,12 @@ export class OwnerMemory {
     if (action === "repair") {
       if (!this.catalog) return { status: "unavailable" as const };
       await this.resetRecoveryCursor(allowed);
+      if (this.indexing) await this.indexing.work;
+      const current = await this.currentSnapshot();
+      if (!allowed() || !current.enabled) return { status: "unavailable" as const };
+      // Repair also covers missing index rows when no note text changed.
+      this.indexSnapshot(current);
+      this.network = undefined;
     }
     return this.finishMaintenance(agentId, ids, allowed, action, generate);
   }
@@ -1101,14 +1122,7 @@ export class OwnerMemory {
             if (error.code === "ENOENT") return null;
             throw error;
           });
-          this.candidateState =
-            raw === null
-              ? { evidence: [], lastReviewAt: 0 }
-              : CandidateStateSchema.parse(JSON.parse(raw));
-          delete this.candidateState.topics;
-          this.candidateState.evidence = this.candidateState.evidence.filter(
-            (item) => !item.variant.startsWith("topic:"),
-          );
+          this.candidateState = await this.loadCandidateState(raw);
           const snapshot = await this.read();
           const after = await this.recoveryBoundary(snapshot);
           this.candidateState.legacyReceipts ??= legacyReceipts(this.candidateState, after);
@@ -1126,6 +1140,19 @@ export class OwnerMemory {
       });
     this.pending = next;
     return next;
+  }
+
+  private async loadCandidateState(raw: string | null): Promise<CandidateState> {
+    if (raw === null) return { evidence: [], lastReviewAt: 0 };
+    const state = CandidateStateSchema.parse(JSON.parse(raw));
+    const evidence = state.evidence.filter((item) => !item.variant.startsWith("topic:"));
+    if (state.topics !== undefined || evidence.length !== state.evidence.length) {
+      delete state.topics;
+      state.evidence = evidence;
+      // The engine has not resumed yet. Preserve its saved references verbatim.
+      await writePrivateFileAtomic(this.candidateFile, JSON.stringify(state) + "\n");
+    }
+    return state;
   }
 
   private async saveCandidates(state: CandidateState): Promise<void> {
@@ -1237,17 +1264,41 @@ export class OwnerMemory {
   }
 
   private loaded?: Promise<OwnerMemorySnapshot>;
-  private async currentSnapshot(): Promise<OwnerMemorySnapshot> {
-    this.loaded ??= loadNotebook(this.file)
-      .then((snapshot) => {
-        this.indexSnapshot(snapshot);
-        return snapshot;
-      })
-      .catch((error) => {
-        this.loaded = undefined;
-        throw error;
-      });
-    return this.loaded;
+  // Migrate once per cold load, serialized with edits made by any instance of this notebook.
+  private async loadLocked(): Promise<OwnerMemorySnapshot> {
+    if (this.loaded) return this.loaded;
+    let snapshot = await loadNotebook(this.file);
+    const entries = snapshot.entries.filter((entry) => !isLegacyMemoryTopic(entry));
+    if (entries.length !== snapshot.entries.length) {
+      // Pin the pre-migration boundary before rewriting a legacy file changes its mtime.
+      const recoveryAfter = Math.floor(await this.recoveryBoundary(snapshot));
+      snapshot = { ...snapshot, revision: snapshot.revision + 1, entries, recoveryAfter };
+      this.needsPageSweep = !(await commitNotebook(
+        this.file,
+        snapshot,
+        "rewrite",
+        () => true,
+        this.needsPageSweep,
+      ));
+    }
+    this.indexSnapshot(snapshot);
+    this.loaded = Promise.resolve(snapshot);
+    return snapshot;
+  }
+
+  private async withWriter<T>(work: () => Promise<T>): Promise<T> {
+    const previous = writers.get(this.file) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(work);
+    writers.set(this.file, next);
+    try {
+      return await next;
+    } finally {
+      if (writers.get(this.file) === next) writers.delete(this.file);
+    }
+  }
+
+  private currentSnapshot(): Promise<OwnerMemorySnapshot> {
+    return this.loaded ?? this.withWriter(() => this.loadLocked());
   }
 
   async read(): Promise<OwnerMemorySnapshot> {
@@ -1494,76 +1545,67 @@ export class OwnerMemory {
       if (!authorize()) throw Error("A native owner connection is required");
       return value;
     }
-    const previous = writers.get(this.file) ?? Promise.resolve();
-    const next = previous
-      .catch(() => {})
-      .then(async () => {
-        if (!authorize()) throw Error("A native owner connection is required");
-        const base = await this.currentSnapshot();
-        const value = { ...base, entries: base.entries.slice() };
-        if (!authorize()) throw Error("A native owner connection is required");
-        if (operation.revision !== undefined && operation.revision !== value.revision)
-          throw Error("Memory changed elsewhere. Reload before editing.");
-        let change: NotebookChange | undefined;
-        if (operation.kind === "toggle") {
-          if (value.enabled === operation.enabled) return structuredClone(value);
-          value.enabled = operation.enabled;
+    return this.withWriter(async () => {
+      if (!authorize()) throw Error("A native owner connection is required");
+      const base = await this.loadLocked();
+      const value = { ...base, entries: base.entries.slice() };
+      if (!authorize()) throw Error("A native owner connection is required");
+      if (operation.revision !== undefined && operation.revision !== value.revision)
+        throw Error("Memory changed elsewhere. Reload before editing.");
+      let change: NotebookChange | undefined;
+      if (operation.kind === "toggle") {
+        if (value.enabled === operation.enabled) return structuredClone(value);
+        value.enabled = operation.enabled;
+      } else {
+        const key = normalizeMemoryKey(operation.key);
+        const index = value.entries.findIndex(
+          (entry) => entry.key.toLowerCase() === key.toLowerCase(),
+        );
+        if (
+          automaticallyCaptured &&
+          !this.acceptInference(value, index, inference, verifiedSynthesis)
+        )
+          return structuredClone(value);
+        if (operation.kind === "remove") {
+          if (index === -1) return structuredClone(value);
+          change = { kind: "remove", index };
+          value.entries.splice(index, 1);
         } else {
-          const key = normalizeMemoryKey(operation.key);
-          const index = value.entries.findIndex(
-            (entry) => entry.key.toLowerCase() === key.toLowerCase(),
-          );
-          if (
-            automaticallyCaptured &&
-            !this.acceptInference(value, index, inference, verifiedSynthesis)
-          )
+          const text = validatePreference(operation.text, key, automaticallyCaptured);
+          if (automaticallyCaptured && !informativeObservation(key, text))
             return structuredClone(value);
-          if (operation.kind === "remove") {
-            if (index === -1) return structuredClone(value);
-            change = { kind: "remove", index };
-            value.entries.splice(index, 1);
-          } else {
-            const text = validatePreference(operation.text, key, automaticallyCaptured);
-            if (automaticallyCaptured && !informativeObservation(key, text))
-              return structuredClone(value);
-            if (this.samePreference(value.entries[index], text)) return structuredClone(value);
-            const entry = {
-              key,
-              text,
-              updatedAt: new Date().toISOString(),
-              source: source
-                ? { kind: "conversation" as const, ...source }
-                : { kind: "settings" as const },
-            };
-            change = { kind: "save", index: index === -1 ? value.entries.length : index };
-            if (index === -1) value.entries.push(entry);
-            else value.entries[index] = entry;
-          }
+          if (this.samePreference(value.entries[index], text)) return structuredClone(value);
+          const entry = {
+            key,
+            text,
+            updatedAt: new Date().toISOString(),
+            source: source
+              ? { kind: "conversation" as const, ...source }
+              : { kind: "settings" as const },
+          };
+          change = { kind: "save", index: index === -1 ? value.entries.length : index };
+          if (index === -1) value.entries.push(entry);
+          else value.entries[index] = entry;
         }
-        this.markRecoveryBoundary(value, operation.kind);
-        value.revision++;
-        if (!authorize()) throw Error("A native owner connection is required");
-        this.needsPageSweep = !(await commitNotebook(
-          this.file,
-          value,
-          change,
-          authorize,
-          this.needsPageSweep,
-        ).catch((error: unknown) => {
-          this.loaded = undefined;
-          throw error;
-        }));
-        this.loaded = Promise.resolve(value);
-        this.indexEdit(operation, change, value);
-        this.persistInference(value, operation, inference);
-        return structuredClone(value);
-      });
-    writers.set(this.file, next);
-    try {
-      return await next;
-    } finally {
-      if (writers.get(this.file) === next) writers.delete(this.file);
-    }
+      }
+      this.markRecoveryBoundary(value, operation.kind);
+      value.revision++;
+      if (!authorize()) throw Error("A native owner connection is required");
+      this.needsPageSweep = !(await commitNotebook(
+        this.file,
+        value,
+        change,
+        authorize,
+        this.needsPageSweep,
+      ).catch((error: unknown) => {
+        this.loaded = undefined;
+        throw error;
+      }));
+      this.loaded = Promise.resolve(value);
+      this.indexEdit(operation, change, value);
+      this.persistInference(value, operation, inference);
+      return structuredClone(value);
+    });
   }
 }
 

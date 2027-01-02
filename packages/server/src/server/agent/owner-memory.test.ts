@@ -399,6 +399,11 @@ test("legacy topic candidates never revive on compaction, but a brief stable pre
   const memory = new OwnerMemory(home);
   expect(await memory.consolidateCandidates("compaction", auth, "a")).toBe(0);
   expect((await memory.context(["a"])).pending).toBe(0);
+  const persisted = JSON.parse(
+    await readFile(join(home, "personal-memory-candidates-v1.json"), "utf8"),
+  );
+  expect(persisted).not.toHaveProperty("topics");
+  expect(persisted.evidence).toEqual([]);
   for (const [i, msg] of ["짧은 답변이 좋아", "짧은 답변을 선호해"].entries())
     await memory.captureFromConversation(msg, auth, { agentId: "a", messageId: "new" + i });
   expect(await memory.consolidateCandidates("conversation", auth)).toBe(1);

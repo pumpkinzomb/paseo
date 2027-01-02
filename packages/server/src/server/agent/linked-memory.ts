@@ -53,7 +53,9 @@ export interface LocalSearch {
 function describe(c: Candidate) {
   return { title: c.entry.key, text: c.entry.text, updated: Date.parse(c.entry.updatedAt) };
 }
-function eligible(agent: Awaited<ReturnType<AgentStorage["get"]>>) {
+function eligible(
+  agent: Awaited<ReturnType<AgentStorage["get"]>>,
+): agent is NonNullable<typeof agent> {
   return (
     !!agent &&
     !agent.owner &&
@@ -63,11 +65,20 @@ function eligible(agent: Awaited<ReturnType<AgentStorage["get"]>>) {
     managementRecord(agent)
   );
 }
+async function recoverNotebook(
+  store: OwnerMemory,
+  ids: string[],
+  ctx: LocalSearch & { reconcileMap?: boolean },
+) {
+  await store.recoverHistory(ids, ctx.current);
+  if (ctx.reconcileMap && ctx.current()) await store.reconcileMap(ctx.current);
+}
 // Startup and accepted plain turns use the same active logical room. No
 // remote session gains access to the owner's memory management endpoints.
 export async function recoverLeadHistory(
   ctx: LocalSearch & {
     selection: Pick<DefaultAssistantSelection, "memoryAnchors" | "inspectConversationAgentIds">;
+    reconcileMap?: boolean;
     coordinatorEnabled?: (anchor: string) => Promise<boolean>;
   },
   only?: string,
@@ -75,12 +86,13 @@ export async function recoverLeadHistory(
   if (!ctx.current() || !(await ctx.memory.read()).enabled) return;
   const agents = only ? [await ctx.storage.get(only)] : await ctx.storage.listActive();
   const anchors = await ctx.selection.memoryAnchors();
+  const visited = new Set<string>();
   const failures: unknown[] = [];
   for (const agent of agents) {
-    if (!agent || !eligible(agent)) continue;
+    if (!eligible(agent)) continue;
     try {
       const anchor = anchors.has(agent.id) ? anchors.get(agent.id) : agent.id;
-      if (!anchor || !ctx.current()) continue;
+      if (!anchor || visited.has(anchor) || !ctx.current()) continue;
       const root = anchor === agent.id ? agent : await ctx.storage.get(anchor);
       if (!root) continue;
       const personal = root.labels["neko.coordinator"] === "true";
@@ -93,7 +105,8 @@ export async function recoverLeadHistory(
       const ids = await ctx.selection.inspectConversationAgentIds(agent.id);
       if (ids[0] !== anchor || !ids.includes(agent.id)) continue;
       const store = personal ? ctx.memory : ctx.memory.forConversation(anchor);
-      await store.recoverHistory(ids, ctx.current);
+      visited.add(anchor);
+      await recoverNotebook(store, ids, ctx);
     } catch (error) {
       failures.push(error);
     }

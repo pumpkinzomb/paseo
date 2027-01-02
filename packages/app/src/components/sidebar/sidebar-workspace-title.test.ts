@@ -98,3 +98,28 @@ describe("resolveSidebarWorkspaceAccessibilityLabel", () => {
     expect(label).toBe("Search project, Investigate search, Build host");
   });
 });
+
+it("shortens only repeated project prefixes on the visible title", () => {
+  const title = (
+    name: string,
+    leadingProjectName: string | null,
+    workspaceTitleSource: "title" | "branch" = "title",
+  ) =>
+    resolveSidebarWorkspacePrimaryLabel({
+      workspace: { name, currentBranch: "dev" },
+      leadingProjectName,
+      workspaceTitleSource,
+    });
+  expect(title("Neko Agent · Chrome 연결 권한 UI", "Neko Agent")).toBe("Chrome 연결 권한 UI");
+  expect(
+    resolveSidebarWorkspacePrimaryLabel({
+      workspace: { projectName: "Neko Agent", name: "Neko · Coordinator", currentBranch: null },
+      workspaceTitleSource: "title",
+    }),
+  ).toBe("Coordinator");
+  expect(title("Neko · Coordinator", "Neko Agent")).toBe("Coordinator");
+  expect(title("Neko · Coordinator", "Studio")).toBe("Neko · Coordinator");
+  expect(title("Neko Agent · Chrome", null)).toBe("Neko Agent · Chrome");
+  expect(title("Studio · ", "Studio")).toBe("Studio · ");
+  expect(title("Studio · Preview", "Studio", "branch")).toBe("dev");
+});

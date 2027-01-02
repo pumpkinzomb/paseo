@@ -1,3 +1,4 @@
+import { SidebarActionGlyph } from "@/components/sidebar/sidebar-action-glyph";
 import {
   SIDEBAR_ROW_START,
   sidebarMetrics,
@@ -8,7 +9,7 @@ import {
 } from "@/components/sidebar/sidebar-metrics";
 import { useCallback } from "react";
 import { Text, View, type GestureResponderEvent } from "react-native";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import UserRoundPlus from "lucide-react-native/icons/user-round-plus";
 import Plus from "lucide-react-native/icons/plus";
@@ -22,12 +23,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 import { isWeb } from "@/constants/platform";
 import { densityIconBox } from "@/styles/density";
-import type { Theme } from "@/styles/theme";
-
-const ThemedPlus = withUnistyles(Plus);
-const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
-const foregroundMutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
-
 /**
  * The shape both groupings share, so a project and a status group read as the same level.
  *
@@ -189,25 +184,7 @@ export function SidebarGroupNewWorkspaceButton({
             accessibilityLabel={accessibilityLabel}
             testID={testID}
           >
-            {({ hovered, pressed }) =>
-              lead ? (
-                <DensityIcon icon={UserRoundPlus} size="sm" color="foregroundMuted" />
-              ) : (
-                <View
-                  style={[
-                    newWorkspaceStyles.visual,
-                    (Boolean(hovered) || pressed) && newWorkspaceStyles.visualHovered,
-                  ]}
-                >
-                  <ThemedPlus
-                    size={15}
-                    uniProps={
-                      hovered || pressed ? foregroundColorMapping : foregroundMutedColorMapping
-                    }
-                  />
-                </View>
-              )
-            }
+            {(state) => <SidebarActionGlyph icon={lead ? UserRoundPlus : Plus} {...state} />}
           </PressHighlight>
         </TooltipTrigger>
         <TooltipContent side="bottom" align="center" offset={8}>
@@ -239,16 +216,6 @@ const newWorkspaceStyles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
-  },
-  visual: {
-    width: bySizing({ touch: 28, pointer: 24 }),
-    height: bySizing({ touch: 28, pointer: 24 }),
-    borderRadius: theme.borderRadius.md,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  visualHovered: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
   },
   hidden: {
     opacity: 0,

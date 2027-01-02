@@ -40,7 +40,6 @@ export type CreateTarget =
       connectedHosts: readonly SidebarProjectHostTarget[];
       displayName: string;
       testID: string;
-      ghostTestID: string;
     }
   | {
       kind: "noProject";
@@ -65,7 +64,7 @@ export interface Header {
   mark: Mark | null;
   fold: Fold;
   collapsed: boolean;
-  chevron: "afterTitle" | "adaptive" | "trailing";
+  chevron: "none" | "afterTitle" | "adaptive" | "trailing";
   ruled?: boolean;
   showRule?: boolean;
   displayMenu: boolean;
@@ -93,8 +92,7 @@ export type Block =
       order: SectionOrder | null;
       testID?: string;
     }
-  | { kind: "empty"; view: "clearFilters" | "addOrImport" | "loading" }
-  | { kind: "create"; target: Extract<CreateTarget, { kind: "inProject" }> };
+  | { kind: "empty"; view: "clearFilters" | "addOrImport" | "loading" };
 
 export interface SectionBodySpacing {
   first: SidebarItemKind;

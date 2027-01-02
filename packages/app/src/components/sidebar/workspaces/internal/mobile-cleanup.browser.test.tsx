@@ -370,6 +370,21 @@ describe("mobile sidebar project row cleanup", () => {
     const container = await mountSidebarList(false);
     const add = byTestId(container, "sidebar-section-new-workspace")!;
     const menu = byTestId(container, "sidebar-display-preferences-menu")!;
+    const services = byTestId(container, "sidebar-section-services")!;
+    const positions = [services, add, menu].map((el) => el.getBoundingClientRect());
+    expect(positions[0]!.right).toBeLessThanOrEqual(positions[1]!.left);
+    expect(centerX(positions[1]!) - centerX(positions[0]!)).toBeCloseTo(
+      centerX(positions[2]!) - centerX(positions[1]!),
+      1,
+    );
+    for (const el of [services, add, menu]) {
+      const glyph = byTestId(el, "sidebar-action-glyph")!;
+      expect(glyph.getBoundingClientRect().width).toBe(18);
+      await act(async () => {
+        await userEvent.hover(el);
+      });
+      expect(getComputedStyle(glyph).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    }
     expect(add.getAttribute("aria-label")).toBe("New workspace");
     expect(add.getBoundingClientRect().right).toBeLessThanOrEqual(
       menu.getBoundingClientRect().left,

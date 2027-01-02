@@ -134,7 +134,7 @@ async function sweepOrphans(file: string, keep: Set<string>) {
 export async function commitNotebook(
   file: string,
   snapshot: OwnerMemorySnapshot,
-  change: NotebookChange | undefined,
+  change: NotebookChange | "rewrite" | undefined,
   authorize: () => boolean,
   sweep = false,
 ) {
@@ -165,7 +165,10 @@ export async function commitNotebook(
   };
   let pages: Page[];
   try {
-    pages = await updatePages(previous, entries, change, put);
+    pages =
+      change === "rewrite"
+        ? await updatePages(undefined, entries, undefined, put)
+        : await updatePages(previous, entries, change, put);
     const next = manifestSchema.parse({
       format: "neko-notebook-pages-v1",
       revision,

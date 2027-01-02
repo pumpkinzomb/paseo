@@ -1,3 +1,5 @@
+import { SidebarActionGlyph } from "@/components/sidebar/sidebar-action-glyph";
+import { SIDEBAR_MIN_HEIGHT } from "../sidebar-metrics";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import {
   useCallback,
@@ -8,9 +10,9 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { bySizing, TOUCH_TARGET, type SizingValue } from "@/components/ui/control-geometry";
+
 import Captions from "lucide-react-native/icons/captions";
 import Circle from "lucide-react-native/icons/circle";
 import CircleCheck from "lucide-react-native/icons/circle-check";
@@ -82,7 +84,7 @@ import type { PluginWorkspaceRowBadgeItemGroup } from "@/plugins/workspace-row-b
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 const ThemedListFilter = withUnistyles(ListFilter);
-const ThemedSettings2 = withUnistyles(Settings2);
+
 /** CI's mark: the subject of the checks row, and the shape the icon-only option leaves behind. */
 const ThemedCircleCheck = withUnistyles(CircleCheck);
 const ThemedCircle = withUnistyles(Circle);
@@ -197,20 +199,6 @@ const TRAILING_LABEL_KEYS: Record<SidebarTrailingChoice, string> = {
  * shape is deliberate — every option of every decision on one surface is what this menu used to
  * be, and it grew a row for each host on top of that.
  */
-/** The trigger's square box; the header that holds it centres it on the trailing glyph rail. */
-export const SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE = {
-  touch: TOUCH_TARGET,
-  pointer: 28,
-} satisfies SizingValue;
-
-function renderTriggerIcon({ hovered }: { hovered: boolean }) {
-  return (
-    <View style={[styles.triggerVisual, hovered && styles.triggerHovered]}>
-      <ThemedSettings2 size={14} uniProps={mutedIconMapping} />
-    </View>
-  );
-}
-
 export function SidebarDisplayPreferencesMenu({
   variant = "section",
 }: {
@@ -376,7 +364,7 @@ export function SidebarDisplayPreferencesMenu({
             accessibilityLabel={t("sidebar.display.trigger")}
             testID="sidebar-display-preferences-menu"
           >
-            {renderTriggerIcon}
+            {(state) => <SidebarActionGlyph icon={Settings2} {...state} />}
           </MenuTrigger>
         )}
         {/* Host, project, and label pages grow with the host's data, so the popover has to
@@ -939,34 +927,12 @@ function HostFilterPage({
   );
 }
 
-const styles = StyleSheet.create((theme) => ({
-  // Touch grows into a 44x40 hit target above and onto the 36pt bar without moving the glyph off
-  // the title midline or overlapping the project row below.
+const styles = StyleSheet.create(() => ({
   trigger: {
-    width: bySizing(SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE),
-    height: bySizing({ touch: 40, pointer: 28 }),
-    marginTop: bySizing({ touch: -20, pointer: 0 }),
-    marginBottom: bySizing({ touch: -4, pointer: 0 }),
-    paddingTop: bySizing({ touch: 16, pointer: 0 }),
+    width: SIDEBAR_MIN_HEIGHT,
+    height: SIDEBAR_MIN_HEIGHT,
     alignItems: "center",
     justifyContent: "center",
-  },
-  triggerVisual: {
-    width: 28,
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: theme.borderRadius.md,
-  },
-  compactTrigger: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: theme.borderRadius.full,
-  },
-  triggerHovered: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
   },
   // The icon sits in a 14pt menu slot, so the fallback initial is sized down to match rather
   // than reusing the sidebar row's 16pt figure.

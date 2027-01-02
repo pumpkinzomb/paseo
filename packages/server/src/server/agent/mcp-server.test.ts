@@ -3015,7 +3015,16 @@ describe("create_agent MCP tool", () => {
       expect(archive).not.toHaveBeenCalled();
       await writeFile(join(worktree, "untracked.txt"), "do not delete");
       expect((await check()).structuredContent).toMatchObject({
-        candidates: [{ status: "dirty" }],
+        candidates: [
+          {
+            status: "dirty",
+            taskReview: {
+              declaration: "missing",
+              localMain: "integrated",
+              blocker: expect.stringContaining("Local changes remain"),
+            },
+          },
+        ],
       });
       expect(
         (await mcp.callTool({ name: "archive_workspace_conversation", arguments: archiveArgs }))

@@ -1393,6 +1393,7 @@ export class VoiceAssistantWebSocketServer {
             readTurns: readDailyTurns.bind(null, wsConfig.memoryCatalog),
           }
         : {}),
+      maintainMemory: (anchor, active) => this.recoverNotebooks(undefined, { anchor, active }),
       reviewDaily: createDailyReview(
         { paseoHome, agentManager, agentStorage },
         this.providerSnapshotManager,
@@ -1982,20 +1983,28 @@ export class VoiceAssistantWebSocketServer {
     });
   }
 
+  private recoverNotebooks(only?: string, daily?: { anchor: string; active: () => boolean }) {
+    return recoverLeadHistory(
+      {
+        home: this.paseoHome,
+        memory: this.ownerMemory,
+        storage: this.agentStorage,
+        selection: defaultAssistantSelection(this.agentManager, this.paseoHome),
+        reconcileMap: !!daily,
+        coordinatorEnabled: async (anchor) =>
+          (!daily || anchor === daily.anchor) &&
+          (await this.proactiveSuggestions.reviewsFor(anchor)),
+        current: () => this.connectionLifecycle === "accepting" && (!daily || daily.active()),
+      },
+      only,
+    );
+  }
   private startMemoryCompactionReview(): void {
     if (this.unsubscribeMemoryCompaction) return;
     const recover = (only?: string) => {
-      void recoverLeadHistory(
-        {
-          home: this.paseoHome,
-          memory: this.ownerMemory,
-          storage: this.agentStorage,
-          selection: defaultAssistantSelection(this.agentManager, this.paseoHome),
-          coordinatorEnabled: (anchor) => this.proactiveSuggestions.reviewsFor(anchor),
-          current: () => this.connectionLifecycle === "accepting",
-        },
-        only,
-      ).catch(() => this.logger.warn("Could not recover lead memory"));
+      void this.recoverNotebooks(only).catch(() =>
+        this.logger.warn("Could not recover lead memory"),
+      );
     };
     recover();
     const handoffs = new AutomaticHandoff();

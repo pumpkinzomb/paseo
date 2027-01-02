@@ -10,16 +10,10 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual as equal, promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import {
-  assertInstalledVersionArchiveLease,
-  readReleasedDirectMaintenanceArchiveAuthority,
-  resolveInstalledVersionArchive,
-  withInstalledVersionArchiveLease,
-} from "@getpaseo/server/daemon-control";
-import { readDaemonInstance } from "@getpaseo/server/daemon-files";
 import { installedVersionEntry } from "./installed-version-catalog.mjs";
 import { promoteInstalledVersionArchive } from "./installed-version-promotion.mjs";
 import { withLocalReleaseProducer } from "./local-release-producer-guard.mjs";
@@ -32,6 +26,18 @@ import {
   retirePublishedReleaseScratch,
   sealPublishedReleaseScratchRetirement,
 } from "./published-release-scratch.mjs";
+
+// Only the desktop workspace declares the server dependency in a clean release build.
+const desktopRequire = createRequire(new URL("../packages/desktop/package.json", import.meta.url));
+const {
+  assertInstalledVersionArchiveLease,
+  readReleasedDirectMaintenanceArchiveAuthority,
+  resolveInstalledVersionArchive,
+  withInstalledVersionArchiveLease,
+} = await import(pathToFileURL(desktopRequire.resolve("@getpaseo/server/daemon-control")).href);
+const { readDaemonInstance } = await import(
+  pathToFileURL(desktopRequire.resolve("@getpaseo/server/daemon-files")).href
+);
 
 const exec = promisify(execFile);
 const sha = (value) => createHash("sha256").update(value).digest("hex");
@@ -214,20 +220,16 @@ export async function cleanupPublishedInstaller(request) {
   return withLocalReleaseProducer((producer) => finalizeUnderLease(request, producer, null));
 }
 
-async function finalizeUnderLease(request, producer, root) {
-  const { token, digest, attemptId } = managedApplyBundle(request);
-  if (process.platform !== "darwin") throw Error("Native macOS maintenance required");
-  const home = await fs.realpath(os.userInfo().homedir);
-  const deploymentRoot = path.join(home, ".paseo-installed");
-  const installed = path.join(home, "Documents/Paseo/Neko Agent.app");
-  const attempt = root && path.join(root, ".lab/developer-id-attempts", attemptId);
-  const proof = attempt && path.join(attempt, "managed-release-proof.json");
-  const verificationRoot = attempt && path.join(attempt, ".paseo-installed");
-  const referenceFile = path.join(deploymentRoot, "version-references-v1", token + ".json");
-  const legacyZip = path.join(deploymentRoot, "candidates", token, "candidate.zip");
-  const savedFile = path.join(deploymentRoot, "completed-producer-records-v1", token + ".json");
-  await producer.assertHeld();
-  if (await producer.readActive()) throw Error("Another release producer is active");
+async function verifyPublishedApp({
+  deploymentRoot,
+  proof,
+  savedFile,
+  attemptId,
+  token,
+  digest,
+  installed,
+  home,
+}) {
   const approval = await smallRecord(path.join(deploymentRoot, "approved-update.json"));
   const record = await smallRecord(proof && (await exists(proof)) ? proof : savedFile);
   const prepared = record.value.proof ?? record.value;
@@ -264,6 +266,33 @@ async function finalizeUnderLease(request, producer, root) {
   const sealed = await readReleasedDirectMaintenanceArchiveAuthority(home, expected, readLive);
   if (sealed.planSha256 !== digest || sealed.candidate.asarSha256 !== prepared.original.asarSha256)
     throw Error("Installed Apply does not match the prepared release");
+  return { approval, artifact, readLive, expected, sealed, prepared };
+}
+
+async function finalizeUnderLease(request, producer, root) {
+  const { token, digest, attemptId } = managedApplyBundle(request);
+  if (process.platform !== "darwin") throw Error("Native macOS maintenance required");
+  const home = await fs.realpath(os.userInfo().homedir);
+  const deploymentRoot = path.join(home, ".paseo-installed");
+  const installed = path.join(home, "Documents/Paseo/Neko Agent.app");
+  const attempt = root && path.join(root, ".lab/developer-id-attempts", attemptId);
+  const proof = attempt && path.join(attempt, "managed-release-proof.json");
+  const verificationRoot = attempt && path.join(attempt, ".paseo-installed");
+  const referenceFile = path.join(deploymentRoot, "version-references-v1", token + ".json");
+  const legacyZip = path.join(deploymentRoot, "candidates", token, "candidate.zip");
+  const savedFile = path.join(deploymentRoot, "completed-producer-records-v1", token + ".json");
+  await producer.assertHeld();
+  if (await producer.readActive()) throw Error("Another release producer is active");
+  const { approval, artifact, readLive, expected, sealed, prepared } = await verifyPublishedApp({
+    deploymentRoot,
+    proof,
+    savedFile,
+    attemptId,
+    token,
+    digest,
+    installed,
+    home,
+  });
   const assertCurrent = async () => {
     await producer.assertHeld();
     if (

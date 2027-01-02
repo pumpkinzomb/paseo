@@ -182,7 +182,7 @@ async function inspectTaskReview(
   sourceWorkspaceId: string,
   worktree: string,
   head: string,
-  configOnly: boolean,
+  changes: string,
   reader: ReturnType<typeof createGitRead>,
   signal?: AbortSignal,
 ) {
@@ -190,14 +190,23 @@ async function inspectTaskReview(
   const declaration = legacyReview(workspace, head, sourceWorkspaceId)
     ? "legacy_recheck"
     : (workspace.taskCompletion?.state ?? "missing");
-  const config = configOnly
-    ? ((await retainedTaskConfig(worktree, signal))?.config ?? "unverified")
-    : undefined;
+  const config =
+    changes === "?? paseo.json\0"
+      ? ((await retainedTaskConfig(worktree, signal))?.config ?? "unverified")
+      : undefined;
   return {
     sourceWorkspaceId,
     localMain,
     declaration,
     config,
+    ...(declaration === "missing" && changes && !config
+      ? {
+          blocker:
+            localMain === "integrated"
+              ? "No completion declaration. Only committed HEAD is integrated. Local changes remain. Compare staged, unstaged and untracked files with the integration history before reporting completion."
+              : "No completion declaration. Local changes remain and integration is unverified.",
+        }
+      : {}),
     ...(declaration === "blocked"
       ? {
           blocker: workspace.taskCompletion?.reason?.slice(0, 512),
@@ -254,7 +263,7 @@ export async function inspectCleanupCandidate(input: {
         source.workspaceId,
         worktree,
         headSha,
-        status.stdout === "?? paseo.json\0",
+        status.stdout,
         reader,
         signal,
       );

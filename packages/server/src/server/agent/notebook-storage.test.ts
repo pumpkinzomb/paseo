@@ -85,3 +85,51 @@ test("after restart, clean abandoned old pages but retain live pages and unrelat
   expect(await readFile(unrelated, "utf8")).toBe("test");
   expect((await loadNotebook(file)).entries).toHaveLength(67);
 });
+
+const legacy = (term: string) => ({
+  key: "Topic · " + term,
+  text: "Recurring conversation topic: " + term + ".",
+  source: { kind: "conversation" as const, agentId: "a" },
+  updatedAt: "2026-01-01T00:00:00Z",
+});
+test("cold load removes only generated keyword templates on disk and preserves the old recovery boundary", async () => {
+  const { home, file, store, entries } = await fixture(1);
+  const note = legacy("terrain");
+  const edited = { ...legacy("camera"), text: "Use a low horizon." };
+  const manual = { ...legacy("manual"), source: { kind: "settings" } };
+  const keep = [...entries, edited, manual];
+  await writeFile(file, JSON.stringify({ enabled: true, revision: 7, entries: [note, ...keep] }));
+  const before = Date.parse((await store.lastChangedAt())!);
+  const reads = await Promise.all([store.read(), new OwnerMemory(home).read()]);
+  for (const read of reads)
+    expect(read).toMatchObject({ revision: 8, entries: keep, recoveryAfter: before });
+  expect(JSON.parse(await readFile(file, "utf8")).entries).toEqual(keep);
+  expect((await new OwnerMemory(home).read()).revision).toBe(8);
+});
+test("removes old topic pages, retains disabled state and never leaves stale page entries", async () => {
+  const { file, entries, store, pages, home } = await fixture(130);
+  const topic = { ...legacy("지형"), text: "여러 차례 대화한 주제는 ‘지형’입니다." };
+  await commitNotebook(
+    file,
+    {
+      enabled: false,
+      revision: 4,
+      recoveryAfter: 17,
+      entries: [topic, ...entries, legacy("blue")],
+    },
+    undefined,
+    ok,
+  );
+  const old = await pages();
+  expect(old.length).toBeGreaterThan(1);
+  expect(await store.read()).toMatchObject({
+    revision: 5,
+    recoveryAfter: 17,
+    enabled: false,
+    entries,
+  });
+  expect((await loadNotebook(file)).entries).toEqual(entries);
+  for (const name of await pages()) expect(old).not.toContain(name);
+  await store.apply({ kind: "toggle", enabled: true, revision: 5 }, ok);
+  expect((await new OwnerMemory(home).read()).entries).toEqual(entries);
+});

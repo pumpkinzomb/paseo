@@ -315,7 +315,7 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
     }
   });
 
-  it("retains project header and shows empty ghost create row when all its workspaces are pinned", () => {
+  it("keeps creation only in the header when all its workspaces are pinned", () => {
     const only = makeWorkspace("only", "running");
     const projection = buildSidebarProjection(
       baseInput({
@@ -331,15 +331,9 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
     expect(sectionRowIds(findSection(projection.sections, "section:pinned"))).toEqual(["only"]);
     const projectSection = findSection(projection.sections, "project:project");
     expect(projectSection?.header?.title).toBe("Project");
-    expect(projectSection?.body).toEqual([
-      {
-        kind: "create",
-        target: expect.objectContaining({
-          kind: "inProject",
-          ghostTestID: "sidebar-project-new-workspace-row-project",
-        }),
-      },
-    ]);
+    expect(projectSection?.body).toEqual([]);
+    expect(projectSection?.header?.create?.kind).toBe("inProject");
+    expect(projectSection?.header?.chevron).toBe("none");
   });
 
   it("keeps only visible rooms from the selected project in the lead summary", () => {
@@ -619,11 +613,35 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
   });
 
   describe("No project, Status, None, empty states, and drag capabilities", () => {
-    it("keeps the Neko development repo below unrelated projects with the same title", () => {
+    it("drops only the empty internal group when its last workspace leaves", () => {
+      const key = "remote:github.com/pumpkinzomb/paseo";
+      const task = makeWorkspace("build", "done", [], key);
+      const other = makeProject([], "other", { projectName: "Neko Agent" });
+      const before = buildSidebarProjection(
+        baseInput({
+          projects: [makeProject([task.placement], key), other],
+          workspaceEntriesByKey: new Map([[task.entry.workspaceKey, task.entry]]),
+        }),
+      );
+      expect(findSection(before.sections, "flat:" + key)).toBeDefined();
+      const after = buildSidebarProjection(
+        baseInput({
+          projects: [makeProject([], key), other],
+          workspaceEntriesByKey: new Map(),
+        }),
+        before,
+      );
+      expect(findSection(after.sections, "flat:" + key)).toBeUndefined();
+      expect(findSection(after.sections, "project:other")?.body).toEqual([]);
+      expect(findSection(after.sections, "project:other")?.header?.create?.kind).toBe("inProject");
+    });
+
+    it("keeps internal tasks reachable without creating a project header or inheriting an old fold", () => {
       const key = "remote:github.com/pumpkinzomb/paseo";
       const neko = makeWorkspace("build", "done", [], key);
       const other = makeWorkspace("other", "done", [], "other");
       const input = baseInput({
+        collapsedProjectKeys: new Set([key]),
         projects: [
           makeProject([neko.placement], key),
           makeProject([other.placement], "other", { projectName: "Neko Agent" }),
@@ -637,7 +655,7 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
       const result = buildSidebarProjection(input);
       expect(findSection(result.sections, "section:workspaces")!.body).toMatchObject([
         { items: [{ key: "project:other" }], order: { kind: "projects" } },
-        { items: [{ key: "project:" + key }], order: null },
+        { items: [{ key: "flat:" + key, header: null }], order: null },
       ]);
       expect(result.shortcuts.shortcutTargets).toMatchObject([
         { workspaceId: "other" },
@@ -846,7 +864,6 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
         connectedHosts: [host2],
         displayName: "Project",
         testID: "test",
-        ghostTestID: "ghost",
       };
       expect(resolveProjectCreateHost(target, "srv-2").serverId).toBe("srv-2");
       // Offline active host falls back to fallbackHost.

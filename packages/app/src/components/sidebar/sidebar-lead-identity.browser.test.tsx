@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   patch: vi.fn(),
   confirm: vi.fn(),
   memory: vi.fn(),
+  on: vi.fn(),
 }));
 vi.mock("react-i18next", async (original) => ({
   ...(await original<typeof import("react-i18next")>()),
@@ -33,6 +34,7 @@ vi.mock("@/runtime/host-runtime", () => ({
     getDaemonConfig: state.get,
     patchDaemonConfig: state.patch,
     manageOwnerMemory: state.memory,
+    on: state.on,
   }),
 }));
 vi.mock("@/data/query", () => ({
@@ -99,6 +101,7 @@ vi.mock("@/components/ui/form-field", () => ({
   },
 }));
 beforeEach(() => {
+  state.on.mockReset().mockReturnValue(() => {});
   vi.stubGlobal("React", React);
   state.connected = true;
   state.supported = true;
@@ -318,7 +321,7 @@ it("shows an empty memory state first and opens an add editor without saving on 
   expect(state.memory.mock.calls).toEqual([[{ kind: "read" }]]);
 });
 
-it("addresses a single lead and separates missing provider summaries from actual summaries", async () => {
+it("shows actionable memory gaps without displaying prompts or compactions", async () => {
   state.memory.mockResolvedValue({
     revision: 0,
     enabled: true,
@@ -353,15 +356,15 @@ it("addresses a single lead and separates missing provider summaries from actual
       onClose={vi.fn()}
     />,
   );
-  await screen.findByText("leadIdentity.history.restored");
+  await screen.findByTestId("lead-memory-empty");
   expect(screen.getByText(/codex.*leadIdentity.history.gap_failed/)).toBeTruthy();
   expect(screen.getByText("leadIdentity.history.retryHint")).toBeTruthy();
-  expect(screen.getByText("leadIdentity.history.recovery")).toBeTruthy();
+  expect(screen.queryByText("leadIdentity.history.recovery")).toBeNull();
   expect(state.memory).toHaveBeenCalledWith({ kind: "read" }, "lead-1");
-  expect(screen.getByText(/recent example/)).toBeTruthy();
-  expect(screen.getByText(/before compaction/)).toBeTruthy();
-  fireEvent.click(screen.getByText("leadIdentity.history.more"));
-  expect(await screen.findByText("actual provider summary")).toBeTruthy();
+  expect(screen.queryByText(/recent example/)).toBeNull();
+  expect(screen.queryByText(/before compaction/)).toBeNull();
+  expect(screen.queryByText("leadIdentity.history.compactions")).toBeNull();
+  expect(screen.queryByText("actual provider summary")).toBeNull();
 });
 
 it("protects existing notebook keys during manual entry", async () => {
@@ -452,7 +455,7 @@ it("looks up other notebooks on demand only, showing sources and offline hosts",
   );
 });
 
-it("retains the old automatic keyword for manual editing without presenting it as a map", async () => {
+it("hides obsolete keyword notes from older daemons in both list and map", async () => {
   state.memory.mockResolvedValue({
     revision: 7,
     enabled: true,
@@ -467,7 +470,8 @@ it("retains the old automatic keyword for manual editing without presenting it a
   });
   render(<SidebarLeadIdentitySheet visible onClose={vi.fn()} />);
   fireEvent.click(screen.getByText("leadIdentity.memory.title"));
-  expect(await screen.findByText("Topic · 지형")).toBeTruthy();
+  expect(await screen.findByTestId("lead-memory-empty")).toBeTruthy();
+  expect(screen.queryByText("Topic · 지형")).toBeNull();
   expect(screen.queryByTestId("memory-map-toggle")).toBeNull();
   expect(state.memory).toHaveBeenCalledTimes(1);
 });
@@ -517,7 +521,12 @@ it("opens a notebook without requiring review or manual recovery", async () => {
     compactions: [],
     insights: [],
   };
-  state.memory.mockResolvedValue({ revision: 7, enabled: true, entries: [entry, old], context });
+  state.memory.mockResolvedValue({
+    revision: 7,
+    enabled: true,
+    entries: [...Array(26).fill(old), entry],
+    context,
+  });
   render(
     <HostIdentity
       serverId="home"
@@ -528,11 +537,75 @@ it("opens a notebook without requiring review or manual recovery", async () => {
     />,
   );
   expect((await screen.findByTestId("memory-map-toggle")).textContent).toContain("· 1");
-  expect(screen.getByTestId("memory-map-excluded")).toBeTruthy();
+  expect(screen.queryByTestId("memory-map-excluded")).toBeNull();
+  expect(screen.queryByText(old.key)).toBeNull();
+  expect(screen.getByText(entry.text)).toBeTruthy();
+  expect(screen.queryByText("leadIdentity.history.nextPage")).toBeNull();
   expect(state.memory).toHaveBeenCalledTimes(1);
   expect(state.memory).toHaveBeenCalledWith({ kind: "read" }, "local");
   expect(screen.queryByTestId("memory-map-repair")).toBeNull();
   expect(screen.queryByText("leadIdentity.history.review")).toBeNull();
+});
+
+it("shows an empty notebook for legacy keywords alone without changing the stored data", async () => {
+  state.memory.mockResolvedValue({
+    revision: 1,
+    enabled: true,
+    entries: [
+      {
+        key: "Topic · terrain",
+        text: "Recurring conversation topic: terrain.",
+        source: { kind: "conversation", agentId: "a" },
+        updatedAt: "2026-12-01T00:00:00Z",
+      },
+    ],
+  });
+  render(
+    <HostIdentity
+      serverId="home"
+      name="Test"
+      memoryAgentId="local"
+      initialSection="memory"
+      onClose={vi.fn()}
+    />,
+  );
+  expect(await screen.findByTestId("lead-memory-empty")).toBeTruthy();
+  expect(screen.queryByTestId("memory-map-toggle")).toBeNull();
+  expect(state.memory.mock.calls).toEqual([[{ kind: "read" }, "local"]]);
+});
+
+it("puts recent saved content first and retains meaningful short and edited notes", async () => {
+  state.memory.mockResolvedValue({
+    revision: 1,
+    enabled: true,
+    entries: [
+      {
+        key: "Theme",
+        text: "Dark",
+        source: { kind: "settings" },
+        updatedAt: "2026-12-01T00:00:00Z",
+      },
+      {
+        key: "Topic · terrain",
+        text: "Use a low horizon.",
+        source: { kind: "conversation", agentId: "a" },
+        updatedAt: "2026-12-05T00:00:00Z",
+      },
+    ],
+  });
+  render(
+    <HostIdentity
+      serverId="home"
+      name="Test"
+      memoryAgentId="local"
+      initialSection="memory"
+      onClose={vi.fn()}
+    />,
+  );
+  const first = await screen.findByText("Use a low horizon.");
+  expect(
+    first.compareDocumentPosition(screen.getByText("Dark")) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 it("pages through long notebooks without changing the full map or writing memory", async () => {
@@ -560,4 +633,43 @@ it("pages through long notebooks without changing the full map or writing memory
   fireEvent.click(screen.getByText("leadIdentity.history.previousPage"));
   expect(await screen.findByText("Preference 0")).toBeTruthy();
   expect(state.memory).toHaveBeenCalledTimes(1);
+});
+
+it("refreshes the open notebook once when its lead finishes repairing it", async () => {
+  state.memory
+    .mockResolvedValueOnce({ revision: 1, enabled: true, entries: [] })
+    .mockResolvedValue({
+      revision: 2,
+      enabled: true,
+      entries: [
+        {
+          key: "Subtitle",
+          text: "Use large subtitles",
+          source: { kind: "settings" },
+          updatedAt: "2026-12-05T00:00:00Z",
+        },
+      ],
+    });
+  render(
+    <HostIdentity
+      serverId="home"
+      name="Test"
+      memoryAgentId="local"
+      initialSection="memory"
+      onClose={vi.fn()}
+    />,
+  );
+  await screen.findByTestId("lead-memory-empty");
+  const update = state.on.mock.calls.at(-1)![1];
+  const send = (id: string, status: string) =>
+    update({ payload: { kind: "upsert", agent: { id, status } } });
+  send("other", "running");
+  send("other", "idle");
+  expect(state.memory).toHaveBeenCalledTimes(1);
+  send("local", "running");
+  send("local", "idle");
+  send("local", "idle");
+  expect(await screen.findByText("Use large subtitles")).toBeTruthy();
+  expect(screen.getByTestId("memory-map-toggle").textContent).toContain("· 1");
+  expect(state.memory).toHaveBeenCalledTimes(2);
 });

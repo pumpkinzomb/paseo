@@ -1,9 +1,9 @@
+import { SidebarActionGlyph } from "@/components/sidebar/sidebar-action-glyph";
+import Plus from "lucide-react-native/icons/plus";
 import type { GestureResponderEvent } from "react-native";
 import Globe from "lucide-react-native/icons/globe";
 import { useServiceManager } from "../../service-context";
 import { useOpenNewWorkspace } from "@/components/sidebar/sidebar-nav-rows";
-import { SidebarGroupLink } from "@/components/sidebar/sidebar-group-link";
-import UserRoundPlus from "lucide-react-native/icons/user-round-plus";
 import { LeadCreationSheet } from "@/default-assistant/lead-creation-sheet";
 import type { LeadCreationTarget } from "@/default-assistant/lead-creation";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -21,10 +21,7 @@ import Trash2 from "lucide-react-native/icons/trash";
 import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
 import { NoProjectFolderIcon } from "@/components/icons/no-project-folder-icon";
 import { PieCircleIcon } from "@/components/icons/pie-circle-icon";
-import {
-  SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE,
-  SidebarDisplayPreferencesMenu,
-} from "@/components/sidebar/display-preferences/menu";
+import { SidebarDisplayPreferencesMenu } from "@/components/sidebar/display-preferences/menu";
 import { ProjectLeadingVisual } from "@/components/sidebar/project-leading-visual";
 import {
   SidebarGroupChevron,
@@ -32,7 +29,12 @@ import {
   SidebarInlineChevron,
   sidebarGroupStyles,
 } from "@/components/sidebar/sidebar-group-header";
-import { sectionActionSlot, SIDEBAR_TITLE_GAP } from "@/components/sidebar/sidebar-metrics";
+import {
+  trailingRailMargin,
+  MIN_HEIGHT,
+  SIDEBAR_MIN_HEIGHT,
+  SIDEBAR_TITLE_GAP,
+} from "@/components/sidebar/sidebar-metrics";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
@@ -125,6 +127,13 @@ function DisplayMenuAction() {
 function WorkspaceActions({ beforeNavigate }: { beforeNavigate?: () => void }) {
   const { t } = useTranslation();
   const open = useOpenNewWorkspace(beforeNavigate);
+  const handleAdd = useCallback(
+    (event: GestureResponderEvent) => {
+      event.stopPropagation();
+      open();
+    },
+    [open],
+  );
   const services = useServiceManager();
   const showServices = useCallback(
     (e: GestureResponderEvent) => {
@@ -138,25 +147,35 @@ function WorkspaceActions({ beforeNavigate }: { beforeNavigate?: () => void }) {
       <Tooltip delayDuration={300}>
         <TooltipTrigger asChild>
           <PressHighlight
+            testID="sidebar-section-services"
             style={styles.displayMenuRailSlot}
             accessibilityRole="button"
             accessibilityLabel={t("workspace.status.runningServices")}
             onPress={showServices}
           >
-            <DensityIcon icon={Globe} size="sm" color="foregroundMuted" />
+            {(state) => <SidebarActionGlyph icon={Globe} {...state} />}
           </PressHighlight>
         </TooltipTrigger>
         <TooltipContent side="bottom">
           <Text style={styles.tooltipText}>{t("workspace.status.runningServices")}</Text>
         </TooltipContent>
       </Tooltip>
-      <SidebarGroupNewWorkspaceButton
-        visible
-        inline
-        testID="sidebar-section-new-workspace"
-        accessibilityLabel={t("sidebar.workspace.actions.newWorkspace")}
-        onPress={open}
-      />
+      <Tooltip delayDuration={300}>
+        <TooltipTrigger asChild>
+          <PressHighlight
+            style={styles.displayMenuRailSlot}
+            accessibilityRole="button"
+            testID="sidebar-section-new-workspace"
+            accessibilityLabel={t("sidebar.workspace.actions.newWorkspace")}
+            onPress={handleAdd}
+          >
+            {(state) => <SidebarActionGlyph icon={Plus} {...state} />}
+          </PressHighlight>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          <Text style={styles.tooltipText}>{t("sidebar.workspace.actions.newWorkspace")}</Text>
+        </TooltipContent>
+      </Tooltip>
       <DisplayMenuAction />
     </View>
   );
@@ -344,9 +363,17 @@ function GroupHeaderWithMenu({
       interaction.didLongPressRef.current = false;
       return;
     }
+    if (header.chevron === "none") return;
     if (header.collapsed) onExpand?.();
     onToggleFold(header.fold);
-  }, [header.collapsed, header.fold, interaction.didLongPressRef, onExpand, onToggleFold]);
+  }, [
+    header.chevron,
+    header.collapsed,
+    header.fold,
+    interaction.didLongPressRef,
+    onExpand,
+    onToggleFold,
+  ]);
 
   const handlePointerEnter = useCallback(
     (event: PointerEvent) => {
@@ -392,7 +419,7 @@ function GroupHeaderWithMenu({
         <ContextMenuTrigger
           enabledOnMobile={false}
           accessibilityRole="button"
-          aria-expanded={!header.collapsed}
+          aria-expanded={header.chevron === "none" ? undefined : !header.collapsed}
           style={rowStyle}
           highlightStyle={sidebarGroupStyles.headerPressed}
           onHighlightChange={setIsHighlighted}
@@ -464,9 +491,17 @@ function PlainGroupHeader({
       interaction.didLongPressRef.current = false;
       return;
     }
+    if (header.chevron === "none") return;
     if (header.collapsed) onExpand?.();
     onToggleFold(header.fold);
-  }, [header.collapsed, header.fold, interaction.didLongPressRef, onExpand, onToggleFold]);
+  }, [
+    header.chevron,
+    header.collapsed,
+    header.fold,
+    interaction.didLongPressRef,
+    onExpand,
+    onToggleFold,
+  ]);
 
   const handlePointerEnter = useCallback((event: PointerEvent) => {
     if (isHoverPointer(event)) setIsHovered(true);
@@ -491,8 +526,9 @@ function PlainGroupHeader({
   });
   const hasExplicitLabel = header.label !== header.title;
   const accessibilityState = useMemo(
-    () => (hasExplicitLabel ? { expanded: !header.collapsed } : undefined),
-    [hasExplicitLabel, header.collapsed],
+    () =>
+      hasExplicitLabel && header.chevron !== "none" ? { expanded: !header.collapsed } : undefined,
+    [hasExplicitLabel, header.chevron, header.collapsed],
   );
 
   return (
@@ -507,7 +543,7 @@ function PlainGroupHeader({
         accessibilityRole={hasExplicitLabel && platformIsWeb ? undefined : "button"}
         accessibilityLabel={hasExplicitLabel ? header.label : undefined}
         accessibilityState={accessibilityState}
-        aria-expanded={!header.collapsed}
+        aria-expanded={header.chevron === "none" ? undefined : !header.collapsed}
         style={rowStyle}
         highlightStyle={sidebarGroupStyles.headerPressed}
         onHighlightChange={setIsHighlighted}
@@ -591,16 +627,14 @@ function GroupHeaderBody({
   );
 }
 
-export function SidebarCreateAction({
+function SidebarCreateAction({
   create,
   visible,
   onBeforeCreateNavigate,
-  emptyRow = false,
 }: {
   create: CreateTarget;
   visible: boolean;
   onBeforeCreateNavigate?: () => void;
-  emptyRow?: boolean;
 }) {
   const { t } = useTranslation();
   const stores = useSidebarModelStores();
@@ -648,23 +682,13 @@ export function SidebarCreateAction({
           onCreated={onBeforeCreateNavigate}
         />
       ) : null}
-      {emptyRow ? (
-        <SidebarGroupLink
-          label={label}
-          icon={UserRoundPlus}
-          accessibilityLabel={label}
-          onPress={openLead}
-          testID={create.ghostTestID}
-        />
-      ) : (
-        <SidebarGroupNewWorkspaceButton
-          lead
-          accessibilityLabel={label}
-          onPress={openLead}
-          visible={visible}
-          testID={create.testID + "-lead"}
-        />
-      )}
+      <SidebarGroupNewWorkspaceButton
+        lead
+        accessibilityLabel={label}
+        onPress={openLead}
+        visible={visible}
+        testID={create.testID + "-lead"}
+      />
     </>
   );
 }
@@ -796,8 +820,18 @@ function ProjectMenuItems({
 }
 
 const styles = StyleSheet.create((theme) => ({
-  workspaceActions: { flexDirection: "row", alignItems: "center", gap: 4 },
-  displayMenuRailSlot: sectionActionSlot(SIDEBAR_DISPLAY_MENU_TRIGGER_SIZE),
+  workspaceActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[0.5],
+    marginRight: trailingRailMargin(MIN_HEIGHT),
+  },
+  displayMenuRailSlot: {
+    width: SIDEBAR_MIN_HEIGHT,
+    height: SIDEBAR_MIN_HEIGHT,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   tooltipText: {
     fontSize: theme.fontSize.base,
     color: theme.colors.popoverForeground,
