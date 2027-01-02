@@ -1,12 +1,20 @@
 import type { MemoryTrace } from "./memory-diagnostics.js";
-import { createHash } from "node:crypto";
-import { MemoryFailureKindSchema } from "@getpaseo/protocol/messages";
+import {
+  type Progress,
+  type Scope,
+  holdFailure,
+  finishPage,
+  requiresReview,
+  matchesRetry,
+  advancePage,
+  HISTORY_WINDOW_ROWS,
+} from "./memory-history-queue.js";
+export { backfillState } from "./memory-history-queue.js";
 import {
   explicitEvidence,
   sourceStatements,
   compatibleClaim,
   preservesScope,
-  standaloneSignal,
 } from "./memory-evidence.js";
 import { support } from "./memory-synthesis.js";
 import { cleanObservation } from "./memory-redaction.js";
@@ -27,51 +35,6 @@ import type { LocalMemoryCatalog } from "./local-memory-catalog.js";
 import type { OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
 import type { Inference } from "./memory-synthesis.js";
 
-const count = z.number().int().nonnegative();
-// Keep cursors and fingerprints only. Empty output for a concrete decision
-// can be revisited once, on the next explicit repair on its original provider.
-const windowSchema = z.object({
-  agent: z.string(),
-  epoch: z.string(),
-  seq: z.number().int(),
-  end: count,
-  total: count,
-  done: count,
-  rows: count.min(1).max(32),
-  fingerprint: z.string().length(64),
-});
-export const backfillState = z.object({
-  deferred: z.array(windowSchema).optional(),
-  retrying: z.array(windowSchema).optional(),
-  unresolved: count.optional(),
-  failureKind: MemoryFailureKindSchema.optional(),
-  policyVersion: z.number().int().optional(),
-
-  unverified: count.optional(),
-  provider: z.string(),
-  after: count,
-  scopes: z.array(
-    z.object({
-      recheckThrough: z.number().int().optional(),
-      agent: z.string(),
-      epoch: z.string(),
-      end: count,
-      total: count,
-      done: count,
-      seq: z.number().int(),
-    }),
-  ),
-  created: count,
-  merged: count,
-  duplicate: count,
-  excluded: count,
-  invalid: count,
-  rejections: z.record(z.string(), count).optional(),
-  reviewed: count,
-  emptyBatches: count,
-  paused: z.enum(["failed", "invalid", "changed", "provider_mismatch", "empty"]).optional(),
-});
-type Progress = z.infer<typeof backfillState>;
 export const historyNotes = z
   .object({
     notes: z
@@ -80,7 +43,7 @@ export const historyNotes = z
           .object({
             key: z.string().trim().min(2).max(50),
             text: z.string().trim().min(10).max(240),
-            sources: z.array(count).min(1).max(6),
+            sources: z.array(z.number().int().nonnegative()).min(1).max(6),
             kind: z.enum(["decision", "experience", "preference", "fact"]),
           })
           .strict(),
@@ -101,51 +64,6 @@ export type ReviewHistory = (
   active: () => boolean,
   trace?: MemoryTrace,
 ) => Promise<z.infer<typeof historyNotes> | undefined>;
-export function progressOf(job?: Progress) {
-  if (!job) return;
-  const total = job.scopes.reduce((s, c) => s + c.total, 0);
-  const processed =
-    job.scopes.reduce((s, c) => s + c.done, 0) -
-    (job.retrying ?? []).reduce((n, w) => n + w.rows, 0);
-  const { scopes: _scopes, after: _after, deferred, retrying, ...counts } = job;
-  let phase = processed < total ? "pending" : "complete";
-  if (job.paused) phase = "paused";
-  return {
-    ...counts,
-    deferredBatches: deferred?.length ?? 0,
-    retryingBatches: retrying?.length ?? 0,
-    total,
-    processed,
-    remaining: total - processed,
-    phase,
-  };
-}
-export function beginHistory(
-  catalog: LocalMemoryCatalog,
-  ids: string[],
-  provider: string,
-  after: number,
-) {
-  const scopes = ids.flatMap((agent) => {
-    const scope = catalog.repairRange(agent);
-    return scope?.total ? [{ agent, ...scope, done: 0, seq: -1 }] : [];
-  });
-  return backfillState.parse({
-    scopes,
-    policyVersion: 4,
-    unverified: 0,
-    provider,
-    after,
-    created: 0,
-    merged: 0,
-    duplicate: 0,
-    excluded: 0,
-    invalid: 0,
-    reviewed: 0,
-    emptyBatches: 0,
-  });
-}
-type Scope = Progress["scopes"][number];
 function singleProposal(reply: string | undefined, request: string) {
   if (
     !reply ||
@@ -176,7 +94,7 @@ function batch(catalog: LocalMemoryCatalog, scope: Scope, after: number) {
     done = 0,
     remaining = 6000;
   for (const row of page.rows) {
-    if (row.seq > scope.end || done >= 32) break;
+    if (row.seq > scope.end || done >= HISTORY_WINDOW_ROWS) break;
     const user = row.id && row.at > after ? cleanWorkText(row.text) : undefined;
     if (user) {
       const request = memoryExcerpt(user, 768);
@@ -313,7 +231,12 @@ function copiedRequest(statements: Turn[], text: string) {
     return true;
   return false;
 }
-async function ground(note: Observation, turns: Turn[], catalog: LocalMemoryCatalog) {
+async function ground(
+  note: Observation,
+  turns: Turn[],
+  catalog: LocalMemoryCatalog,
+  trace?: MemoryTrace,
+) {
   const { key, text, sources } = note;
   if (!eligibleExcerpt("subject · " + key) || !eligibleExcerpt(text)) return "filter";
   if (!informativeObservation(key, text) || key.includes("[[") || text.includes("[["))
@@ -325,26 +248,47 @@ async function ground(note: Observation, turns: Turn[], catalog: LocalMemoryCata
   // An unverified numbered answer cannot inherit the subject of the question
   // and silently validate the wrong option as a free-standing statement.
   const answer = cited.at(-1);
-  if (answer && pairedChoice(turns.find((t) => t.id === answer.id - 1)?.reply, answer.request))
+  if (answer && pairedChoice(turns.find((t) => t.id === answer.id - 1)?.reply, answer.request)) {
+    trace?.explain("choice_unresolved");
     return "unsupported";
+  }
+  return groundStatements(cited, key, text, catalog, trace);
+}
+async function groundStatements(
+  cited: Turn[],
+  key: string,
+  text: string,
+  catalog: LocalMemoryCatalog,
+  trace?: MemoryTrace,
+) {
   const durable: Turn[] = [];
   for (const t of cited) {
     for (const request of sourceStatements(t.request)) durable.push({ ...t, request });
   }
-  if (!durable.length) return "insufficientEvidence";
+  if (!durable.length) {
+    trace?.explain("source_not_durable");
+    return "insufficientEvidence";
+  }
   const consistent = durable.filter(
     (t) => !conflicts(t.request, text) && compatibleClaim(t.request, text),
   );
   const statements = await matchedStatements(consistent, text, catalog);
-  if (!statements.length) return "unsupported";
+  if (!statements.length) {
+    if (!consistent.length) trace?.explain("incompatible_claim");
+    else
+      trace?.explain(catalog.synthesisModel()?.rerank ? "semantic_mismatch" : "lexical_mismatch");
+    return "unsupported";
+  }
   if (copiedRequest(statements, text)) return "verbatim";
   if (
     !preservesScope(
       statements.map((t) => t.request),
       text,
     )
-  )
+  ) {
+    trace?.explain("scope_lost");
     return "insufficientEvidence";
+  }
   const corpus = statements.map((t) => t.request).join(" ");
   if (((key + " " + text).match(/\d+/gu) ?? []).some((n) => !corpus.match(/\d+/gu)?.includes(n)))
     return "unsupportedNumber";
@@ -509,7 +453,7 @@ async function applyNote(
   snapshot: OwnerMemorySnapshot,
 ) {
   note = { ...note, text: cleanObservation(note.text) };
-  const sources = await ground(note, turns, ctx.catalog);
+  const sources = await ground(note, turns, ctx.catalog, ctx.trace);
   if (typeof sources === "string") return sources;
 
   const duplicate = snapshot.entries.find((e) => compact(e.text) === compact(note.text));
@@ -573,80 +517,6 @@ async function applyBatchNotes(
   }
   return true;
 }
-export function resumeHistory(
-  prior: Progress,
-  next: Progress,
-  catalog: LocalMemoryCatalog,
-  initial: OwnerMemorySnapshot,
-) {
-  for (const scope of next.scopes) {
-    const old = prior.scopes.find((c) => c.agent === scope.agent && c.epoch === scope.epoch);
-    if (old && catalog.recoveryPrefixCount(scope.agent, old.seq) === old.done) {
-      scope.seq = old.seq;
-      scope.done = old.done;
-      scope.recheckThrough = old.recheckThrough;
-    }
-  }
-  resumeEmptyWindows(prior, next);
-  // A deliberate repair of an already scanned notebook audits the source
-  // pages of generated memories. Never reset an in-flight or deferred scan.
-  if (
-    prior.provider === next.provider &&
-    !prior.paused &&
-    !progressOf(prior)?.remaining &&
-    !next.retrying?.length &&
-    initial.entries.some((e) => e.source.kind === "conversation")
-  ) {
-    for (const scope of next.scopes) {
-      scope.recheckThrough = scope.seq;
-      scope.seq = -1;
-      scope.done = 0;
-    }
-  }
-}
-export function resumeEmptyWindows(prior: Progress, next: Progress) {
-  if (prior.provider !== next.provider || prior.after !== next.after) return;
-  const queued = [...(prior.retrying ?? []), ...(prior.deferred ?? [])];
-  next.retrying = queued.filter((w) =>
-    next.scopes.some(
-      (s) => s.agent === w.agent && s.epoch === w.epoch && w.done + w.rows <= s.done,
-    ),
-  );
-  next.unresolved = (prior.unresolved ?? 0) + queued.length - next.retrying.length;
-}
-function hasDurableSignal(turns: Turn[]) {
-  return turns.some((t) => standaloneSignal(t.request));
-}
-function fingerprint(data: string) {
-  return createHash("sha256").update(data).digest("hex");
-}
-function finishPage(
-  job: Progress,
-  scope: Scope,
-  page: NonNullable<ReturnType<typeof batch>>,
-  digest: string,
-  empty: boolean,
-  uncertain = false,
-) {
-  if (empty && page.turns.length) job.emptyBatches++;
-  if (job.retrying?.length) {
-    job.retrying.shift();
-    if (empty || uncertain) job.unresolved = (job.unresolved ?? 0) + 1;
-  } else {
-    if (
-      (empty || uncertain) &&
-      requiresReview(job, scope, page.seq) &&
-      hasDurableSignal(page.turns)
-    ) {
-      (job.deferred ??= []).push({ ...scope, rows: page.done, fingerprint: fingerprint(digest) });
-    }
-    scope.done += page.done;
-    scope.seq = page.seq;
-  }
-  job.unverified = (job.unverified ?? 0) + page.unverified;
-  job.excluded += page.done - page.turns.length;
-  job.reviewed += page.turns.length;
-}
 function preparePage(job: Progress, ctx: Context) {
   if (job.provider !== ctx.provider) {
     job.paused = "provider_mismatch";
@@ -670,17 +540,12 @@ function preparePage(job: Progress, ctx: Context) {
     return;
   }
   const digest = JSON.stringify(page);
-  if (retry && (page.done !== retry.rows || fingerprint(digest) !== retry.fingerprint)) {
+  if (!matchesRetry(job, page, digest)) {
     if (ctx.trace) ctx.trace.data.result = "changed";
-    job.retrying?.shift();
-    job.unresolved = (job.unresolved ?? 0) + 1;
     return;
   }
   const valid = () => matches() && JSON.stringify(batch(catalog, scope, job.after)) === digest;
   return { valid, scope, page, digest };
-}
-function requiresReview(job: Progress, scope: Scope, seq: number) {
-  return !!job.retrying?.length || scope.recheckThrough === undefined || seq > scope.recheckThrough;
 }
 // Exhausted empty pages must not disable explicit audits of saved memories.
 // Revisit their actual source pages without reopening unrelated empty batches.
@@ -713,21 +578,26 @@ export async function reviewBatch(job: Progress, ctx: Context) {
     return;
   }
   if (!requiresReview(job, scope, page.seq) && !auditPage(job, snapshot, scope, page.turns)) {
-    scope.done += page.done;
-    scope.seq = page.seq;
+    advancePage(job, scope, page);
     return;
   }
   if (ctx.trace) {
     ctx.trace.data.inputs = page.turns.length;
     ctx.trace.data.stage = "generate";
   }
-  const response = page.turns.length
-    ? await ctx.review(
-        page.turns.map(({ id, request, reply, at }) => ({ id, request, reply, at })),
-        active,
-        ctx.trace,
-      )
-    : { notes: [] };
+  let response: Awaited<ReturnType<ReviewHistory>>;
+  try {
+    response = page.turns.length
+      ? await ctx.review(
+          page.turns.map(({ id, request, reply, at }) => ({ id, request, reply, at })),
+          active,
+          ctx.trace,
+        )
+      : { notes: [] };
+  } catch (error) {
+    holdFailure(job, scope, page, digest, error, ctx.trace, valid);
+    return;
+  }
   if (!valid()) {
     job.paused = "changed";
     return;

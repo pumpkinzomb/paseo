@@ -2996,6 +2996,9 @@ test.runIf(worker)(
       ],
     }));
     const report = await memory.organize("a", ["a"], accept, { action: "repair" }, review);
+    expect(await memory.organize("a", ["a"], accept, { action: "inspect" })).toMatchObject({
+      diagnostics: [{ grounding: { semantic_mismatch: 1 } }],
+    });
     expect(report).toMatchObject({
       history: { created: 1, invalid: 2, rejections: { unsupported: 1, unsupportedNumber: 1 } },
     });
@@ -4049,4 +4052,214 @@ test("a rejected durable proposal is retried once on explicit repair, with no sp
   await next.organize("a", ["a"], accept, { action: "repair" }, wrong);
   expect(next.historyProgress()).toMatchObject({ deferredBatches: 0, unresolved: 1 });
   expect((await next.read()).entries).toHaveLength(0);
+});
+test("one failed history page does not block later turns or get silently replayed", async () => {
+  const { db, memory, restart, accept } = await fixture();
+  seedHistory(db, "a", 1, [
+    ...Array(32).fill("날씨는 어때?"),
+    "이번 여행은 제주 숲길 산책으로 결정했어",
+  ]);
+  const counts: number[] = [];
+  const model = historyModel(async (turns, _active, trace) => {
+    counts.push(turns.length);
+    if (counts.length === 1) {
+      trace?.model("codex", "gpt-6.1-terra", false);
+      if (trace) trace.data.step = "run";
+      throw Error("opaque PRIVATE");
+    }
+    return { notes: [] };
+  });
+  const report = await memory.organize("a", ["a"], accept, { action: "repair" }, model);
+  expect(report).toMatchObject({
+    historyStatus: "pending",
+    history: { processed: 0, remaining: 33, failedBatches: 1 },
+  });
+  const store = restart();
+  await store.organize("a", ["a"], accept, { action: "inspect" });
+  await store.consolidateLocally("a", accept, ["a"], model);
+  expect(store.historyProgress()).toMatchObject({
+    phase: "paused",
+    remaining: 32,
+    processed: 1,
+    reviewed: 1,
+  });
+  expect(counts).toEqual([32, 1]);
+  expect(await store.organize("a", ["a"], accept, { action: "inspect" })).toMatchObject({
+    diagnostics: [
+      { result: "failed", step: "run", detail: "provider_error", heldForRepair: true },
+      { result: "reviewed" },
+    ],
+  });
+  await store.organize("a", ["a"], accept, { action: "repair" }, model);
+  expect(counts).toEqual([32, 1, 32]);
+  expect(store.historyProgress()).toMatchObject({ phase: "complete", remaining: 0 });
+});
+test.each(["permission denied", "quota exceeded", "usage limit", "no persistence.sessionId"])(
+  "system failure keeps the original cursor (%s)",
+  async (message) => {
+    const { db, memory, accept } = await fixture();
+    seedHistory(db, "a", 1, Array(33).fill("날씨는 어때?"));
+    const model = historyModel(async (_turns, _active, trace) => {
+      if (trace) trace.data.step = "run";
+      throw Error(message);
+    });
+    expect(await memory.organize("a", ["a"], accept, { action: "repair" }, model)).toMatchObject({
+      historyStatus: "paused",
+      history: { remaining: 33, failedBatches: 0 },
+    });
+  },
+);
+test("two failed windows survive restart and a failed retry cannot strand the next one", async () => {
+  const { db, memory, restart, accept } = await fixture();
+  seedHistory(db, "a", 1, Array(65).fill("날씨는 어때?"));
+  const sizes: number[] = [];
+  const model = historyModel(async (turns) => {
+    sizes.push(turns.length);
+    if ([1, 2, 4].includes(sizes.length)) throw Error("ETIMEDOUT");
+    return { notes: [] };
+  });
+  await memory.organize("a", ["a"], accept, { action: "repair" }, model);
+  const { historyAdvanced } = await import("./memory-history-queue.js");
+  const before = memory.historyProgress();
+  expect(historyAdvanced(before, before)).toBe(false);
+  await memory.consolidateLocally("a", accept, ["a"], model);
+  expect(historyAdvanced(before, memory.historyProgress())).toBe(true);
+  expect(memory.historyProgress()).toMatchObject({
+    phase: "pending",
+    remaining: 65,
+    failedBatches: 2,
+  });
+  await memory.consolidateLocally("a", accept, ["a"], model);
+  expect(memory.historyProgress()).toMatchObject({
+    phase: "paused",
+    remaining: 64,
+    failedBatches: 2,
+  });
+  const store = restart();
+  await store.organize("a", ["a"], accept, { action: "repair" }, model);
+  await store.consolidateLocally("a", accept, ["a"], model);
+  expect(store.historyProgress()).toMatchObject({
+    phase: "paused",
+    remaining: 32,
+    failedBatches: 1,
+  });
+  await store.organize("a", ["a"], accept, { action: "repair" }, model);
+  expect(store.historyProgress()).toMatchObject({
+    phase: "complete",
+    remaining: 0,
+    failedBatches: 0,
+  });
+  expect(sizes).toEqual([32, 32, 1, 32, 32, 32]);
+});
+test("954-row repair passes an unidentified first page and two failed pages", async () => {
+  const { db, memory, accept } = await fixture();
+  const { historyAdvanced } = await import("./memory-history-queue.js");
+  seedHistory(db, "a", 1, Array(954).fill("날씨는 어때?"));
+  db.write((sql) => sql.run("UPDATE timeline_rows SET client_message_id=NULL WHERE seq_start<=32"));
+  let calls = 0;
+  const model = historyModel(async () => {
+    calls++;
+    if (calls === 1 || calls === 3) throw Error("opaque generation error");
+    return { notes: [] };
+  });
+  const first = await memory.organize("a", ["a"], accept, { action: "repair" }, model);
+  expect(first).toMatchObject({
+    history: { unverified: 32, processed: 32, remaining: 922, reviewed: 0 },
+  });
+  for (let i = 0; i < 40 && memory.historyProgress()?.phase === "pending"; i++) {
+    const before = memory.historyProgress();
+    await memory.repairBatch(["a"], accept, model, false);
+    expect(historyAdvanced(before, memory.historyProgress())).toBe(true);
+  }
+  expect(memory.historyProgress()).toMatchObject({
+    phase: "paused",
+    remaining: 64,
+    failedBatches: 2,
+    reviewed: 858,
+    unverified: 32,
+  });
+  expect(calls).toBe(29);
+  await memory.organize("a", ["a"], accept, { action: "repair" }, model);
+  await memory.repairBatch(["a"], accept, model, false);
+  expect(memory.historyProgress()).toMatchObject({
+    phase: "complete",
+    remaining: 0,
+    failedBatches: 0,
+  });
+  expect(calls).toBe(31);
+});
+test("canceled memory generation is never parsed as a valid or empty reply", async () => {
+  const { MemoryTrace, failureKind } = await import("./memory-diagnostics.js");
+  const { manager, generate, request, hasLiveModel } = await fallbackFixture();
+  const trace = new MemoryTrace("generation", "claude");
+  const stopped = { canceled: true, finalText: JSON.stringify({ action: "skip", sources: [] }) };
+  manager.runAgent.mockResolvedValueOnce(stopped);
+  const result = await generate(request, () => true, trace).catch((error) => {
+    trace.fail(error);
+    return failureKind(error);
+  });
+  expect(result).toBe("rejected");
+  expect(trace.data).toMatchObject({ step: "run", detail: "interrupted" });
+  expect(manager.runAgent).toHaveBeenCalledOnce();
+  expect(hasLiveModel).not.toHaveBeenCalled();
+});
+
+test("repair exposes busy state, rejects duplicates and releases the lock on failure", async () => {
+  const { memory } = await fixture();
+  let finish!: (ok: boolean) => void;
+  const task = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
+  expect(memory.requestRepair(() => task)).toBe(true);
+  expect(memory.requestRepair(async () => true)).toBe(false);
+  expect((await memory.repairStatus(["a"])).repair?.running).toBe(true);
+  finish(false);
+  await vi.waitFor(() => expect(memory.repairBusy).toBe(false));
+  expect((await memory.repairStatus(["a"])).repair?.error).toBe(true);
+  expect(memory.requestRepair(async () => true)).toBe(true);
+  await vi.waitFor(() => expect(memory.repairBusy).toBe(false));
+  expect((await memory.repairStatus(["a"])).repair?.error).toBe(false);
+});
+
+test("retry all walks past twelve visible gaps, skipping nonfailures and other providers", async () => {
+  const { memory, accept } = await fixture();
+  await memory.repairStatus(["a"]);
+  const gaps = Array.from({ length: 17 }, (_, i) => ({
+    id: String(i),
+    provider: i === 15 ? "claude" : "codex",
+    reason: i === 16 ? "invalid" : "failed",
+    refs: [{ agentId: "a", at: Date.now() }],
+  }));
+  const candidates = (memory as unknown as { candidates: { current: { gaps: typeof gaps } } })
+    .candidates;
+  candidates.current.gaps = gaps;
+  const status = await memory.repairStatus(["a"]);
+  expect(status.gaps).toHaveLength(12);
+  expect(status.repair?.failedGaps).toBe(16);
+  const calls: string[] = [];
+  const spy = vi
+    .spyOn(memory, "organize")
+    .mockImplementation(async (_agent, _ids, _active, input) => {
+      calls.push(input?.gapId ?? "");
+      if (input?.gapId === "2") throw Error("offline");
+      return { status: "skipped" as const };
+    });
+  try {
+    expect(
+      await memory.retryFailedGaps(
+        "a",
+        ["a"],
+        accept,
+        Object.assign(async () => undefined, { provider: "codex" }),
+      ),
+    ).toBe(true);
+    expect(calls).toEqual(gaps.slice(0, 15).map((g) => g.id));
+    expect((await memory.repairStatus(["a"])).repair?.batch).toEqual({
+      done: 16,
+      total: 16,
+      unresolved: 2,
+    });
+  } finally {
+    spy.mockRestore();
+  }
 });

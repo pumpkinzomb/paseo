@@ -51,6 +51,7 @@ import { applyProjectFileAction } from "./agent/tools/delegated-workspace-edit.j
 import { permitsWorkspaceWrite } from "./agent/project-worker-delegation.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { ProjectLeadReports } from "./agent/project-lead-reports.js";
+import { historyAdvanced } from "./agent/memory-history-queue.js";
 import { OwnerMemory } from "./agent/owner-memory.js";
 import { AutomaticHandoff } from "./agent/automatic-handoff.js";
 import { COMPACTION_KEY, paseoCheckpointCeiling } from "./agent/context-compaction-policy.js";
@@ -938,6 +939,7 @@ export class VoiceAssistantWebSocketServer {
   ) {
     if (this.historyDrains.has(store)) return;
     this.historyDrains.add(store);
+    store.historyDraining = true;
     const selection = defaultAssistantSelection(this.agentManager, this.paseoHome);
     const active = () => {
       const agent = this.agentManager.getAgent(agentId);
@@ -961,17 +963,20 @@ export class VoiceAssistantWebSocketServer {
           agentId,
         );
         if (room?.store !== store || JSON.stringify(room.ids) !== JSON.stringify(ids)) break;
-        const before = store.historyProgress()?.processed;
+        const before = store.historyProgress();
         const updated = await selection.withActiveMessageSegment(agentId, () =>
           store.repairBatch(ids, active, generate, false),
         );
         if (updated) await store.refreshNetwork(active);
-        if (before === store.historyProgress()?.processed) break;
+        if (!historyAdvanced(before, store.historyProgress())) break;
       }
     };
     void run()
       .catch(() => this.logger.warn("History review interrupted; retained last verified batch"))
-      .finally(() => this.historyDrains.delete(store));
+      .finally(() => {
+        store.historyDraining = false;
+        this.historyDrains.delete(store);
+      });
   }
   private unsubscribeMemoryCompaction?: () => void;
   private readonly proactiveSuggestions: ProactiveSuggestions;
@@ -2814,6 +2819,8 @@ export class VoiceAssistantWebSocketServer {
       isOwnerTaskSourceCurrent: options.isOwnerTaskSourceCurrent,
       projectRetrospectives: this.projectRetrospectives,
       ownerMemory: this.ownerMemory,
+      resumeMemoryHistory: (agentId, store, ids, generate) =>
+        this.drainHistory(agentId, store, ids, generate),
       proactiveSuggestions: this.proactiveSuggestions,
       isolatedOwnerStorageProjectIds: this.isolatedOwnerStorageProjectIds,
       nativeDesktopOwnerStorage: this.nativeDesktopOwnerStorage,

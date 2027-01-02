@@ -627,10 +627,12 @@ it("pages through long notebooks without changing the full map or writing memory
   );
   expect(await screen.findByText("Preference 0")).toBeTruthy();
   expect(screen.queryByText("Preference 25")).toBeNull();
-  fireEvent.click(screen.getByText("leadIdentity.history.nextPage"));
-  expect(await screen.findByText("Preference 25")).toBeTruthy();
+  expect(screen.queryByText("Preference 3")).toBeNull();
+  fireEvent.click(screen.getByTestId("more-memories"));
+  expect(await screen.findByText("Preference 5")).toBeTruthy();
+  expect(screen.queryByText("Preference 6")).toBeNull();
   expect(screen.getByTestId("memory-map-toggle").textContent).toContain("· 26");
-  fireEvent.click(screen.getByText("leadIdentity.history.previousPage"));
+
   expect(await screen.findByText("Preference 0")).toBeTruthy();
   expect(state.memory).toHaveBeenCalledTimes(1);
 });
@@ -673,3 +675,75 @@ it("refreshes the open notebook once when its lead finishes repairing it", async
   expect(screen.getByTestId("memory-map-toggle").textContent).toContain("· 1");
   expect(state.memory).toHaveBeenCalledTimes(2);
 });
+
+it.each(["gap", "history", "failed-gaps"] as const)(
+  "shows progress and retries the selected %s once",
+  async (kind) => {
+    const repair = {
+      running: false,
+      error: false,
+      phase: "paused",
+      total: 954,
+      processed: 32,
+      reviewed: 0,
+      excluded: 32,
+      remaining: 922,
+      saved: 0,
+      failed: 2,
+      failedGaps: 15,
+    };
+    const gap = {
+      id: "b".repeat(64),
+      provider: "claude",
+      reason: "failed",
+      from: "2026-01-01T00:00:00Z",
+      to: "2026-01-01T00:01:00Z",
+    };
+    const data = {
+      revision: 7,
+      enabled: true,
+      entries: [],
+      context: {
+        scope: "conversation",
+        pending: 0,
+        episodes: [],
+        compactions: [],
+        gaps: [gap],
+        gapCount: 1,
+        repair,
+      },
+    };
+    state.memory.mockResolvedValueOnce(data).mockResolvedValue({
+      ...data,
+      context: { ...data.context, repair: { ...repair, running: true } },
+    });
+    render(
+      <HostIdentity
+        memoryAgentId="lead-1"
+        serverId="host"
+        name="Mac"
+        initialSection="memory"
+        onClose={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText(/32 \/ 954/)).toBeTruthy();
+    const button = screen.getByText(
+      {
+        gap: "leadIdentity.history.retryGap",
+        history: "leadIdentity.history.retryFailed",
+        "failed-gaps": "leadIdentity.history.retryAll",
+      }[kind],
+    );
+    fireEvent.click(button);
+    expect(await screen.findByText("leadIdentity.history.phase_pending")).toBeTruthy();
+    expect(state.memory).toHaveBeenCalledWith(
+      {
+        kind: "retry-memory",
+        revision: 7,
+        target: kind === "gap" ? { kind, id: gap.id } : { kind },
+      },
+      "lead-1",
+    );
+    expect(state.memory).toHaveBeenCalledTimes(2);
+  },
+);

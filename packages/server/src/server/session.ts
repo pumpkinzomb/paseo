@@ -754,6 +754,12 @@ type AgentMcpTransportFactory = () => Promise<unknown>;
 export interface SessionOptions {
   projectRetrospectives?: ProjectRetrospectives;
   ownerMemory?: OwnerMemory;
+  resumeMemoryHistory?: (
+    agentId: string,
+    store: OwnerMemory,
+    ids: string[],
+    generator: NonNullable<ReturnType<typeof memoryGenerator>>,
+  ) => void;
   proactiveSuggestions?: ProactiveSuggestions;
   nativeDesktopOwnerStorage?: boolean;
   installedOwnerStorage?: () => Promise<boolean>;
@@ -1148,6 +1154,7 @@ export class Session {
   private readonly delegatedOperationControl: SessionOptions["delegatedOperationControl"];
   private readonly isManagedWorkspaceRoute: SessionOptions["isManagedWorkspaceRoute"];
   private readonly verifyDelegatedWorkspaceArchive: SessionOptions["verifyDelegatedWorkspaceArchive"];
+  private readonly resumeMemoryHistory: SessionOptions["resumeMemoryHistory"];
   private readonly ownerMemory: SessionOptions["ownerMemory"];
   private readonly proactiveSuggestions: SessionOptions["proactiveSuggestions"];
   private readonly projectRetrospectives: SessionOptions["projectRetrospectives"];
@@ -1570,6 +1577,7 @@ export class Session {
     this.verifyDelegatedWorkspaceArchive = options.verifyDelegatedWorkspaceArchive;
     this.projectRetrospectives = options.projectRetrospectives;
     this.ownerMemory = options.ownerMemory;
+    this.resumeMemoryHistory = options.resumeMemoryHistory;
     this.proactiveSuggestions = options.proactiveSuggestions;
     this.nativeDesktopOwnerStorage = options.nativeDesktopOwnerStorage === true;
     this.installedOwnerStorage = options.installedOwnerStorage;
@@ -15838,6 +15846,79 @@ export class Session {
       store = scoped?.store ?? this.ownerMemory;
       const proactive = scoped && !scoped.shared ? undefined : this.proactiveSuggestions;
       if (
+        operation.kind === "retry-memory" ||
+        (operation.kind === "read" && operation.progressOnly)
+      ) {
+        const agentId = msg.agentId;
+        if (!scoped || !agentId || !authorize()) throw Error("Lead memory unavailable");
+        const { store: book, ids } = scoped;
+        const base = await book.read();
+        if (operation.kind === "retry-memory") {
+          const generate = memoryGenerator(
+            this.agentManager,
+            this.providerSnapshotManager,
+            agentId,
+          );
+          if (!generate || !base.enabled || operation.revision !== base.revision || !authorize())
+            throw Error("Memory changed during recovery");
+          const target = operation.target;
+          const selection = defaultAssistantSelection(this.agentManager, this.paseoHome);
+          const active = () =>
+            authorize() && this.agentManager.getAgent(agentId)?.provider === generate.provider;
+          const status = await book.repairStatus(ids);
+          if (
+            target.kind === "gap" &&
+            !status.gaps?.some((g) => g.id === target.id && g.provider === generate.provider)
+          )
+            throw Error("Gap unavailable");
+          if (target.kind === "history" && (!status.repair?.remaining || !this.resumeMemoryHistory))
+            throw Error("History unavailable");
+          const accepted = book.requestRepair(async () => {
+            const current = await this.conversationMemory(agentId, source);
+            if (
+              !current ||
+              current.store !== book ||
+              JSON.stringify(current.ids) !== JSON.stringify(ids) ||
+              !active()
+            )
+              return false;
+            const ok = await selection.withActiveMessageSegment(agentId, async () => {
+              if (target.kind === "failed-gaps")
+                return book.retryFailedGaps(agentId, ids, active, generate);
+              if (target.kind === "gap") {
+                const result = await book.organize(
+                  agentId,
+                  ids,
+                  active,
+                  { action: "retry", gapId: target.id },
+                  generate,
+                );
+                return result.status === "saved" || result.status === "skipped";
+              }
+              const before = book.historyProgress();
+              if (!before || before.provider !== generate.provider) return false;
+              await book.repairBatch(ids, active, generate, before.phase === "paused");
+              return true;
+            });
+            if (ok && target.kind === "history" && book.historyProgress()?.phase === "pending")
+              this.resumeMemoryHistory?.(agentId, book, ids, generate);
+            return !!ok;
+          });
+          if (!accepted) throw Error("Recovery busy");
+        }
+        memory = {
+          revision: base.revision,
+          enabled: base.enabled,
+          entries: [],
+          context: {
+            scope: scoped.shared ? ("personal" as const) : ("conversation" as const),
+            pending: 0,
+            episodes: [],
+            compactions: [],
+            ...(await book.repairStatus(ids)),
+          },
+        };
+      } else if (
         operation.kind === "proactive-read" ||
         operation.kind === "proactive-toggle" ||
         operation.kind === "proactive-dismiss" ||
@@ -15890,7 +15971,13 @@ export class Session {
           memory = base;
         }
       }
-      if (scoped && memory && authorize()) {
+      if (
+        scoped &&
+        memory &&
+        authorize() &&
+        operation.kind !== "retry-memory" &&
+        !(operation.kind === "read" && operation.progressOnly)
+      ) {
         const context = memory.enabled
           ? await store.context(
               scoped.ids,

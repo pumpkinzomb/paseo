@@ -280,6 +280,10 @@ async function smallMemoryModel<T>(
         schema,
         schemaName,
         persistSession: false,
+        rejectCanceled: true,
+        onStep(step) {
+          if (trace) trace.data.step = step;
+        },
         maxRetries:
           !fallback && (schemaName === "MemoryHistoryReview" || schemaName === "MemoryObservation")
             ? 1
@@ -291,6 +295,7 @@ async function smallMemoryModel<T>(
         },
         timeoutMs: 30000,
       });
+      if (trace) trace.data.step = "verify";
       return current() ? schema.parse(output) : undefined;
     } finally {
       await rm(cwd, { recursive: true, force: true }).catch(() => undefined);

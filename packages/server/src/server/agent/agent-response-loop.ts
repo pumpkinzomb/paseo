@@ -96,6 +96,8 @@ export interface StructuredAgentResponseOptions<T> {
 export interface StructuredAgentGenerationOptions<T> {
   manager: AgentManager;
   agentConfig: AgentSessionConfig;
+  rejectCanceled?: boolean;
+  onStep?: (step: "create" | "run" | "parse") => void;
   agentId?: string;
   persistSession?: boolean;
   prompt: string;
@@ -390,6 +392,7 @@ export async function generateStructuredAgentResponse<T>(
   const { manager, agentConfig, agentId, persistSession, prompt, schema, maxRetries, schemaName } =
     options;
   const timeoutMs = options.timeoutMs ?? DEFAULT_STRUCTURED_GENERATION_TIMEOUT_MS;
+  options.onStep?.("create");
   const agent = await manager.createAgent(agentConfig, agentId, {
     persistSession,
     workspaceId: undefined,
@@ -401,7 +404,11 @@ export async function generateStructuredAgentResponse<T>(
       if (timedOut) {
         throw new StructuredAgentTimeoutError(timeoutMs);
       }
+      options.onStep?.("run");
       const result = await manager.runAgent(agent.id, nextPrompt);
+      if (options.rejectCanceled && result.canceled)
+        throw new Error("Structured generation canceled by provider");
+      if (!timedOut) options.onStep?.("parse");
       if (typeof result.finalText === "string" && result.finalText.length > 0) {
         return result.finalText;
       }

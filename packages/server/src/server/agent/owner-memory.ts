@@ -1,6 +1,7 @@
-import { MemoryDiagnostics, MemoryTrace } from "./memory-diagnostics.js";
+import { failureKind, MemoryDiagnostics, MemoryTrace } from "./memory-diagnostics.js";
 import { memoryExcerpt } from "./memory-budget.js";
-import { beginHistory, progressOf, reviewBatch, resumeHistory } from "./memory-backfill.js";
+import { reviewBatch } from "./memory-backfill.js";
+import { beginHistory, progressOf, resumeHistory, finishReview } from "./memory-history-queue.js";
 import { inferAutomaticOwnerPreferences } from "./memory-preferences.js";
 import { scanHistory, resumeRecovery } from "./memory-history-scan.js";
 export { inferAutomaticOwnerPreferences };
@@ -108,22 +109,6 @@ export function isPersonalMemoryLead(
 }
 
 // Never persist provider error text, which can contain private dialogue.
-function failureKind(error: unknown) {
-  if (!(error instanceof Error)) return "unknown";
-  if (
-    error.name === "AbortError" ||
-    /cancel|abort|denied|forbidden|refus|policy|unauthoriz|permission|\b(?:401|403)\b/i.test(
-      error.message,
-    )
-  )
-    return "rejected";
-  if (/ETIMEDOUT|timed? ?out/i.test(error.message)) return "timeout";
-  if (/\b429\b|rate.?limit/i.test(error.message)) return "rate_limit";
-  if (/\b(?:502|503|504|ECONNRESET|ECONNREFUSED)\b|fetch failed/i.test(error.message))
-    return "transport";
-  return "unknown";
-}
-
 export class OwnerMemory {
   private readonly engine: ConversationConsolidator;
   private readonly patternIndex = new PatternIndex();
@@ -231,11 +216,14 @@ export class OwnerMemory {
     }
   }
 
-  private gapSummary(ids: string[], after: number, enabled = true, offset = 0) {
-    if (!enabled) return { gapCount: 0, gaps: [] };
-    const gaps = (this.candidates.current?.gaps ?? []).filter((g) =>
+  private scopedGaps(ids: string[], after: number) {
+    return (this.candidates.current?.gaps ?? []).filter((g) =>
       g.refs.every((r) => ids.includes(r.agentId) && r.at > after),
     );
+  }
+  private gapSummary(ids: string[], after: number, enabled = true, offset = 0) {
+    if (!enabled) return { gapCount: 0, gaps: [] };
+    const gaps = this.scopedGaps(ids, after);
     return {
       gapCount: gaps.length,
       gaps: gaps.slice(offset, offset + 12).map((g) => ({
@@ -286,42 +274,47 @@ export class OwnerMemory {
       work.attempts,
     );
     trace.data.inputs = request.evidence.length;
-    await this.markGap(work, generate.provider, "pending", active);
-    let reason: "failed" | "empty" | "invalid" | undefined = "failed";
-    let kind: ReturnType<typeof failureKind> | undefined;
+    this.activeNotes++;
     try {
-      trace.data.stage = "generate";
-      const output = await generate(request, valid, trace);
-      if (!valid()) {
-        trace.data.result = "unavailable";
-        return "unavailable" as const;
-      }
-      if (!output || (output.action !== "skip" && !output.observation?.trim())) {
-        reason = "empty";
-        trace.data.result = "empty";
+      await this.markGap(work, generate.provider, "pending", active);
+      let reason: "failed" | "empty" | "invalid" | undefined = "failed";
+      let kind: ReturnType<typeof failureKind> | undefined;
+      try {
+        trace.data.stage = "generate";
+        const output = await generate(request, valid, trace);
+        if (!valid()) {
+          trace.data.result = "unavailable";
+          return "unavailable" as const;
+        }
+        if (!output || (output.action !== "skip" && !output.observation?.trim())) {
+          reason = "empty";
+          trace.data.result = "empty";
+          return "pending" as const;
+        }
+        trace.data.stage = "validate";
+        trace.data.proposed = Number(output.action !== "skip");
+        const result = await this.resolveSynthesis(agentId, { ...output, ticket: request.ticket });
+        trace.data.saved = Number(result.saved);
+        trace.data.result = result.saved ? "saved" : "skipped";
+        reason = undefined;
+        return result.saved ? ("saved" as const) : ("skipped" as const);
+      } catch (error) {
+        if (error instanceof SynthesisSkipped) {
+          reason = "invalid";
+          trace.invalid(error.message);
+        } else {
+          kind = failureKind(error);
+          trace.data.failureKind = kind;
+          trace.fail(error);
+        }
         return "pending" as const;
+      } finally {
+        this.engine.release(request.ticket);
+        await this.diagnostics.record(trace);
+        await this.markGap(work, generate.provider, reason, active, kind);
       }
-      trace.data.stage = "validate";
-      trace.data.proposed = Number(output.action !== "skip");
-      const result = await this.resolveSynthesis(agentId, { ...output, ticket: request.ticket });
-      trace.data.saved = Number(result.saved);
-      trace.data.result = result.saved ? "saved" : "skipped";
-      reason = undefined;
-      return result.saved ? ("saved" as const) : ("skipped" as const);
-    } catch (error) {
-      if (error instanceof SynthesisSkipped) {
-        reason = "invalid";
-        trace.invalid(error.message);
-      } else {
-        kind = failureKind(error);
-        trace.data.failureKind = kind;
-        trace.fail(error);
-      }
-      return "pending" as const;
     } finally {
-      this.engine.release(request.ticket);
-      await this.diagnostics.record(trace);
-      await this.markGap(work, generate.provider, reason, active, kind);
+      this.activeNotes--;
     }
   }
   private async retryGap(
@@ -700,6 +693,110 @@ export class OwnerMemory {
     }
     return this.finishMaintenance(agentId, ids, allowed, action, generate);
   }
+  historyDraining = false;
+  private requestedRepair = false;
+  private batch?: { total: number; done: number; unresolved: number };
+  async retryFailedGaps(
+    agentId: string,
+    ids: string[],
+    active: () => boolean,
+    generate: import("./memory-provider.js").BoundGenerator,
+  ) {
+    const snapshot = await this.currentSnapshot();
+    if (!snapshot.enabled || !active() || !ids.includes(agentId)) return false;
+    const after = await this.recoveryBoundary(snapshot);
+    if (!this.candidates.current) await this.candidates.run(async () => undefined);
+    const queue = this.scopedGaps(ids, after)
+      .filter((g) => g.reason === "failed")
+      .map((g) => ({ id: g.id, provider: g.provider }));
+    if (!queue.length) return false;
+    const batch = { total: queue.length, done: 0, unresolved: 0 };
+    this.batch = batch;
+    for (const item of queue) {
+      if (this.closed || !active()) return false;
+      if (item.provider !== generate.provider) {
+        batch.unresolved++;
+        batch.done++;
+        continue;
+      }
+      try {
+        const result = await this.organize(
+          agentId,
+          ids,
+          active,
+          { action: "retry", gapId: item.id },
+          generate,
+        );
+        if (result.status !== "saved" && result.status !== "skipped") batch.unresolved++;
+      } catch {
+        batch.unresolved++;
+      }
+      batch.done++;
+    }
+    return true;
+  }
+  private activeNotes = 0;
+  private repairError = false;
+  get repairBusy() {
+    return (
+      this.activeNotes > 0 || this.requestedRepair || this.repairingHistory || this.historyDraining
+    );
+  }
+  requestRepair(work: () => Promise<boolean>) {
+    if (this.closed || this.repairBusy) return false;
+    this.requestedRepair = true;
+    this.batch = undefined;
+    this.repairError = false;
+    void Promise.resolve()
+      .then(work)
+      .then(
+        (ok) => {
+          this.repairError = !ok;
+          return ok;
+        },
+        () => {
+          this.repairError = true;
+          return false;
+        },
+      )
+      .finally(() => {
+        this.requestedRepair = false;
+      });
+    return true;
+  }
+  async repairStatus(ids: string[]) {
+    const snapshot = await this.currentSnapshot();
+    if (!snapshot.enabled) return { gaps: undefined, repair: undefined };
+    if (!this.candidates.current) await this.candidates.run(async () => undefined);
+    const after = await this.recoveryBoundary(snapshot);
+    const job = this.candidates.current?.backfill;
+    const report =
+      job?.after === after && job.scopes.every((s) => ids.includes(s.agent))
+        ? progressOf(job)
+        : undefined;
+    return {
+      ...this.gapSummary(ids, after),
+      repair: {
+        ...this.repairCounts(report),
+        failedGaps: this.scopedGaps(ids, after).filter((g) => g.reason === "failed").length,
+        batch: this.batch && { ...this.batch },
+      },
+    };
+  }
+  private repairCounts(report: ReturnType<typeof progressOf>) {
+    return {
+      running: this.repairBusy,
+      error: this.repairError,
+      phase: report?.phase ?? ("not_started" as const),
+      total: report?.total ?? 0,
+      processed: report?.processed ?? 0,
+      remaining: report?.remaining ?? 0,
+      reviewed: report?.reviewed ?? 0,
+      excluded: report?.excluded ?? 0,
+      saved: (report?.created ?? 0) + (report?.merged ?? 0),
+      failed: report?.failedBatches ?? 0,
+    };
+  }
   private repairingHistory = false;
   async repairBatch(
     ids: string[],
@@ -780,8 +877,7 @@ export class OwnerMemory {
         trace.data.failureKind = job.failureKind = failureKind(error);
         job.paused = "failed";
       }
-      if (trace.data.result !== "changed")
-        trace.data.result = job.paused ?? (trace.data.saved ? "saved" : "reviewed");
+      finishReview(job, trace);
       await this.diagnostics.record(trace);
       await this.candidates.run(async (state) => {
         const latest = await this.currentSnapshot();
@@ -1038,7 +1134,7 @@ export class OwnerMemory {
       : undefined) ?? { episodes: [], compactions: [] };
     return {
       pending,
-      ...this.gapSummary(ids, after, snapshot.enabled),
+      ...(await this.repairStatus(ids)),
       ...(this.candidates.current?.recovery && this.candidates.current.recovery.after === after
         ? {
             recovery: {
@@ -1473,6 +1569,8 @@ export class OwnerMemory {
     verifiedSynthesis = false,
   ): Promise<OwnerMemorySnapshot> {
     if (!authorize()) throw Error("A native owner connection is required");
+    if (operation.kind === "retry-memory")
+      throw Error("Use the active conversation for memory recovery");
     if (
       operation.kind === "proactive-read" ||
       operation.kind === "proactive-toggle" ||

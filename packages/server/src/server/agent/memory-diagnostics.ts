@@ -18,12 +18,22 @@ const rejected = z.enum([
   "unsupportedNumber",
   "priorConflict",
 ]);
+const groundingReason = z.enum([
+  "choice_unresolved",
+  "source_not_durable",
+  "incompatible_claim",
+  "semantic_mismatch",
+  "lexical_mismatch",
+  "scope_lost",
+]);
 export const memoryDiagnostic = z.object({
   at: count,
   durationMs: count,
   operation: z.enum(["history", "generation", "retry"]),
   provider: providers,
   model: z.string().max(64).regex(knownModel).optional(),
+  step: z.enum(["create", "run", "parse", "verify"]).optional(),
+  heldForRepair: z.boolean().optional(),
   formatRetry: z.enum(["empty", "syntax", "schema"]).optional(),
   fallback: z.boolean().optional(),
   stage: z.enum(["prepare", "catalog", "filtered", "no_model", "generate", "validate", "persist"]),
@@ -45,6 +55,13 @@ export const memoryDiagnostic = z.object({
       "invalid_response",
       "no_response",
       "storage_full",
+      "missing_session",
+      "provider_error",
+      "quota",
+      "unavailable",
+      "non_error",
+      "interrupted",
+      "unexpected",
       "storage_busy",
       "access",
       "grounding",
@@ -61,6 +78,7 @@ export const memoryDiagnostic = z.object({
   duplicates: count,
   rejected: count,
   attempt: count,
+  grounding: z.partialRecord(groundingReason, count).optional(),
   reasons: z.array(rejected).max(8).optional(),
 });
 type RecordData = z.infer<typeof memoryDiagnostic>;
@@ -92,7 +110,10 @@ export class MemoryTrace {
     this.data.stage = "generate";
   }
   fail(error: unknown) {
-    if (!(error instanceof Error)) return;
+    if (!(error instanceof Error)) {
+      this.data.detail = "non_error";
+      return;
+    }
     // Never persist a provider message, validation path, stack or response.
     if (error.name === "StructuredAgentResponseError") {
       this.data.detail =
@@ -104,6 +125,15 @@ export class MemoryTrace {
       if (error.code === "SQLITE_BUSY") this.data.detail = "storage_busy";
       if (error.code === "EPERM" || error.code === "EACCES") this.data.detail = "access";
     }
+    if (!this.data.detail) {
+      if (/no persistence\.sessionId|unknown agent|agent not found/i.test(error.message))
+        this.data.detail = "missing_session";
+      else if (/quota|usage limit/i.test(error.message)) this.data.detail = "quota";
+      else if (/overloaded|unavailable|model not found/i.test(error.message))
+        this.data.detail = "unavailable";
+      else if (/interrupt|cancel|abort/i.test(error.message)) this.data.detail = "interrupted";
+      else this.data.detail = this.data.step === "run" ? "provider_error" : "unexpected";
+    }
   }
   invalid(message: string) {
     this.data.result = "invalid";
@@ -113,6 +143,10 @@ export class MemoryTrace {
     else if (/expired|matching memory/i.test(message)) this.data.detail = "stale";
     else if (/eligible/i.test(message)) this.data.detail = "eligibility";
     else this.data.detail = "conflict";
+  }
+  explain(reason: z.infer<typeof groundingReason>) {
+    const counts: NonNullable<RecordData["grounding"]> = (this.data.grounding ??= {});
+    counts[reason] = (counts[reason] ?? 0) + 1;
   }
   reject(reason: string) {
     this.data.rejected++;
@@ -176,4 +210,20 @@ export class MemoryDiagnostics {
       });
     });
   }
+}
+
+export function failureKind(error: unknown) {
+  if (!(error instanceof Error)) return "unknown";
+  if (
+    error.name === "AbortError" ||
+    /cancel|abort|denied|forbidden|refus|policy|unauthoriz|permission|\b(?:401|403)\b/i.test(
+      error.message,
+    )
+  )
+    return "rejected";
+  if (/ETIMEDOUT|timed? ?out/i.test(error.message)) return "timeout";
+  if (/\b429\b|rate.?limit/i.test(error.message)) return "rate_limit";
+  if (/\b(?:502|503|504|ECONNRESET|ECONNREFUSED)\b|fetch failed/i.test(error.message))
+    return "transport";
+  return "unknown";
 }

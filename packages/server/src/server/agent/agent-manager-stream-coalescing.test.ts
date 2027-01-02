@@ -150,7 +150,7 @@ class TestAgentSession implements AgentSession {
   async getRuntimeInfo() {
     return {
       provider: this.provider,
-      sessionId: this.id,
+      sessionId: this.config.internal ? null : this.id,
       model: this.config.model ?? null,
       modeId: this.config.modeId ?? null,
     };
@@ -172,7 +172,8 @@ class TestAgentSession implements AgentSession {
 
   async respondToPermission(): Promise<void> {}
 
-  describePersistence(): AgentPersistenceHandle {
+  describePersistence(): AgentPersistenceHandle | null {
+    if (this.config.internal) return null;
     return {
       provider: this.provider,
       sessionId: this.id,
@@ -1784,4 +1785,30 @@ describe("target coalesced behavior", () => {
       harness.cleanup();
     }
   });
+});
+
+test("ephemeral memory generation returns its reply without a persistent thread", async () => {
+  const h = createHarness();
+  try {
+    const agent = await h.manager.createAgent(
+      { provider: "codex", cwd: h.workdir, internal: true },
+      undefined,
+      { workspaceId: undefined, persistSession: false },
+    );
+    const session = h.client.getSession(h.workdir);
+    const started = vi.spyOn(session, "startTurn");
+    const result = h.manager.runAgent(agent.id, "review").then(
+      (value) => value,
+      (error) => ({ error: error.message }),
+    );
+    await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+    session.pushEvent({ type: "turn_started", provider: "codex", turnId: "turn-1" });
+    session.pushEvent(assistant('{"notes":[]}', "codex", "turn-1"));
+    session.pushEvent({ type: "turn_completed", provider: "codex", turnId: "turn-1" });
+    expect(await result).toMatchObject({ sessionId: session.id, finalText: '{"notes":[]}' });
+    expect(h.manager.getAgent(agent.id)?.persistence?.sessionId).toBeUndefined();
+    await h.manager.closeAgent(agent.id);
+  } finally {
+    h.cleanup();
+  }
 });

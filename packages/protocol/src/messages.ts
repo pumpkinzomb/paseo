@@ -2481,6 +2481,28 @@ export const OwnerMemorySnapshotSchema = z
             experiences: z.number().optional(),
           })
           .optional(),
+        repair: z
+          .object({
+            running: z.boolean(),
+            error: z.boolean(),
+            processed: z.number().int().nonnegative(),
+            total: z.number().int().nonnegative(),
+            remaining: z.number().int().nonnegative(),
+            reviewed: z.number().int().nonnegative(),
+            excluded: z.number().int().nonnegative(),
+            saved: z.number().int().nonnegative(),
+            failed: z.number().int().nonnegative(),
+            failedGaps: z.number().int().nonnegative().optional(),
+            batch: z
+              .object({
+                total: z.number().int().nonnegative(),
+                done: z.number().int().nonnegative(),
+                unresolved: z.number().int().nonnegative(),
+              })
+              .optional(),
+            phase: z.enum(["pending", "paused", "complete", "not_started"]),
+          })
+          .optional(),
         gapCount: z.number().optional(),
         gaps: z
           .array(
@@ -2524,9 +2546,21 @@ export const OwnerMemoryOperationSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("read"),
+      progressOnly: z.boolean().optional(),
       reviewHistory: z.boolean().optional(),
       search: MemoryLookupSchema.optional(),
       localOnly: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("retry-memory"),
+      revision: z.number().int().nonnegative(),
+      target: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("gap"), id: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+        z.object({ kind: z.literal("history") }).strict(),
+        z.object({ kind: z.literal("failed-gaps") }).strict(),
+      ]),
     })
     .strict(),
   z.object({ kind: z.literal("proactive-read") }).strict(),

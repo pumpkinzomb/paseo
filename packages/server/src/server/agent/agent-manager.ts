@@ -7398,7 +7398,11 @@ export class AgentManager {
     finalText = this.getLastAssistantMessageFromTimeline(timeline) ?? "";
 
     const agent = this.requireAgent(agentId);
-    const sessionId = agent.persistence?.sessionId;
+    // Internal helpers intentionally have no persisted thread. Return the live
+    // provider ID to the caller without making the thread resumable.
+    const sessionId =
+      agent.persistence?.sessionId ??
+      (agent.config.internal && "session" in agent ? agent.session?.id : undefined);
     if (!sessionId) {
       throw new Error(`Agent ${agentId} has no persistence.sessionId after run completed`);
     }

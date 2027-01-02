@@ -21,38 +21,26 @@ function savedEntries(snapshot: OwnerMemorySnapshot) {
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 }
 
-const pageSize = 25;
+const pageSize = 3;
 function useNotebookPage(snapshot?: OwnerMemorySnapshot) {
   const { t } = useTranslation();
-  const [requested, setRequested] = useState(0);
+  const [limit, setLimit] = useState(pageSize);
   const entries = snapshot?.entries ?? [];
-  const pages = Math.ceil(entries.length / pageSize);
-  const page = Math.max(0, Math.min(requested, pages - 1));
-  const previous = useCallback(() => setRequested(page - 1), [page]);
-  const next = useCallback(() => setRequested(page + 1), [page]);
+  const more = useCallback(() => setLimit((n) => n + pageSize), []);
   const reveal = useCallback((data: OwnerMemorySnapshot, key: string) => {
     const index = savedEntries(data).findIndex(
       (item) => item.key.toLowerCase() === key.normalize("NFKC").trim().toLowerCase(),
     );
-    if (index >= 0) setRequested(Math.floor(index / pageSize));
+    if (index >= 0) setLimit((n) => Math.max(n, Math.ceil((index + 1) / pageSize) * pageSize));
   }, []);
   const pager =
-    pages > 1 ? (
-      <View style={styles.actions}>
-        <Button size="sm" variant="outline" disabled={page === 0} onPress={previous}>
-          {t("leadIdentity.history.previousPage")}
-        </Button>
-        <Text style={styles.detail}>
-          {page + 1} / {pages}
-        </Text>
-        <Button size="sm" variant="outline" disabled={page + 1 === pages} onPress={next}>
-          {t("leadIdentity.history.nextPage")}
-        </Button>
-      </View>
+    entries.length > limit ? (
+      <Button testID="more-memories" size="sm" variant="outline" onPress={more}>
+        {t("leadIdentity.history.more")} · {limit} / {entries.length}
+      </Button>
     ) : null;
-  return { visibleEntries: entries.slice(page * pageSize, (page + 1) * pageSize), pager, reveal };
+  return { visibleEntries: entries.slice(0, limit), pager, reveal };
 }
-
 export function PersonalMemorySheet({
   name,
   subscribeToFinish,
@@ -276,7 +264,9 @@ export function PersonalMemorySheet({
     if (!snapshot) return null;
     return (
       <>
-        {snapshot.enabled && snapshot.context && <MemoryGaps context={snapshot.context} />}
+        {snapshot.enabled && snapshot.context && (
+          <MemoryGaps snapshot={snapshot} manage={manage} reload={reload} editing={editing} />
+        )}
         {showProactive && proactiveActions && renderProactive(proactiveActions)}
       </>
     );
@@ -357,7 +347,6 @@ export function PersonalMemorySheet({
             {t("avatar.memoryEmpty")}
           </Text>
         ) : null}
-        {pager}
         {visibleEntries.map((entry) => (
           <View key={entry.key} style={styles.panel}>
             <Text selectable style={styles.heading}>
@@ -392,6 +381,7 @@ export function PersonalMemorySheet({
             </View>
           </View>
         ))}
+        {pager}
         <Button variant="outline" disabled={busy || editor !== null} onPress={toggleMemory}>
           {t(snapshot.enabled ? "leadIdentity.memory.pause" : "leadIdentity.memory.resume")}
         </Button>
@@ -472,29 +462,242 @@ const styles = StyleSheet.create((theme) => ({
     flexWrap: "wrap",
     gap: 8,
   },
+  track: { height: 4, borderRadius: 2, backgroundColor: theme.colors.surface2, overflow: "hidden" },
+  fill: { height: 4, borderRadius: 2, backgroundColor: theme.colors.accent },
+  rowBody: { flex: 1, minWidth: 120, gap: theme.spacing[1] },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[2] },
 }));
 
-function MemoryGaps({ context }: { context: NonNullable<OwnerMemorySnapshot["context"]> }) {
-  const { t, i18n } = useTranslation();
-  if (!context.gaps?.length) return null;
-  const date = (at: string) => new Date(at).toLocaleString(i18n.language);
+type RetryTarget = Extract<OwnerMemoryOperation, { kind: "retry-memory" }>["target"];
+function useRepair({
+  snapshot,
+  manage,
+  reload,
+  editing,
+}: {
+  snapshot: OwnerMemorySnapshot;
+  manage: Manage;
+  reload: () => void;
+  editing: boolean;
+}) {
+  const [live, setLive] = useState<OwnerMemorySnapshot>();
+  const [limit, setLimit] = useState(pageSize);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState(false);
+  const lock = useRef(false);
+  const latest = live && live.revision >= snapshot.revision ? live.context : snapshot.context;
+  const progress = latest?.repair;
+  const gaps = latest?.gaps ?? [];
+  const delay = progress?.running ? 2500 : 12000;
+  const supports = !!snapshot.context?.repair;
+  useEffect(() => {
+    setLive(undefined);
+  }, [snapshot]);
+  useEffect(() => {
+    if (!supports || sending || editing) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const next = await manage({ kind: "read", progressOnly: true });
+        if (!active || lock.current) return;
+        if (
+          !next.enabled ||
+          (next.revision !== snapshot.revision && !next.context?.repair?.running)
+        ) {
+          reload();
+          return;
+        }
+        setLive(next);
+        setError(false);
+      } catch {
+        if (active) setError(true);
+      } finally {
+        if (active) timer = setTimeout(poll, delay);
+      }
+    };
+    timer = setTimeout(poll, delay);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [manage, supports, delay, editing, sending, reload, snapshot.revision]);
+  const retry = useCallback(
+    async (target: RetryTarget) => {
+      if (lock.current || editing || !supports) return;
+      lock.current = true;
+      setSending(true);
+      setError(false);
+      try {
+        const result = await manage({ kind: "retry-memory", revision: snapshot.revision, target });
+        setLive(result);
+        if (!result.context?.repair?.running) reload();
+      } catch {
+        setError(true);
+      } finally {
+        lock.current = false;
+        setSending(false);
+      }
+    },
+    [editing, supports, manage, snapshot.revision, reload],
+  );
+  const expand = useCallback(() => setLimit((n) => n + pageSize), []);
+  const disabled = !!(editing || sending || progress?.running);
+  return { progress, gaps, latest, error, disabled, retry, expand, supports, limit };
+}
+function repairVisibility(progress: Progress | undefined, error: boolean, count: number) {
+  const showProgress = !!progress && (progress.total > 0 || (progress.running && !progress.batch));
+  const showError = error || progress?.error;
+  return {
+    showProgress,
+    showError,
+    visible: !!(count || showProgress || showError || progress?.batch),
+  };
+}
+function MemoryGaps({
+  snapshot,
+  manage,
+  reload,
+  editing,
+}: {
+  snapshot: OwnerMemorySnapshot;
+  manage: Manage;
+  reload: () => void;
+  editing: boolean;
+}) {
+  const { t } = useTranslation();
+  const { progress, gaps, latest, error, disabled, retry, expand, supports, limit } = useRepair({
+    snapshot,
+    manage,
+    reload,
+    editing,
+  });
+  const retryAll = useCallback(() => retry({ kind: "failed-gaps" }), [retry]);
+  const { showProgress, showError, visible } = repairVisibility(progress, error, gaps.length);
+  if (!visible) return null;
   return (
     <View style={styles.panel}>
-      <Text style={styles.heading}>
-        {t("leadIdentity.history.gaps", { total: context.gapCount ?? context.gaps.length })}
-      </Text>
-      {context.gaps.map((gap) => (
-        <Text selectable key={gap.id} style={styles.detail}>
-          {date(gap.from)} – {date(gap.to)} · {gap.provider} ·{" "}
-          {t(`leadIdentity.history.gap_${gap.reason}` as const)}
-        </Text>
+      {showProgress && progress && (
+        <RepairMeter progress={progress} retry={retry} disabled={disabled} />
+      )}
+      {gaps.length > 0 && (
+        <View style={styles.listHeader}>
+          <Text style={styles.heading}>
+            {t("leadIdentity.history.gaps", { total: latest?.gapCount ?? gaps.length })}
+          </Text>
+          {!!progress?.failedGaps && (
+            <Button size="sm" variant="outline" disabled={disabled} onPress={retryAll}>
+              {t("leadIdentity.history.retryAll", { total: progress.failedGaps })}
+            </Button>
+          )}
+        </View>
+      )}
+      {progress?.batch && (
+        <Text style={styles.detail}>{t("leadIdentity.history.batchProgress", progress.batch)}</Text>
+      )}
+      {gaps.slice(0, limit).map((gap) => (
+        <GapRow key={gap.id} gap={gap} supports={supports} disabled={disabled} retry={retry} />
       ))}
-      <Text style={styles.detail}>{t("leadIdentity.history.retryHint")}</Text>
+      {gaps.length > limit && (
+        <Button size="sm" variant="outline" onPress={expand}>
+          {t("leadIdentity.history.more")}
+        </Button>
+      )}
+      {!supports && <Text style={styles.detail}>{t("leadIdentity.history.retryHint")}</Text>}
+      {showError && <Text style={styles.detail}>{t("leadIdentity.history.retryError")}</Text>}
     </View>
   );
 }
-
+function GapRow({
+  gap,
+  supports,
+  disabled,
+  retry,
+}: {
+  gap: NonNullable<NonNullable<OwnerMemorySnapshot["context"]>["gaps"]>[number];
+  supports: boolean;
+  disabled: boolean;
+  retry: (target: RetryTarget) => Promise<void>;
+}) {
+  const { t, i18n } = useTranslation();
+  const start = useCallback(() => retry({ kind: "gap", id: gap.id }), [retry, gap.id]);
+  const from = new Date(gap.from);
+  const to = new Date(gap.to);
+  const date = (at: Date, withDate = true) =>
+    new Intl.DateTimeFormat(i18n.language, {
+      ...(withDate ? { month: "short" as const, day: "numeric" as const } : {}),
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(at);
+  return (
+    <View style={styles.listHeader}>
+      <View style={styles.rowBody}>
+        <Text style={styles.text}>
+          {gap.provider} · {t(`leadIdentity.history.gap_${gap.reason}` as const)}
+        </Text>
+        <Text selectable style={styles.detail}>
+          {date(from)} – {date(to, from.toDateString() !== to.toDateString())}
+        </Text>
+      </View>
+      {supports && (
+        <Button size="sm" variant="outline" disabled={disabled} onPress={start}>
+          {t("leadIdentity.history.retryGap")}
+        </Button>
+      )}
+    </View>
+  );
+}
+type Progress = NonNullable<NonNullable<OwnerMemorySnapshot["context"]>["repair"]>;
+function RepairMeter({
+  progress: p,
+  retry,
+  disabled,
+}: {
+  progress: Progress;
+  retry: (target: RetryTarget) => Promise<void>;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const start = useCallback(() => retry({ kind: "history" }), [retry]);
+  const idlePhase = p.phase === "pending" ? "paused" : p.phase;
+  const phase = p.running && !p.batch ? "pending" : idlePhase;
+  const ratio = p.total ? Math.min(100, Math.floor((100 * p.processed) / p.total)) : 0;
+  const value = useMemo(() => ({ min: 0, max: p.total, now: p.processed }), [p.total, p.processed]);
+  const fill = useMemo(() => [styles.fill, { width: `${ratio}%` as const }], [ratio]);
+  return (
+    <>
+      <View style={styles.listHeader}>
+        <Text style={styles.heading}>{t(`leadIdentity.history.phase_${phase}` as const)}</Text>
+        {p.total > 0 && (
+          <Text style={styles.detail}>
+            {p.processed} / {p.total} · {ratio}%
+          </Text>
+        )}
+      </View>
+      {p.total > 0 && (
+        <>
+          <View
+            style={styles.track}
+            accessibilityRole="progressbar"
+            accessibilityLabel={t("leadIdentity.history.title")}
+            accessibilityValue={value}
+          >
+            <View style={fill} />
+          </View>
+          <Text style={styles.detail}>{t("leadIdentity.history.totals", p)}</Text>
+        </>
+      )}
+      {p.remaining > 0 && !p.running && (
+        <Button size="sm" variant="outline" disabled={disabled} onPress={start}>
+          {t(p.failed ? "leadIdentity.history.retryFailed" : "leadIdentity.history.resumeRepair", {
+            failed: p.failed,
+          })}
+        </Button>
+      )}
+    </>
+  );
+}
 function Insight({ snapshot, name }: { snapshot: OwnerMemorySnapshot; name: string }) {
   const { t, i18n } = useTranslation();
   const data = snapshot.context?.insights?.find((item) => item.key === name);
