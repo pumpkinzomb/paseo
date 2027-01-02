@@ -146,6 +146,11 @@ import AppKit
 ${logic}
 let target = CGRect(x:-800,y:100,width:600,height:400)
 let point = CGPoint(x:-700,y:200)
+precondition(requiresTabInput("com.google.Chrome",front:false,selected:true))
+precondition(requiresTabInput("com.google.Chrome",front:true,selected:false))
+precondition(requiresTabInput("org.chromium.Chromium",front:false,selected:false))
+precondition(!requiresTabInput("com.google.Chrome",front:true,selected:true))
+precondition(!requiresTabInput("com.apple.TextEdit",front:false,selected:false))
 let pair = chromeMousePair(343,target,point)!
 precondition(pair.map { $0.type } == [.leftMouseDown,.leftMouseUp])
 for event in pair {
@@ -493,6 +498,13 @@ it("keeps Chrome window selection and recording controls behind the user's work"
   expect(chrome).toContain("AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid)");
   expect(chrome).toContain("chromeWindowNumber(pid) == number");
   expect(chrome).toContain("event.postToPid(pid)");
+  expect(chrome).toMatch(
+    /if deferBackgroundChromeInput\(ref,press:item\) .*return true[^]*?for event in pair/,
+  );
+  expect(source).toContain(
+    '(action == "press" || action == "fill") && deferBackgroundChromeInput(ref,press:action == "press" ? item:nil)',
+  );
+  expect(source).toContain("background_chrome_use_connected_tab");
   expect(chrome).not.toMatch(/isActive|activate\(|CreateSystemWide|warpMouse|event\.post\(/);
 });
 

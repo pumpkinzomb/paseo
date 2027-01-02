@@ -481,8 +481,61 @@ function inspect(origin, task, code, epoch = 0) {
       window.scrollBy(task.deltaX, task.deltaY);
       return { ok: true };
     }
+    if (task.command === "snapshot" && task.windowPress) return matchWindow(task.windowPress);
     if (task.command === "snapshot") return snapshot();
     return applyAction();
+  }
+  function uniqueTarget(t) {
+    if (
+      document.visibilityState !== "visible" ||
+      Math.abs(screenX - t.x) > 2 ||
+      Math.abs(screenY - t.y) > 2 ||
+      Math.abs(outerWidth - t.width) > 2 ||
+      Math.abs(outerHeight - t.height) > 2
+    )
+      return;
+    const normal = (s) => s.trim().replace(/\s+/g, " ");
+    const matches = Array.from(document.querySelectorAll(selector)).filter((el) => {
+      let role = el.getAttribute("role");
+      if (!role && el.tagName === "A") role = "link";
+      if (!role && (el.tagName === "BUTTON" || ["button", "submit"].includes(el.type)))
+        role = "button";
+      return role === t.role && visible(el) && normal(label(el)) === normal(t.name);
+    });
+    if (matches.length !== 1) return;
+    const el = matches[0];
+    if (el.disabled || el.closest('[inert],[aria-disabled="true"]')) return;
+    const rect = el.getBoundingClientRect();
+    if (
+      el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+    )
+      return el;
+  }
+  async function matchWindow(t) {
+    const page = location.href;
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(page));
+    if (
+      Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("") !==
+        t.digest ||
+      page !== location.href ||
+      !check()?.ok
+    )
+      return { error: true };
+    const el = uniqueTarget(t);
+    if (!el) return { error: true };
+    for (const [id, entry] of refs) if (entry.target) refs.delete(id);
+    const id =
+      "@e" +
+      (globalThis.nekoNext =
+        (globalThis.nekoNext ?? crypto.getRandomValues(new Uint32Array(1))[0]) + 1);
+    refs.set(id, {
+      el,
+      name: label(el),
+      target: t,
+      identity: identity(el),
+      expires: Date.now() + 6000,
+    });
+    return { snapshot: "", title: "", count: 1, windowPressRef: id };
   }
   function snapshot() {
     refs.clear();
@@ -518,8 +571,21 @@ function inspect(origin, task, code, epoch = 0) {
       truncated: text.length > 10000 || refs.size === 200,
     };
   }
+  function pressMatchedTarget(entry) {
+    refs.delete(task.ref);
+    if (
+      task.command !== "click" ||
+      Date.now() >= entry.expires ||
+      uniqueTarget(entry.target) !== entry.el ||
+      identity(entry.el) !== entry.identity
+    )
+      return { error: true };
+    entry.el.click();
+    return { ok: true };
+  }
   function applyAction() {
     const entry = refs.get(task.ref);
+    if (entry?.target) return pressMatchedTarget(entry);
     if (!entry || !visible(entry.el) || entry.el.disabled || label(entry.el) !== entry.name)
       return { error: true };
     const el = entry.el;

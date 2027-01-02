@@ -88,8 +88,21 @@ it.each([false, true])(
             }
           },
         });
+        const configured = new WeakSet<object>();
+        Object.assign(window, {
+          CaptureController: class {
+            setFocusBehavior(value: string) {
+              if (value !== "no-focus-change") throw Error("Unexpected focus change");
+              configured.add(this);
+            }
+          },
+        });
         Object.assign(navigator.mediaDevices, {
-          getDisplayMedia: async () => stream,
+          getDisplayMedia: async (options: { controller?: object }) => {
+            if (!options.controller || !configured.has(options.controller))
+              throw Error("Missing preconfigured focus policy");
+            return stream;
+          },
           getUserMedia: async () => stream,
         });
         let cancel = true;

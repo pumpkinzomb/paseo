@@ -28,6 +28,9 @@ export function chromeControl(site: string) {
       title: data.title.slice(0, 180),
       format: "aria-yaml",
       snapshot: data.snapshot,
+      ...(typeof data.windowPressRef === "string" && /^@e[0-9]+$/.test(data.windowPressRef)
+        ? { windowPressRef: data.windowPressRef }
+        : {}),
       truncated: data.truncated === true,
       stats: {
         nodeCount: data.count + 1,
@@ -38,6 +41,7 @@ export function chromeControl(site: string) {
   }
   function request(task: {
     command: string;
+    windowPress?: Extract<BrowserAutomationCommand, { command: "snapshot" }>["args"]["windowPress"];
     key?: string;
     ref?: string;
     value?: string;
@@ -165,7 +169,12 @@ export function chromeControl(site: string) {
       if (action.command === "fill") value = action.args.value;
       if (action.command === "type") value = action.args.text;
       if (value && value.length > 32000) return null;
-      const result = await request({ command: action.command, ref, value });
+      const result = await request({
+        command: action.command,
+        ref,
+        value,
+        ...(action.command === "snapshot" ? { windowPress: action.args.windowPress } : {}),
+      });
       if (!result || typeof result !== "object" || stopped) return null;
       const data = result as Record<string, unknown>;
       if (action.command === "snapshot") return snapshotResult(browserId, data);

@@ -121,9 +121,21 @@ export const BrowserAutomationNewTabCommandSchema = z.object({
     .default({}),
 });
 
+export const WindowPressTargetSchema = z.object({
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  role: z.enum(["button", "link"]),
+  name: z.string().min(1).max(240),
+  x: z.number().int(),
+  y: z.number().int(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
 export const BrowserAutomationSnapshotCommandSchema = z.object({
   command: z.literal("snapshot"),
-  args: BrowserAutomationTabTargetSchema.extend({ showBeside: z.boolean().optional() }),
+  args: BrowserAutomationTabTargetSchema.extend({
+    showBeside: z.boolean().optional(),
+    windowPress: WindowPressTargetSchema.optional(),
+  }),
 });
 
 export const BrowserAutomationClickCommandSchema = z.object({
@@ -342,6 +354,7 @@ export const BrowserAutomationSnapshotResultSchema = z.object({
   title: z.string(),
   format: z.literal("aria-yaml"),
   snapshot: z.string(),
+  windowPressRef: BrowserAutomationRefSchema.optional(),
   truncated: z.boolean(),
   stats: BrowserAutomationSnapshotStatsSchema,
 });

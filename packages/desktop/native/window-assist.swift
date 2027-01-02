@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import SwiftUI
 import AppKit
 import ScreenCaptureKit
@@ -1286,6 +1287,10 @@ func personalSendCandidate(_ role: String, _ text: String, _ hasDraft: Bool, _ s
     ["Send", "Send message", "Send Message", "메시지 보내기", "보내기"].contains(text)
 }
 // Never upscale a one-point-per-pixel source to the screenshot ceiling.
+func requiresTabInput(_ bundle:String?, front:Bool, selected:Bool) -> Bool {
+  guard let bundle, ["com.google.Chrome","org.chromium.Chromium"].contains(bundle) else { return false }
+  return !front || !selected
+}
 func movieSize(_ size: CGSize, scale: CGFloat) -> CGSize {
   guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return .zero }
   let ratio = min(max(1,scale), 1600 / max(size.width,size.height))
@@ -1567,6 +1572,42 @@ var refs = [String: Item]()
     }
     return nil
   }
+  // A targeted mouse-down can still activate Chromium. A different window
+  // in the same Chrome process must also keep its focus.
+  static func deferBackgroundChromeInput(_ ref:String, press:Item? = nil) -> Bool {
+    var pid:pid_t = 0
+    guard !conversationOnly, AXUIElementGetPid(window,&pid) == .success,
+      let app = NSRunningApplication(processIdentifier:pid) else { return false }
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    let focused = attr(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute)
+    guard requiresTabInput(app.bundleIdentifier,front:front,selected:focused.map { CFEqual($0,window) } ?? false) else { return false }
+    refs.removeAll()
+    var result:[String:Any] = ["ref":ref,"dispatched":false,"reason":"background_chrome_use_connected_tab",
+          "nextAction":"Use browser_list_tabs and the matching connected Chrome tab for background input. If unavailable, keep recording without activating the window. Never bring it forward.",
+          "retryAutomatically":false,"refreshRequired":true]
+    // Follow the selected control, not the first web area in the Chrome UI.
+    var pageAddress:String?
+    if let item = press, valid(), pressable(item), !item.text.isEmpty, item.text.count < 120,
+      ["AXButton","AXLink"].contains(item.role), !item.rect.isEmpty,
+      let owner = attr(item.node,kAXWindowAttribute), CFEqual(owner,window),
+      ancestor(item.node,matches:{ node in
+        guard string(node,kAXRoleAttribute) == "AXWebArea" else { return false }
+        pageAddress = documentURL(node,kAXURLAttribute) ?? documentURL(node,kAXDocumentAttribute)
+        return true
+      }),
+      let page = pageAddress, let url = URL(string:page),
+      ["http","https"].contains(url.scheme), url.user == nil, url.password == nil,
+      let host = url.host, let scheme = url.scheme, let frame = bounds(window) {
+      result["_chromeOrigin"] = scheme + "://" + host + (url.port.map { ":\($0)" } ?? "")
+      result["_chromeTarget"] = [
+        "digest":SHA256.hash(data:Data(page.utf8)).map { String(format:"%02x",$0) }.joined(),
+        "role":item.role == "AXButton" ? "button":"link", "name":item.text,
+        "x":Int(frame.minX.rounded()), "y":Int(frame.minY.rounded()),
+        "width":Int(frame.width.rounded()), "height":Int(frame.height.rounded())] as [String:Any]
+    }
+    send(result)
+    return true
+  }
   static func handleChromePress(_ item: Item, _ ref:String) -> Bool {
     var pid:pid_t = 0
     guard !conversationOnly, AXUIElementGetPid(window,&pid) == .success,
@@ -1598,6 +1639,7 @@ var refs = [String: Item]()
       result["reason"] = "window_input_unavailable_use_connected_tab"
       send(result); return true
     }
+    if deferBackgroundChromeInput(ref,press:item) { return true }
     for event in pair {
       event.setIntegerValueField(.eventTargetUnixProcessID,value:Int64(pid))
       event.postToPid(pid)
@@ -1994,6 +2036,7 @@ var refs = [String: Item]()
       }
       if action == "fill" && (item.role != "AXTextArea" || (boundChat == duetHome && !duetEditor(item.node))) { end("대화 입력란을 확인할 수 없습니다.") }
     }
+    if !conversationOnly && (action == "press" || action == "fill") && deferBackgroundChromeInput(ref,press:action == "press" ? item:nil) { return }
     if action == "point" {
       guard !item.rect.isEmpty else { end("No visible coordinates") }
       let r = item.rect

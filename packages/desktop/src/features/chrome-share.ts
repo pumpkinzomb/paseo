@@ -307,7 +307,17 @@ btn.onclick=async()=>{
  if(track)return stop();
  btn.disabled=true;control.disabled=true;status(copy.choosing,copy.choose);
  try{
- const stream=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:"browser",frameRate:{max:2}},audio:false,selfBrowserSurface:"exclude",monitorTypeSurfaces:"exclude",surfaceSwitching:"exclude"});
+ // Set the policy before the picker opens, without losing the user gesture.
+ let controller;
+ if(typeof window.CaptureController==="function"){
+  const candidate=new window.CaptureController();
+  if(typeof candidate.setFocusBehavior==="function"){
+   try{candidate.setFocusBehavior("no-focus-change")}
+   catch{candidate.setFocusBehavior("focus-capturing-application")}
+   controller=candidate;
+  }
+ }
+ const stream=await navigator.mediaDevices.getDisplayMedia({...(controller?{controller}:{}),video:{displaySurface:"browser",frameRate:{max:2}},audio:false,selfBrowserSurface:"exclude",monitorTypeSurfaces:"exclude",surfaceSwitching:"exclude"});
  await display(stream,false);
  }catch{if(track)stop();else if(!ended){btn.disabled=false;control.disabled=false;status(copy.ready,copy.retry)}}
 };

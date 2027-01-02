@@ -568,3 +568,83 @@ it("launches a separate site alongside pairing only for explicit launches", asyn
   ).rejects.toThrow();
   expect(open).not.toHaveBeenCalled();
 });
+
+it("matches a single background window control and consumes its reference once", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { createHash } = await import("node:crypto");
+  const { chromeControl } = await import("./chrome-control.js");
+  const worker = readFileSync("chrome-bridge/worker.js", "utf8");
+  const location = { origin: "https://example.org", pathname: "/a", href: "https://example.org/a" };
+  const click = vi.fn();
+  const button = {
+    tagName: "BUTTON",
+    click,
+    innerText: "Social channels",
+    getAttribute: () => null,
+    getClientRects: () => [1],
+    isConnected: true,
+    closest: () => null,
+    contains: (e: unknown) => e === button,
+    getBoundingClientRect: () => ({ left: 5, top: 10, width: 120, height: 30 }),
+  };
+  const elements = [button];
+  const scope = {
+    crypto,
+    TextEncoder,
+    location,
+    screenX: 50,
+    screenY: 60,
+    outerWidth: 1400,
+    outerHeight: 795,
+    getComputedStyle: () => ({ visibility: "visible" }),
+    document: {
+      visibilityState: "visible",
+      querySelectorAll: (s: string) => (s.startsWith("a[") ? elements : []),
+      elementFromPoint: () => button,
+    },
+  };
+  const inspect = new Script(
+    worker.slice(worker.indexOf("function inspect(")) + "\ninspect",
+  ).runInNewContext(scope);
+  const control = chromeControl(location.origin + "/");
+  const browserId = crypto.randomUUID();
+  const windowPress = {
+    role: "button" as const,
+    name: button.innerText,
+    x: 50,
+    y: 60,
+    width: 1400,
+    height: 795,
+    digest: createHash("sha256").update(location.href).digest("hex"),
+  };
+  async function execute(action: Parameters<typeof control.execute>[0]) {
+    const response = control.execute(action);
+    const job = control.take()!;
+    control.reply(job.id, await inspect(location.origin, job.task, null));
+    return response;
+  }
+  async function probe() {
+    const result = await execute({ command: "snapshot", args: { browserId, windowPress } });
+    return result?.command === "snapshot" ? result.windowPressRef : undefined;
+  }
+  const press = (ref: string) =>
+    execute({
+      command: "click",
+      args: { browserId, ref, button: "left", doubleClick: false, modifiers: [] },
+    });
+  scope.screenX += 50;
+  expect(await probe()).toBeUndefined();
+  scope.screenX -= 50;
+  elements.push({ ...button });
+  expect(await probe()).toBeUndefined();
+  elements.pop();
+  const stale = (await probe())!;
+  location.href += "#changed";
+  expect(await press(stale)).toBeNull();
+  expect(await probe()).toBeUndefined();
+  location.href = "https://example.org/a";
+  const ref = (await probe())!;
+  expect(await press(ref)).toMatchObject({ command: "click", ref });
+  expect(await press(ref)).toBeNull();
+  expect(click).toHaveBeenCalledOnce();
+});

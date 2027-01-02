@@ -16,6 +16,7 @@ import {
 } from "../context-compaction-policy.js";
 import { reviewedProjectGit } from "./project-git-review.js";
 import { nativeChats } from "../external/native-conversations.js";
+import { handoffWindowPress } from "./window-press.js";
 import { windowInput, windowAssist, windowImageResult } from "./window-assist.js";
 import {
   localWorkflowToolSchema,
@@ -2499,7 +2500,16 @@ function createToolCatalog(
           !(await canManageSessions())
         )
           throw new PaseoToolInputError("Session changed.");
-        const result = await windowAssist(session, input, pin);
+        const nativeResult = await windowAssist(session, input, pin);
+        const result = await handoffWindowPress(
+          nativeResult,
+          input,
+          options.browserToolsBroker,
+          { agentId: callerAgentId, workspaceId: caller.workspaceId, cwd: caller.cwd },
+          async () =>
+            agentManager.getAgent(callerAgentId)?.session === session &&
+            (await canManageSessions()),
+        );
         if (
           agentManager.getAgent(callerAgentId)?.session !== session ||
           !(await canManageSessions())

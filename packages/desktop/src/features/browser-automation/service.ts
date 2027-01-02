@@ -394,6 +394,8 @@ export function executeAutomationCommand(
   const snapshotEngine = options?.snapshotEngine ?? defaultSnapshotEngine;
   const special = handleConnectedTab(request, registry, scope);
   if (special) return special;
+  if (command.command === "snapshot" && command.args.windowPress)
+    return fail(requestId, "browser_denied", "Requires a connected Chrome tab.");
   const handler = commandHandlers[command.command];
 
   return handler({
