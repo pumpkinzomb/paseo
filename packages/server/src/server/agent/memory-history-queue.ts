@@ -55,8 +55,10 @@ export type Progress = z.infer<typeof backfillState>;
 export function progressOf(job?: Progress) {
   if (!job) return;
   const total = job.scopes.reduce((s, c) => s + c.total, 0);
+  // Retry windows are outstanding work, not a rewind of the history cursor.
+  const scanned = job.scopes.reduce((s, c) => s + c.done, 0);
   const processed =
-    job.scopes.reduce((s, c) => s + c.done, 0) -
+    scanned -
     (job.held ?? []).reduce((n, w) => n + w.rows, 0) -
     (job.retrying ?? []).reduce((n, w) => n + w.rows, 0);
   const { scopes: _scopes, after: _after, held, deferred, retrying, ...counts } = job;
@@ -68,6 +70,7 @@ export function progressOf(job?: Progress) {
     failedBatches: held?.length ?? 0,
     retryingBatches: retrying?.length ?? 0,
     total,
+    scanned,
     processed,
     remaining: total - processed,
     phase,

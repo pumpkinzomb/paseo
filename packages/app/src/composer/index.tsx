@@ -73,6 +73,7 @@ import {
 import { hasSoftwareKeyboard } from "@/keyboard";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useShallow } from "zustand/shallow";
+import { useMemoryActivity } from "./memory-activity";
 import Brain from "lucide-react-native/icons/brain";
 import { HostIdentity } from "@/components/sidebar/sidebar-lead-identity";
 import ArrowRightLeft from "lucide-react-native/icons/arrow-right-left";
@@ -2939,7 +2940,8 @@ function ConversationMemoryButton({
   const [open, setOpen] = useState(false);
   const openPanel = useCallback(() => setOpen(true), []);
   const closePanel = useCallback(() => setOpen(false), []);
-  const label = t("leadIdentity.history.open");
+  const activity = useMemoryActivity(serverId, agentId, open);
+  const label = t(activity ?? "leadIdentity.history.open");
   return (
     <>
       <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
@@ -2950,7 +2952,15 @@ function ConversationMemoryButton({
           testID="composer-memory"
           style={styles.contextWindowMeterSlot}
         >
-          <ThemedBrain size={ICON_SIZE.sm} uniProps={iconForegroundMutedMapping} />
+          {activity ? (
+            <ThemedAttachmentSpinner
+              accessibilityLabel={label}
+              size={ICON_SIZE.sm}
+              uniProps={iconForegroundMutedMapping}
+            />
+          ) : (
+            <ThemedBrain size={ICON_SIZE.sm} uniProps={iconForegroundMutedMapping} />
+          )}
         </TooltipTrigger>
         <TooltipContent side="top" align="center" offset={8}>
           <Text style={styles.tooltipText}>{label}</Text>

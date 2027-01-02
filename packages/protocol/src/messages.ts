@@ -2492,6 +2492,7 @@ export const OwnerMemorySnapshotSchema = z
             excluded: z.number().int().nonnegative(),
             saved: z.number().int().nonnegative(),
             failed: z.number().int().nonnegative(),
+            scanned: z.number().int().nonnegative().optional(),
             failedGaps: z.number().int().nonnegative().optional(),
             batch: z
               .object({

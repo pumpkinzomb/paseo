@@ -4076,6 +4076,11 @@ test("one failed history page does not block later turns or get silently replaye
   });
   const store = restart();
   await store.organize("a", ["a"], accept, { action: "inspect" });
+  expect((await store.repairStatus(["a"])).repair).toMatchObject({
+    scanned: 32,
+    processed: 0,
+    remaining: 33,
+  });
   await store.consolidateLocally("a", accept, ["a"], model);
   expect(store.historyProgress()).toMatchObject({
     phase: "paused",
@@ -4122,6 +4127,11 @@ test("two failed windows survive restart and a failed retry cannot strand the ne
   const { historyAdvanced } = await import("./memory-history-queue.js");
   const before = memory.historyProgress();
   expect(historyAdvanced(before, before)).toBe(false);
+  expect((await memory.repairStatus(["a"])).repair).toMatchObject({
+    scanned: 32,
+    processed: 0,
+    remaining: 65,
+  });
   await memory.consolidateLocally("a", accept, ["a"], model);
   expect(historyAdvanced(before, memory.historyProgress())).toBe(true);
   expect(memory.historyProgress()).toMatchObject({
@@ -4137,6 +4147,11 @@ test("two failed windows survive restart and a failed retry cannot strand the ne
   });
   const store = restart();
   await store.organize("a", ["a"], accept, { action: "repair" }, model);
+  expect((await store.repairStatus(["a"])).repair).toMatchObject({
+    scanned: 65,
+    processed: 1,
+    remaining: 64,
+  });
   await store.consolidateLocally("a", accept, ["a"], model);
   expect(store.historyProgress()).toMatchObject({
     phase: "paused",
@@ -4148,6 +4163,11 @@ test("two failed windows survive restart and a failed retry cannot strand the ne
     phase: "complete",
     remaining: 0,
     failedBatches: 0,
+  });
+  expect((await store.repairStatus(["a"])).repair).toMatchObject({
+    scanned: 65,
+    processed: 65,
+    remaining: 0,
   });
   expect(sizes).toEqual([32, 32, 1, 32, 32, 32]);
 });

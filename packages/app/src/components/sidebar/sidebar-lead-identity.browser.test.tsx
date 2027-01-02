@@ -736,6 +736,9 @@ it.each(["gap", "history", "failed-gaps"] as const)(
     );
     fireEvent.click(button);
     expect(await screen.findByText("leadIdentity.history.phase_pending")).toBeTruthy();
+    expect(
+      screen.getByRole("progressbar", { name: "leadIdentity.history.phase_pending" }),
+    ).toBeTruthy();
     expect(state.memory).toHaveBeenCalledWith(
       {
         kind: "retry-memory",
@@ -747,3 +750,114 @@ it.each(["gap", "history", "failed-gaps"] as const)(
     expect(state.memory).toHaveBeenCalledTimes(2);
   },
 );
+
+it("keeps the saved history position and spins through a resume request, then unlocks on failure", async () => {
+  const data = {
+    revision: 7,
+    enabled: true,
+    entries: [],
+    context: {
+      scope: "conversation",
+      pending: 0,
+      episodes: [],
+      compactions: [],
+      gaps: [],
+      repair: {
+        running: false,
+        error: false,
+        phase: "paused",
+        total: 1151,
+        scanned: 360,
+        processed: 0,
+        remaining: 1151,
+        reviewed: 0,
+        excluded: 0,
+        saved: 0,
+        failed: 0,
+      },
+    },
+  };
+  let reject!: (e: Error) => void;
+  state.memory.mockResolvedValueOnce(data).mockImplementationOnce(
+    () =>
+      new Promise((_, r) => {
+        reject = r;
+      }),
+  );
+  render(
+    <HostIdentity
+      memoryAgentId="lead-1"
+      serverId="host"
+      name="Mac"
+      initialSection="memory"
+      onClose={vi.fn()}
+    />,
+  );
+  const resume = await screen.findByText("leadIdentity.history.resumeRepair");
+  const spinner = () =>
+    screen.queryByRole("progressbar", { name: "leadIdentity.history.phase_pending" });
+  expect(spinner()).toBeNull();
+  fireEvent.click(resume);
+  expect(await screen.findByText("leadIdentity.history.phase_pending")).toBeTruthy();
+  expect(spinner()).toBeTruthy();
+  expect(screen.getByText(/360 \/ 1151 · 31%/)).toBeTruthy();
+  expect(screen.getByText(/leadIdentity.history.recheckCount/)).toBeTruthy();
+  reject(Error("offline"));
+  expect(await screen.findByText("leadIdentity.history.resumeRepair")).toBeTruthy();
+  expect(spinner()).toBeNull();
+});
+
+it("reads the live scan position after reopening without starting another recovery", async () => {
+  const snapshot = (running: boolean, scanned: number) => ({
+    revision: 7,
+    enabled: true,
+    entries: [],
+    context: {
+      scope: "conversation",
+      pending: 0,
+      episodes: [],
+      compactions: [],
+      gaps: [],
+      repair: {
+        running,
+        error: false,
+        phase: "pending",
+        total: 1151,
+        scanned,
+        processed: 12,
+        remaining: 1139,
+        reviewed: 12,
+        excluded: 0,
+        saved: 0,
+        failed: 0,
+      },
+    },
+  });
+  state.memory
+    .mockResolvedValueOnce(snapshot(true, 415))
+    .mockResolvedValueOnce(snapshot(true, 440))
+    .mockResolvedValueOnce(snapshot(false, 440));
+  const open = () =>
+    render(
+      <HostIdentity
+        memoryAgentId="lead-1"
+        serverId="host"
+        name="Mac"
+        initialSection="memory"
+        onClose={vi.fn()}
+      />,
+    );
+  const first = open();
+  expect(await screen.findByText(/415 \/ 1151 · 36%/)).toBeTruthy();
+  first.unmount();
+  const second = open();
+  expect(await screen.findByText(/440 \/ 1151 · 38%/)).toBeTruthy();
+  expect(
+    screen.getByRole("progressbar", { name: "leadIdentity.history.phase_pending" }),
+  ).toBeTruthy();
+  second.unmount();
+  open();
+  expect(await screen.findByText("leadIdentity.history.phase_waiting")).toBeTruthy();
+  expect(screen.queryByText("leadIdentity.history.phase_paused")).toBeNull();
+  expect(state.memory.mock.calls.every(([operation]) => operation.kind === "read")).toBe(true);
+});

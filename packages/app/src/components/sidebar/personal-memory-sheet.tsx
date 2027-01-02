@@ -3,7 +3,9 @@ import { MemoryMap } from "./memory-map-view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import type { Theme } from "@/styles/theme";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import type { OwnerMemoryOperation, OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { ProfileSectionIntro } from "@/avatar/profile-section-intro";
@@ -455,6 +457,12 @@ const styles = StyleSheet.create((theme) => ({
     borderLeftColor: theme.colors.destructive,
     borderRadius: theme.borderRadius.md,
   },
+  repairHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    flexShrink: 1,
+  },
   listHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -543,7 +551,7 @@ function useRepair({
   );
   const expand = useCallback(() => setLimit((n) => n + pageSize), []);
   const disabled = !!(editing || sending || progress?.running);
-  return { progress, gaps, latest, error, disabled, retry, expand, supports, limit };
+  return { progress, gaps, latest, error, disabled, retry, expand, supports, limit, sending };
 }
 function repairVisibility(progress: Progress | undefined, error: boolean, count: number) {
   const showProgress = !!progress && (progress.total > 0 || (progress.running && !progress.batch));
@@ -566,19 +574,20 @@ function MemoryGaps({
   editing: boolean;
 }) {
   const { t } = useTranslation();
-  const { progress, gaps, latest, error, disabled, retry, expand, supports, limit } = useRepair({
-    snapshot,
-    manage,
-    reload,
-    editing,
-  });
+  const { progress, gaps, latest, error, disabled, retry, expand, supports, limit, sending } =
+    useRepair({
+      snapshot,
+      manage,
+      reload,
+      editing,
+    });
   const retryAll = useCallback(() => retry({ kind: "failed-gaps" }), [retry]);
   const { showProgress, showError, visible } = repairVisibility(progress, error, gaps.length);
   if (!visible) return null;
   return (
     <View style={styles.panel}>
       {showProgress && progress && (
-        <RepairMeter progress={progress} retry={retry} disabled={disabled} />
+        <RepairMeter sending={sending} progress={progress} retry={retry} disabled={disabled} />
       )}
       {gaps.length > 0 && (
         <View style={styles.listHeader}>
@@ -649,29 +658,40 @@ function GapRow({
   );
 }
 type Progress = NonNullable<NonNullable<OwnerMemorySnapshot["context"]>["repair"]>;
+const ThemedSpinner = withUnistyles(LoadingSpinner);
+const spinnerColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 function RepairMeter({
+  sending,
   progress: p,
   retry,
   disabled,
 }: {
+  sending: boolean;
   progress: Progress;
   retry: (target: RetryTarget) => Promise<void>;
   disabled: boolean;
 }) {
   const { t } = useTranslation();
   const start = useCallback(() => retry({ kind: "history" }), [retry]);
-  const idlePhase = p.phase === "pending" ? "paused" : p.phase;
-  const phase = p.running && !p.batch ? "pending" : idlePhase;
-  const ratio = p.total ? Math.min(100, Math.floor((100 * p.processed) / p.total)) : 0;
-  const value = useMemo(() => ({ min: 0, max: p.total, now: p.processed }), [p.total, p.processed]);
+  const idlePhase = p.phase === "pending" ? "waiting" : p.phase;
+  const busy = sending || (p.running && !p.batch);
+  const phase = busy ? "pending" : idlePhase;
+  const label = t(`leadIdentity.history.phase_${phase}` as const);
+  const scanned = p.scanned ?? p.processed;
+  const outstanding = scanned - p.processed;
+  const ratio = p.total ? Math.min(100, Math.floor((100 * scanned) / p.total)) : 0;
+  const value = useMemo(() => ({ min: 0, max: p.total, now: scanned }), [p.total, scanned]);
   const fill = useMemo(() => [styles.fill, { width: `${ratio}%` as const }], [ratio]);
   return (
     <>
       <View style={styles.listHeader}>
-        <Text style={styles.heading}>{t(`leadIdentity.history.phase_${phase}` as const)}</Text>
+        <View style={styles.repairHeading}>
+          <Text style={styles.heading}>{label}</Text>
+          {busy && <ThemedSpinner size={14} uniProps={spinnerColor} accessibilityLabel={label} />}
+        </View>
         {p.total > 0 && (
           <Text style={styles.detail}>
-            {p.processed} / {p.total} · {ratio}%
+            {scanned} / {p.total} · {ratio}%
           </Text>
         )}
       </View>
@@ -685,10 +705,17 @@ function RepairMeter({
           >
             <View style={fill} />
           </View>
-          <Text style={styles.detail}>{t("leadIdentity.history.totals", p)}</Text>
+          <Text style={styles.detail}>
+            {t("leadIdentity.history.totals", { ...p, remaining: p.total - scanned })}
+          </Text>
+          {outstanding > 0 && (
+            <Text style={styles.detail}>
+              {t("leadIdentity.history.recheckCount", { total: outstanding })}
+            </Text>
+          )}
         </>
       )}
-      {p.remaining > 0 && !p.running && (
+      {p.remaining > 0 && !p.running && !sending && (
         <Button size="sm" variant="outline" disabled={disabled} onPress={start}>
           {t(p.failed ? "leadIdentity.history.retryFailed" : "leadIdentity.history.resumeRepair", {
             failed: p.failed,

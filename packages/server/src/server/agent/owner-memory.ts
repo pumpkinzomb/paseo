@@ -789,6 +789,7 @@ export class OwnerMemory {
       error: this.repairError,
       phase: report?.phase ?? ("not_started" as const),
       total: report?.total ?? 0,
+      scanned: report?.scanned,
       processed: report?.processed ?? 0,
       remaining: report?.remaining ?? 0,
       reviewed: report?.reviewed ?? 0,
