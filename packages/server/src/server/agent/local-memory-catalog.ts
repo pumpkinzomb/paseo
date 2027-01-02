@@ -188,7 +188,33 @@ export class LocalMemoryCatalog {
       return answer ? replyText(reader, scope, answer.seq, answer.text) : null;
     });
   }
-  recoveryPage(agent: string, cursor?: { epoch: string; seq: number }, withReplies = false) {
+  // Called only for already matched episodes. Revalidate the same source,
+  // and stop at the next user row even if the provider reused a turn ID.
+  episodeReply(ref: Receipt) {
+    if (!this.admittedExcerpts([ref]).length) return;
+    const row = this.db.read((sql) =>
+      sql.get<{ scope: number; seq: number; turn: string | null; end: number | null }>(
+        `
+      SELECT r.scope_id scope,r.seq_start seq,r.turn_id turn,
+        (SELECT min(n.seq_start) FROM timeline_rows n INDEXED BY timeline_rows_type
+          WHERE n.scope_id=r.scope_id AND n.retired_by IS NULL AND n.item_type='user_message'
+          AND n.seq_start>r.seq_start) AS "end"
+      FROM timeline_rows r JOIN timeline_scopes s ON r.scope_id=s.id
+      WHERE s.agent_id=? AND s.subagent_id IS NULL AND r.client_message_id=?
+        AND r.retired_by IS NULL AND r.item_type='user_message'`,
+        ref.agentId,
+        ref.messageId,
+      ),
+    );
+    if (row)
+      return this.pairedReply(row.scope, row.turn, row.seq, row.end ?? Number.MAX_SAFE_INTEGER);
+  }
+  recoveryPage(
+    agent: string,
+    cursor?: { epoch: string; seq: number },
+    withReplies = false,
+    repair = false,
+  ) {
     return this.db.read((sql) => {
       const scope = sql.get<{ id: number; epoch: string }>(
         "SELECT id,epoch FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL",
@@ -232,7 +258,7 @@ export class LocalMemoryCatalog {
           text:
             r.text ??
             this.restored(sql, agent, r.id, r.seq) ??
-            (withReplies &&
+            ((withReplies || repair) &&
             r.id &&
             Date.parse(r.timestamp) > this.receiptBoundary &&
             !this.receipts.has(JSON.stringify([agent, r.id]))
@@ -434,7 +460,10 @@ export class LocalMemoryCatalog {
     return { episodes, compactions };
   }
   // Rehydrate only owner-admitted references, never arbitrary history.
-  admittedExcerpts(refs: Array<Inference["evidence"][number] & { originalDigest?: string }>) {
+  admittedExcerpts(
+    refs: Array<Inference["evidence"][number] & { originalDigest?: string }>,
+    repair = false,
+  ) {
     return this.db.read((sql) =>
       refs
         .slice(-16)
@@ -444,9 +473,12 @@ export class LocalMemoryCatalog {
             id: string;
             text: string;
             confirmed: number | null;
+            scope: number;
+            seq: number;
+            timestamp: string;
             source: string | null;
           }>(
-            `SELECT json_extract(row,'$.item.clientMessageId') id,json_extract(row,'$.item.text') text,
+            `SELECT scope_id scope,seq_start seq,json_extract(row,'$.timestamp') timestamp,json_extract(row,'$.item.clientMessageId') id,json_extract(row,'$.item.text') text,
           json_extract(row,'$.item.confirmedPlainUserText') confirmed,json_extract(row,'$.item.source') source
          FROM timeline_rows WHERE scope_id=(SELECT id FROM timeline_scopes WHERE agent_id=? AND subagent_id IS NULL)
           AND ${admittedAuthor} AND client_message_id=? AND retired_by IS NULL AND item_type='user_message' LIMIT 2`,
@@ -462,13 +494,28 @@ export class LocalMemoryCatalog {
             typeof row.text !== "string"
           )
             return [];
+          // Capture and timeline persistence use different clocks. Identity
+          // comes from the unique scoped message and its admitted projection.
+          // Neither clock can move a message across a forget boundary.
+          if (
+            repair &&
+            (!(at > this.receiptBoundary) || !(Date.parse(row.timestamp) > this.receiptBoundary))
+          )
+            return [];
           const item = { agentId, messageId, at, text: row.text };
           if (proof && originalDigest(item) !== proof) {
             const excerpt = decisionExcerpt(item.text);
             if (!excerpt || originalDigest({ ...item, text: excerpt }) !== proof) return [];
             return [{ ...item, text: excerpt }];
           }
-          if (!proof && row.confirmed !== 1 && !this.restored(sql, agentId, messageId)) return [];
+          if (!proof && row.confirmed !== 1 && !this.restored(sql, agentId, messageId)) {
+            if (
+              !repair ||
+              this.receipts.has(JSON.stringify([agentId, messageId])) ||
+              historicalSubmission(sql, row.scope, row.seq, messageId) !== row.text
+            )
+              return [];
+          }
           return [item];
         })
         .sort((a, b) => a.at - b.at),

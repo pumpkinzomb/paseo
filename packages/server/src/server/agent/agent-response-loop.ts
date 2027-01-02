@@ -88,6 +88,7 @@ export interface StructuredAgentResponseOptions<T> {
   caller: AgentCaller;
   prompt: string;
   schema: z.ZodType<T> | JsonSchema;
+  retryFormat?: (response: string, kind: "syntax" | "schema") => boolean;
   maxRetries?: number;
   schemaName?: string;
 }
@@ -99,6 +100,7 @@ export interface StructuredAgentGenerationOptions<T> {
   persistSession?: boolean;
   prompt: string;
   schema: z.ZodType<T> | JsonSchema;
+  retryFormat?: (response: string, kind: "syntax" | "schema") => boolean;
   maxRetries?: number;
   schemaName?: string;
   timeoutMs?: number;
@@ -351,10 +353,13 @@ export async function getStructuredAgentResponse<T>(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       lastErrors = [`Invalid JSON: ${message}`];
-      if (attempt === maxRetries) {
+      if (attempt === maxRetries || options.retryFormat?.(response, "syntax") === false) {
         break;
       }
-      attemptPrompt = buildRetryPrompt(basePrompt, lastErrors);
+      attemptPrompt = buildRetryPrompt(
+        basePrompt,
+        options.retryFormat ? ["Invalid JSON syntax"] : lastErrors,
+      );
       continue;
     }
 
@@ -364,10 +369,13 @@ export async function getStructuredAgentResponse<T>(
     }
 
     lastErrors = validation.errors;
-    if (attempt === maxRetries) {
+    if (attempt === maxRetries || options.retryFormat?.(response, "schema") === false) {
       break;
     }
-    attemptPrompt = buildRetryPrompt(basePrompt, lastErrors);
+    attemptPrompt = buildRetryPrompt(
+      basePrompt,
+      options.retryFormat ? ["Invalid JSON schema"] : lastErrors,
+    );
   }
 
   throw new StructuredAgentResponseError("Agent response did not match the required JSON schema", {
@@ -409,6 +417,7 @@ export async function generateStructuredAgentResponse<T>(
         prompt,
         schema,
         maxRetries,
+        retryFormat: options.retryFormat,
         schemaName,
       }),
       new Promise<never>((_, reject) => {

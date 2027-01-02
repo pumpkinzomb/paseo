@@ -1,10 +1,18 @@
-import { beginHistory, progressOf, reviewBatch } from "./memory-backfill.js";
+import { MemoryDiagnostics, MemoryTrace } from "./memory-diagnostics.js";
+import { memoryExcerpt } from "./memory-budget.js";
+import { beginHistory, progressOf, reviewBatch, resumeHistory } from "./memory-backfill.js";
 import { inferAutomaticOwnerPreferences } from "./memory-preferences.js";
 import { scanHistory, resumeRecovery } from "./memory-history-scan.js";
 export { inferAutomaticOwnerPreferences };
 import { commitNotebook, loadNotebook, type NotebookChange } from "./notebook-storage.js";
 import type { DialogueCue } from "./memory-dialogue.js";
-import { continuationQuery, handoffContext, workRecall, type WorkRecall } from "./work-memory.js";
+import {
+  cleanWorkText,
+  continuationQuery,
+  handoffContext,
+  workRecall,
+  type WorkRecall,
+} from "./work-memory.js";
 import { PatternIndex, candidates as patternCandidates, readEpisodes } from "./memory-patterns.js";
 import {
   experience,
@@ -272,25 +280,47 @@ export class OwnerMemory {
     generate: import("./memory-provider.js").BoundGenerator,
   ) {
     const valid = () => active() && !this.closed && this.engine.owns(agentId, request.ticket);
+    const trace = new MemoryTrace(
+      work.attempts > 1 ? "retry" : "generation",
+      generate.provider,
+      work.attempts,
+    );
+    trace.data.inputs = request.evidence.length;
     await this.markGap(work, generate.provider, "pending", active);
     let reason: "failed" | "empty" | "invalid" | undefined = "failed";
     let kind: ReturnType<typeof failureKind> | undefined;
     try {
-      const output = await generate(request, valid);
-      if (!valid()) return "unavailable" as const;
+      trace.data.stage = "generate";
+      const output = await generate(request, valid, trace);
+      if (!valid()) {
+        trace.data.result = "unavailable";
+        return "unavailable" as const;
+      }
       if (!output || (output.action !== "skip" && !output.observation?.trim())) {
         reason = "empty";
+        trace.data.result = "empty";
         return "pending" as const;
       }
+      trace.data.stage = "validate";
+      trace.data.proposed = Number(output.action !== "skip");
       const result = await this.resolveSynthesis(agentId, { ...output, ticket: request.ticket });
+      trace.data.saved = Number(result.saved);
+      trace.data.result = result.saved ? "saved" : "skipped";
       reason = undefined;
       return result.saved ? ("saved" as const) : ("skipped" as const);
     } catch (error) {
-      if (error instanceof SynthesisSkipped) reason = "invalid";
-      else kind = failureKind(error);
+      if (error instanceof SynthesisSkipped) {
+        reason = "invalid";
+        trace.invalid(error.message);
+      } else {
+        kind = failureKind(error);
+        trace.data.failureKind = kind;
+        trace.fail(error);
+      }
       return "pending" as const;
     } finally {
       this.engine.release(request.ticket);
+      await this.diagnostics.record(trace);
       await this.markGap(work, generate.provider, reason, active, kind);
     }
   }
@@ -501,6 +531,7 @@ export class OwnerMemory {
     );
     return { saved: result.revision > revision };
   }
+  private readonly diagnostics: MemoryDiagnostics;
   private readonly file: string;
   private readonly candidates: MemoryCandidateStore;
   private readonly mapIndex: MemoryMapIndex;
@@ -509,6 +540,7 @@ export class OwnerMemory {
     private readonly now: () => number = Date.now,
     private readonly catalog?: LocalMemoryCatalog,
   ) {
+    this.diagnostics = new MemoryDiagnostics(home);
     this.engine = new ConversationConsolidator(this.now, this.catalog?.synthesisModel());
     this.file = join(home, "personal-memory-v1.json");
     this.candidates = new MemoryCandidateStore(
@@ -599,10 +631,12 @@ export class OwnerMemory {
     key?: string,
   ) {
     const recovery = await this.candidates.run(async (state) => state.recovery);
+    const diagnostics = await this.diagnostics.recent();
     if (!allowed() || (await this.currentSnapshot()).revision !== initial.revision || !allowed())
       return { status: "unavailable" as const };
     return {
       status: "inspected" as const,
+      ...diagnostics,
       ...this.historyReport(),
       revision: initial.revision,
       legacy: initial.entries.filter(isLegacyMemoryTopic).length,
@@ -631,23 +665,6 @@ export class OwnerMemory {
     await this.refreshNetwork(allowed);
     return { status: "restored" as const, revision: restored.revision };
   }
-  private async resetRecoveryCursor(allowed: () => boolean) {
-    // Re-run the admitted history from the existing privacy boundary, including
-    // when the normal incremental cursor is already at the end of the timeline.
-    if (this.recovering) await this.recovering;
-    await this.candidates.run(async (state) => {
-      if (!allowed()) return;
-      const snapshot = await this.currentSnapshot();
-      if (!snapshot.enabled || !allowed()) return;
-      const after = await this.recoveryBoundary(snapshot);
-      const used = state.recovery?.after === after ? state.recovery.patterns?.used : undefined;
-      state.recovery = initialRecovery(after);
-      if (used) state.recovery.patterns = { fingerprint: "", pair: [], used };
-      if (allowed()) await this.candidates.save(state);
-    });
-    this.mapIndex.invalidate();
-    if (this.recovering) await this.recovering;
-  }
   async organize(
     agentId: string,
     ids: string[],
@@ -673,7 +690,7 @@ export class OwnerMemory {
     if (key !== undefined || revision !== undefined) throw Error("Unexpected memory target");
     if (action === "repair") {
       if (!this.catalog) return { status: "unavailable" as const };
-      await this.resetRecoveryCursor(allowed);
+      if (this.recovering) await this.recovering;
       await this.mapIndex.settled();
       const current = await this.currentSnapshot();
       if (!allowed() || !current.enabled) return { status: "unavailable" as const };
@@ -707,22 +724,14 @@ export class OwnerMemory {
         if (
           prior?.after === after &&
           prior.provider !== generate.provider &&
-          progressOf(prior)?.remaining
+          (progressOf(prior)?.remaining || prior.deferred?.length)
         ) {
           prior.paused = "provider_mismatch";
           await this.candidates.save(state);
           return;
         }
         if (prior?.after === after && prior.policyVersion === next.policyVersion) {
-          for (const scope of next.scopes) {
-            const old = prior.scopes.find(
-              (c) => c.agent === scope.agent && c.epoch === scope.epoch,
-            );
-            if (old && catalog.recoveryPrefixCount(scope.agent, old.seq) === old.done) {
-              scope.seq = old.seq;
-              scope.done = old.done;
-            }
-          }
+          resumeHistory(prior, next, catalog, initial);
         }
         state.backfill = next;
         await this.candidates.save(state);
@@ -730,16 +739,30 @@ export class OwnerMemory {
       });
       if (!job || !current() || !progressOf(job)?.remaining) return false;
       const count = job.created + job.merged;
+      const trace = new MemoryTrace("history", generate.provider, job.retrying?.length ? 2 : 1);
       try {
         await reviewBatch(job, {
+          trace,
           catalog,
           ids,
           active: current,
           provider: generate.provider,
           review,
           read: () => this.currentSnapshot(),
+          retire: async (snapshot, key, valid) => {
+            const result = await this.apply(
+              { kind: "remove", key, revision: snapshot.revision },
+              valid,
+              undefined,
+              true,
+              undefined,
+              true,
+            );
+            return result.revision > snapshot.revision;
+          },
           save: async (snapshot, note, inference, valid) => {
             const { agentId, messageId } = inference.evidence.at(-1)!;
+            trace.data.stage = "persist";
             const result = await this.apply(
               { kind: "save", key: note.key, text: note.text, revision: snapshot.revision },
               valid,
@@ -748,12 +771,18 @@ export class OwnerMemory {
               inference,
               true,
             );
+            trace.data.stage = "validate";
             return result.revision > snapshot.revision;
           },
         });
-      } catch {
+      } catch (error) {
+        trace.fail(error);
+        trace.data.failureKind = job.failureKind = failureKind(error);
         job.paused = "failed";
       }
+      if (trace.data.result !== "changed")
+        trace.data.result = job.paused ?? (trace.data.saved ? "saved" : "reviewed");
+      await this.diagnostics.record(trace);
       await this.candidates.run(async (state) => {
         const latest = await this.currentSnapshot();
         if (
@@ -782,6 +811,45 @@ export class OwnerMemory {
   historyProgress() {
     return progressOf(this.candidates.current?.backfill);
   }
+  private async auditEvidence(
+    snapshot: OwnerMemorySnapshot,
+    ids: string[],
+    allowed: () => boolean,
+  ) {
+    const catalog = this.catalog;
+    if (!catalog) return;
+    const scope = new Set(ids);
+    let checked = 0,
+      verified = 0,
+      supportedNotes = 0,
+      unsupportedNotes = 0;
+    for (const entry of snapshot.entries) {
+      if (entry.source.kind !== "conversation") continue;
+      if ((supportedNotes + unsupportedNotes) % 32 === 0) {
+        await new Promise<void>((resume) => setImmediate(resume));
+        if (!allowed()) return;
+      }
+      const refs = catalog.inference(entry)?.evidence ?? [];
+      const admitted = catalog.admittedExcerpts(
+        refs.filter((ref) => scope.has(ref.agentId)),
+        true,
+      );
+      checked += refs.length;
+      verified += admitted.length;
+      if (admitted.length) supportedNotes++;
+      else unsupportedNotes++;
+    }
+    return { checked, verified, supportedNotes, unsupportedNotes };
+  }
+  private recoveryReport() {
+    const progress = this.candidates.current?.recovery;
+    return {
+      examined: progress?.examined ?? 0,
+      ruleSaved: progress?.saved ?? 0,
+      ruleCandidates: progress?.eligible ?? 0,
+      experiences: progress?.episodes?.length ?? 0,
+    };
+  }
   private async finishMaintenance(
     agentId: string,
     ids: string[],
@@ -789,7 +857,7 @@ export class OwnerMemory {
     action?: "repair",
     generate?: import("./memory-provider.js").BoundGenerator,
   ) {
-    await this.recoverHistory(ids, allowed);
+    await this.recoverHistory(ids, allowed, action === "repair");
     await this.consolidateCandidates("conversation", allowed, agentId);
     const synthesized =
       action === "repair" && generate?.reviewHistory
@@ -798,20 +866,18 @@ export class OwnerMemory {
     await this.refreshNetwork(allowed);
     const snapshot = await this.currentSnapshot();
     if (!allowed() || !snapshot.enabled) return { status: "unavailable" as const };
+    const evidenceAudit =
+      action === "repair" ? await this.auditEvidence(snapshot, ids, allowed) : undefined;
+    if (!allowed() || (await this.currentSnapshot()).revision !== snapshot.revision || !allowed())
+      return { status: "unavailable" as const };
     return {
       status: "organized" as const,
+      ...(evidenceAudit ? { evidenceAudit } : {}),
       synthesized,
       ...this.historyReport(),
       gapCount: this.gapSummary(ids, await this.recoveryBoundary(snapshot)).gapCount,
       revision: snapshot.revision,
-      ...(action === "repair"
-        ? {
-            examined: this.candidates.current?.recovery?.examined ?? 0,
-            ruleSaved: this.candidates.current?.recovery?.saved ?? 0,
-            ruleCandidates: this.candidates.current?.recovery?.eligible ?? 0,
-            experiences: this.candidates.current?.recovery?.episodes?.length ?? 0,
-          }
-        : {}),
+      ...(action === "repair" ? this.recoveryReport() : {}),
       semantic: this.mapIndex.has(snapshot.revision),
       ...networkSummary(snapshot.entries, this.insights(snapshot)),
     };
@@ -834,15 +900,19 @@ export class OwnerMemory {
   private recovering?: Promise<void>;
   private closed = false;
   // Background work is scoped by the same conversation resolver as capture.
-  recoverHistory(ids: string[], authorize: () => boolean) {
+  recoverHistory(ids: string[], authorize: () => boolean, repair = false): Promise<void> {
+    if (repair && this.recovering)
+      return this.recovering.then(() =>
+        authorize() && !this.closed ? this.recoverHistory(ids, authorize, true) : undefined,
+      );
     if (this.recovering) return this.recovering;
     const active = () => !this.closed && authorize();
-    this.recovering = this.runRecovery([...new Set(ids)], active).finally(() => {
+    this.recovering = this.runRecovery([...new Set(ids)], active, repair).finally(() => {
       this.recovering = undefined;
     });
     return this.recovering;
   }
-  private async runRecovery(ids: string[], active: () => boolean) {
+  private async runRecovery(ids: string[], active: () => boolean, repair: boolean) {
     const catalog = this.catalog;
     if (!catalog || !ids.length) return;
     let checked = false;
@@ -854,14 +924,25 @@ export class OwnerMemory {
         if (!snapshot.enabled || !active()) return false;
         const after = await this.recoveryBoundary(snapshot);
         catalog.setReceipts(state.legacyReceipts ?? [], after);
-        const progress = resumeRecovery(state.recovery, after, ids, catalog, !checked);
+        // Restart once inside the serialized operation, even if an incremental scan
+        // raced with repair. A later background scan never gains repair privileges.
+        const previous = repair && !checked ? initialRecovery(after) : state.recovery;
+        if (
+          previous &&
+          repair &&
+          !checked &&
+          state.recovery?.after === after &&
+          state.recovery.patterns
+        )
+          previous.patterns = { fingerprint: "", pair: [], used: state.recovery.patterns.used };
+        const progress = resumeRecovery(previous, after, ids, catalog, !checked);
         checked = true;
         const current = () => active() && snapshot.enabled;
-        const status = scanHistory(progress, ids, catalog);
+        const status = scanHistory(progress, ids, catalog, repair);
         if (status === "idle" && state.recovery === progress) return false;
         if (
           status === "ready" &&
-          !(await this.saveRecovered(progress, snapshot, ids, catalog, current))
+          !(await this.saveRecovered(progress, snapshot, ids, catalog, current, repair))
         )
           return false;
         state.recovery = progress;
@@ -878,6 +959,7 @@ export class OwnerMemory {
     ids: string[],
     catalog: LocalMemoryCatalog,
     current: () => boolean,
+    repair: boolean,
   ) {
     for (const group of progress.groups) {
       if (group.conflict || !group.refs.length || !group.refs.every((r) => ids.includes(r.agentId)))
@@ -893,7 +975,7 @@ export class OwnerMemory {
       if (prior && prior.source.kind !== "conversation") continue;
       const signals = verifiedSignals(
         group,
-        catalog.admittedExcerpts(group.refs),
+        catalog.admittedExcerpts(group.refs, repair),
         inferAutomaticOwnerPreferences,
       );
       if (!signals.length) continue;
@@ -1027,11 +1109,22 @@ export class OwnerMemory {
     const related = relatedEpisodes(query, items);
     if (!related.length) return;
     const rows = this.catalog.admittedExcerpts(related);
-    const matches: Array<{ text: string; at: number }> = [];
+    const matches: Array<{ text: string; at: number; assistantReply?: string }> = [];
     for (const ref of related) {
       const row = rows.find((x) => x.agentId === ref.agentId && x.messageId === ref.messageId);
-      if (row && row.text !== query && experience(row) && !matches.some((m) => m.text === row.text))
-        matches.push({ text: row.text, at: row.at });
+      if (
+        row &&
+        row.text !== query &&
+        experience(row) &&
+        !matches.some((m) => m.text === row.text)
+      ) {
+        const reply = cleanWorkText(this.catalog.episodeReply(ref));
+        matches.push({
+          text: row.text,
+          at: row.at,
+          ...(reply ? { assistantReply: memoryExcerpt(reply, 160) } : {}),
+        });
+      }
       if (matches.length === 3) break;
     }
     // Keep the closest decision first and include potential corrections with timestamps.
@@ -1203,6 +1296,7 @@ export class OwnerMemory {
       this.engine.clear();
       this.patternIndex.clear();
       state.backfill = undefined;
+      await this.diagnostics.clear();
       state.reviewedSources = undefined;
       state.outstanding = undefined;
       const current = await this.currentSnapshot();
@@ -1359,7 +1453,8 @@ export class OwnerMemory {
     await this.forgetCandidates(authorize, command.key);
   }
 
-  private markRecoveryBoundary(value: OwnerMemorySnapshot, kind: string) {
+  private markRecoveryBoundary(value: OwnerMemorySnapshot, kind: string, verified = false) {
+    if (verified && kind === "remove") return;
     if (kind === "toggle" || kind === "remove") value.recoveryAfter = this.now();
     else if (value.recoveryAfter === undefined)
       value.recoveryAfter = value.revision === 0 ? 0 : this.now();
@@ -1433,7 +1528,8 @@ export class OwnerMemory {
           else value.entries[index] = entry;
         }
       }
-      this.markRecoveryBoundary(value, operation.kind);
+      // Retiring a superseded inference is not an owner deletion of history.
+      this.markRecoveryBoundary(value, operation.kind, verifiedSynthesis);
       value.revision++;
       if (!authorize()) throw Error("A native owner connection is required");
       this.needsPageSweep = !(await commitNotebook(

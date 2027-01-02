@@ -33,11 +33,16 @@ export function resumeRecovery(
 
   return progress;
 }
-export function scanHistory(progress: Recovery, ids: string[], catalog: HistoryReader) {
+export function scanHistory(
+  progress: Recovery,
+  ids: string[],
+  catalog: HistoryReader,
+  repair = false,
+) {
   let dirty = false;
   for (const agent of ids) {
     const cursor = progress.cursors.find((c) => c.agent === agent);
-    const data = catalog.recoveryPage(agent, cursor);
+    const data = catalog.recoveryPage(agent, cursor, false, repair);
     if (!data || (cursor?.epoch === data.epoch && data.rows.length === 0)) continue;
     if (cursor && cursor.epoch !== data.epoch) {
       delete progress.episodes;

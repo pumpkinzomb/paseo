@@ -1988,7 +1988,7 @@ test.each([
     expect(manager.runAgent).toHaveBeenCalledTimes(1);
     expect(manager.deleteAgentState).toHaveBeenCalledWith("memory-worker");
     manager.runAgent
-      .mockResolvedValueOnce({ finalText: "malformed" })
+      .mockResolvedValueOnce({ finalText: "{malformed" })
       .mockResolvedValueOnce({ finalText: JSON.stringify({ notes: [] }) });
     const turns = [
       { id: 0, request: "촬영 일정은 어떻게 정할까?", reply: "이번 주말은 어때?", at: Date.now() },
@@ -2646,7 +2646,7 @@ test("paired repair writes distinct grounded notes to the map and skips rejected
   });
   const again = await restart().organize("a", ["a"], accept, { action: "repair" }, generate);
   expect(again).toMatchObject({ notes: 2, history: { created: 0, remaining: 0 } });
-  expect(review).toHaveBeenCalledTimes(1);
+  expect(review).toHaveBeenCalledTimes(2);
 });
 test("1051 scanned messages do not imply completion; background batches resume after restart without re-sending pages", async () => {
   const { db, memory, accept, restart } = await fixture();
@@ -3114,7 +3114,9 @@ async function fallbackFixture(provider = "claude", enabled = true) {
     { provider: "opencode", label: "DeepSeek V4 Flash", id: flashId },
   ];
   const listModels = vi.fn(async () => models);
-  const hasLiveModel = vi.fn(async () => true);
+  const hasLiveModel = vi.fn(async () =>
+    models.some((m) => m.provider === "opencode" && m.id === flashId),
+  );
   const generate = memoryGenerator(
     manager as unknown as Parameters<typeof memoryGenerator>[0],
     { listModels, hasLiveModel },
@@ -3135,6 +3137,7 @@ async function fallbackFixture(provider = "claude", enabled = true) {
     models,
     listModels,
     hasLiveModel,
+    request,
     run: () => generate(request, () => true),
   };
 }
@@ -3209,10 +3212,12 @@ test("stale OpenCode results cannot launch a disconnected fallback and a reconne
 test("an absent OpenCode installation preserves the original failure and never starts Flash", async () => {
   const { listModels, manager, calls, run, models, hasLiveModel } = await fallbackFixture();
   manager.runAgent.mockRejectedValueOnce(Error("quota"));
-  listModels.mockResolvedValueOnce(models).mockRejectedValueOnce(Error("not configured"));
+  listModels.mockResolvedValueOnce(models);
+  hasLiveModel.mockRejectedValueOnce(Error("not configured"));
   await expect(run()).rejects.toThrow("quota");
   expect(calls).toEqual(["claude/haiku"]);
-  expect(hasLiveModel).not.toHaveBeenCalled();
+  expect(hasLiveModel).toHaveBeenCalledTimes(1);
+  expect(listModels).toHaveBeenCalledTimes(1);
 });
 test("switching providers during the live connection check stops delivery", async () => {
   const { hasLiveModel, source, models, calls, run } = await fallbackFixture();
@@ -3359,3 +3364,689 @@ test.each([[4], [3, 4]].map((sources) => ({ sources })))(
     ]);
   },
 );
+
+test("explicit repair restores verified legacy decisions and local facts without a provider", async () => {
+  const { db, memory, catalog, accept, restart } = await fixture();
+  const decision = "독서 모임 장소는 조용한 동네서점으로 결정했어";
+  seedHistory(db, "a", 1, ["나는 서울에 살아", decision, "나는 부산에 살아", "나는 제주에 살아"]);
+  db.write((sql) => {
+    sql.run(
+      `UPDATE timeline_rows SET turn_trigger=1,turn_id='turn-'||seq_start,row=json_set(json_remove(row,'$.item.confirmedPlainUserText'),'$.item.messageId',client_message_id,'$.providerPromptText',json_extract(row,'$.item.text'),'$.providerMessageId','provider-'||seq_start)`,
+    );
+    sql.run(
+      "UPDATE timeline_rows SET row=json_set(row,'$.providerPromptText','different') WHERE seq_start=3",
+    );
+  });
+  catalog.excludeNonOwner("a", "a-4");
+  await memory.recoverHistory(["a"], accept);
+  expect((await memory.read()).entries).toHaveLength(0);
+  const report = await memory.organize("a", ["a"], accept, { action: "repair" });
+  expect(report).toMatchObject({
+    ruleSaved: 1,
+    notes: 1,
+    evidenceAudit: { checked: 1, verified: 1, supportedNotes: 1, unsupportedNotes: 0 },
+  });
+  const source = catalog.inference((await memory.read()).entries[0])!.evidence[0];
+  expect(catalog.admittedExcerpts([{ ...source, at: source.at + 4200 }], true)).toHaveLength(1);
+  expect(catalog.admittedExcerpts([{ ...source, at: 0 }], true)).toHaveLength(0);
+  catalog.setReceipts([], source.at + 1);
+  expect(catalog.admittedExcerpts([{ ...source, at: source.at + 4200 }], true)).toHaveLength(0);
+  catalog.setReceipts([], 0);
+  const reopened = restart();
+  const snapshot = await reopened.read();
+  expect(snapshot.entries[0].text).toContain("서울");
+  expect(await reopened.recallExperience("독서 모임 장소", ["a"], snapshot)).toMatchObject({
+    text: decision,
+  });
+  expect(await reopened.recallExperience("독서 모임 장소", ["b"], snapshot)).toBeUndefined();
+  await reopened.apply({ kind: "remove", key: snapshot.entries[0].key }, accept);
+  await reopened.organize("a", ["a"], accept, { action: "repair" });
+  expect((await reopened.read()).entries).toHaveLength(0);
+});
+
+test("related history is packed only for grounded peers, expands on direct recall and drops old revisions", async () => {
+  const { notebookInsights } = await import("./memory-insights.js");
+  const { withOwnerMemory } = await import("./owner-memory.js");
+  const now = Date.now();
+  const entries = ["Orchard", "Tangerine", "Apricot", "Unrelated"].map((key, i) => ({
+    key,
+    text: [
+      "Orchard decisions [[Tangerine]] [[Apricot]]",
+      "Use gold paper for gift wrapping",
+      "Pick fruit on Friday afternoon",
+      "Never include this",
+    ][i],
+    updatedAt: new Date(now).toISOString(),
+    source: { kind: "conversation" as const, agentId: "a" },
+  }));
+  function prompt(query: string) {
+    const insights = notebookInsights(
+      entries,
+      (n) => ({
+        confidence: "high",
+        evidence: [
+          {
+            agentId: "a",
+            messageId: "private-" + n.key,
+            at: n.key === "Orchard" ? now : now - 100 * 86400000,
+          },
+        ],
+      }),
+      now,
+    );
+    return String(
+      withOwnerMemory(
+        "",
+        { revision: 2, enabled: true, entries },
+        query,
+        undefined,
+        undefined,
+        insights,
+      ),
+    );
+  }
+  const packed = prompt("Orchard");
+  expect(packed).toContain("olderFactsToConfirm");
+  expect(packed.split("gold paper")).toHaveLength(2);
+  expect(packed).not.toContain("Never include");
+  expect(packed).not.toContain("private-");
+  expect(prompt("Tangerine")).toContain('"needsConfirmation":true');
+  entries[1].text = "Use blue paper for gift wrapping";
+  expect(prompt("Orchard")).not.toContain("gold paper");
+  entries.splice(1, 1);
+  expect(prompt("Orchard")).not.toContain("blue paper");
+});
+
+test("reopened experience keeps its own reply separate and stops at the next user", async () => {
+  const { memory, db, accept, restart } = await fixture();
+  seedExchange(
+    db,
+    1,
+    "독서 모임 장소는 조용한 동네서점으로 결정했어",
+    "창가에 앉는 방법도 있어요.",
+  );
+  seedExchange(db, 3, "다른 주제", "이 답변은 관계없어요.");
+  db.write((sql) => sql.run("UPDATE timeline_rows SET turn_id='turn-1' WHERE seq_start=4"));
+  await memory.recoverHistory(["a"], accept);
+  const reopened = restart();
+  const read = async () =>
+    reopened.recallExperience("모임 장소 어디였지?", ["a"], await reopened.read());
+  expect(await read()).toMatchObject({ assistantReply: "창가에 앉는 방법도 있어요." });
+  db.write((sql) =>
+    sql.run(
+      "UPDATE timeline_rows SET row=json_set(row,'$.item.text','저장하지 마') WHERE seq_start=2",
+    ),
+  );
+  expect(await read()).not.toHaveProperty("assistantReply");
+});
+
+test("explicit repair rechecks only a durable empty page once, with the original provider", async () => {
+  const { memory, db, accept, restart } = await fixture();
+  seedHistory(db, "a", 1, [
+    ...Array<string>(32).fill("날씨가 어때?"),
+    "시사회 자막 색상을 노란색으로 확정했어",
+  ]);
+  const empty = historyModel(async () => ({ notes: [] }));
+  await memory.organize("a", ["a"], accept, { action: "repair" }, empty);
+  await memory.repairBatch(["a"], accept, empty, false);
+  expect(memory.historyProgress()).toMatchObject({
+    phase: "complete",
+    deferredBatches: 1,
+    processed: 33,
+  });
+  const other = vi.fn();
+  await restart().organize("a", ["a"], accept, { action: "repair" }, historyModel(other, "claude"));
+  expect(other).not.toHaveBeenCalled();
+  const review = vi.fn<import("./memory-backfill.js").ReviewHistory>(async (turns) => {
+    expect(turns).toHaveLength(1);
+    return {
+      notes: [
+        {
+          kind: "decision",
+          key: "자막 색상",
+          text: "시사회 자막 색상은 노란색으로 확정했다.",
+          sources: [0],
+        },
+      ],
+    };
+  });
+  const report = await restart().organize(
+    "a",
+    ["a"],
+    accept,
+    { action: "repair" },
+    historyModel(review),
+  );
+  expect(report).toMatchObject({
+    notes: 1,
+    history: { processed: 33, remaining: 0, created: 1, deferredBatches: 0, retryingBatches: 0 },
+  });
+  const checked = restart();
+  await checked.organize("a", ["a"], accept, { action: "repair" }, historyModel(review));
+  await checked.repairBatch(["a"], accept, historyModel(review), false);
+  expect(review).toHaveBeenCalledTimes(2);
+  expect((await checked.read()).entries).toHaveLength(1);
+});
+
+test.each([false, true])(
+  "an empty page gets no third review and changed evidence is not sent (%s)",
+  async (changed) => {
+    const { memory, db, accept, restart } = await fixture();
+    seedHistory(db, "a", 1, ["시사회 자막 색상을 노란색으로 확정했어"]);
+    const review = vi.fn(async () => ({ notes: [] }));
+    const repair = (store: OwnerMemory) =>
+      store.organize("a", ["a"], accept, { action: "repair" }, historyModel(review));
+    await repair(memory);
+    if (changed)
+      db.write((sql) =>
+        sql.run(
+          "UPDATE timeline_rows SET row=json_set(row,'$.item.text','다른 내용으로 변경했어')",
+        ),
+      );
+    await repair(restart());
+    expect(await repair(restart())).toMatchObject({ history: { unresolved: 1, remaining: 0 } });
+    expect(review).toHaveBeenCalledTimes(changed ? 1 : 2);
+  },
+);
+
+test("repair diagnostics survive restart and exclude user, reply, provider errors and identifiers", async () => {
+  const { memory, db, home, accept, restart } = await fixture();
+  const { readFile, stat } = await import("node:fs/promises");
+  seedExchange(db, 1, "시사회 자막 색상을 노란색으로 확정했어", "studio-private-reply");
+  await memory.organize(
+    "a",
+    ["a"],
+    accept,
+    { action: "repair" },
+    historyModel(async (_turns, _active, trace) => {
+      trace?.model("codex", "gpt-6.1-terra", false);
+      throw new Error("ETIMEDOUT studio-private-error user@example.com");
+    }),
+  );
+  const result = await restart().organize("a", ["a"], accept, { action: "inspect" });
+  expect(result).toMatchObject({
+    diagnosticsFailed: false,
+    history: { failureKind: "timeout" },
+    diagnostics: [
+      {
+        stage: "generate",
+        model: "gpt-6.1-terra",
+        operation: "history",
+        failureKind: "timeout",
+        inputs: 1,
+        saved: 0,
+        result: "failed",
+      },
+    ],
+  });
+  const file = join(home, "memory-diagnostics-v1.json");
+  expect(await readFile(file, "utf8")).not.toMatch(/시사회|private|example|a-1|ETIMEDOUT/);
+  if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
+});
+test("diagnostics stay bounded, omit custom identifiers and tolerate storage errors", async () => {
+  const { MemoryDiagnostics, MemoryTrace } = await import("./memory-diagnostics.js");
+  const { readFile, mkdir } = await import("node:fs/promises");
+  const home = await createTempDir("trace-");
+  const log = new MemoryDiagnostics(home);
+  const trace = new MemoryTrace("generation", "user@example.com");
+  trace.model("custom-private", "model-private", false);
+  for (let i = 0; i < 67; i++) await log.record(trace);
+  const file = join(home, "memory-diagnostics-v1.json");
+  const raw = await readFile(file, "utf8");
+  expect(raw).not.toMatch(/private|example/);
+  expect(JSON.parse(raw)).toHaveLength(64);
+  expect((await log.recent()).diagnostics).toHaveLength(5);
+  await log.clear();
+  await mkdir(file);
+  await log.record(trace);
+  expect(await log.recent()).toEqual({ diagnostics: [], diagnosticsFailed: true });
+});
+
+test.each([
+  ["{bad PRIVATE", "syntax"],
+  ['{"invalid":"PRIVATE"}', "schema"],
+  ["  ", "empty"],
+])("repairs invalid memory output once on the source host (%s)", async (finalText, kind) => {
+  const { MemoryTrace } = await import("./memory-diagnostics.js");
+  const trace = new MemoryTrace("generation", "claude");
+  const { manager, generate, request, listModels, hasLiveModel, calls, source } =
+    await fallbackFixture();
+  source.cwd = "/removed/project";
+  manager.runAgent.mockResolvedValueOnce({ finalText });
+  expect(await generate(request, () => true, trace)).toMatchObject({ action: "skip" });
+  expect(listModels.mock.calls).toEqual([[{ provider: "claude", wait: true }]]);
+  expect(hasLiveModel).not.toHaveBeenCalled();
+  expect(calls).toEqual(["claude/haiku"]);
+  expect(manager.runAgent).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(manager.runAgent.mock.calls)).not.toContain("PRIVATE");
+  expect(trace.data.formatRetry).toBe(kind);
+  expect(JSON.stringify(trace.data)).not.toContain("PRIVATE");
+});
+test.each(["I cannot comply", '{"refusal":"policy"}', '{"error":"denied"}'])(
+  "does not retry or route refusals (%s)",
+  async (finalText) => {
+    const { manager, run, hasLiveModel } = await fallbackFixture();
+    manager.runAgent.mockResolvedValueOnce({ finalText });
+    await expect(run()).rejects.toThrow();
+    expect(manager.runAgent).toHaveBeenCalledTimes(1);
+    expect(hasLiveModel).not.toHaveBeenCalled();
+  },
+);
+test("bounds live format correction and stops when the source switches", async () => {
+  const a = await fallbackFixture("claude", false);
+  a.manager.runAgent.mockResolvedValue({ finalText: "{broken" });
+  await expect(a.run()).rejects.toThrow();
+  expect(a.manager.runAgent).toHaveBeenCalledTimes(2);
+  const b = await fallbackFixture();
+  b.manager.runAgent.mockImplementationOnce(async () => {
+    b.source.provider = "codex";
+    return { finalText: "{broken" };
+  });
+  expect(await b.run()).toBeUndefined();
+  expect(b.manager.runAgent).toHaveBeenCalledTimes(1);
+  expect(b.hasLiveModel).not.toHaveBeenCalled();
+});
+
+function scheduleReview(key: string, text: string, first = false) {
+  return historyModel(async (turns) => ({
+    notes: [{ kind: "decision", key, text, sources: [first ? 0 : turns.at(-1)!.id] }],
+  }));
+}
+const oldSchedule = "주간 회의는 매주 수요일 오전에 진행한다.";
+const newSchedule = "주간 회의는 매주 금요일 오후로 변경했다.";
+const scheduleChange = "정정할게. 주간 회의는 수요일이 아니라 매주 금요일 오후로 변경했어.";
+test.each([true, false])(
+  "reconcile an explicit correction even when its title changes, prior cursor complete=%s",
+  async (complete) => {
+    const { memory, db, accept, restart, catalog } = await fixture();
+    seedExchange(db, 1, "주간 회의는 매주 수요일 오전으로 정했어.", "알겠어");
+    if (complete) seedExchange(db, 3, scheduleChange, "알겠어");
+    await memory.organize(
+      "a",
+      ["a"],
+      accept,
+      { action: "repair" },
+      scheduleReview("주간 회의 일정", oldSchedule, true),
+    );
+    expect((await memory.read()).entries[0]?.text).toBe(oldSchedule);
+    if (!complete) seedExchange(db, 3, scheduleChange, "알겠어");
+    const model = scheduleReview("weekly-meeting-friday", newSchedule);
+    const store = restart();
+    expect(await store.organize("a", ["a"], accept, { action: "repair" }, model)).toMatchObject({
+      history: { merged: 1, remaining: 0 },
+    });
+    const reopened = restart();
+    const snapshot = await reopened.read();
+    expect(snapshot.entries).toMatchObject([{ key: "주간 회의 일정", text: newSchedule }]);
+    expect(catalog.inference(snapshot.entries[0])?.evidence).toMatchObject([{ messageId: "a-3" }]);
+    const { withOwnerMemory } = await import("./owner-memory.js");
+    const delivered = String(withOwnerMemory("매주 회의 날짜", snapshot, "매주 회의 날짜"));
+    expect(delivered).toContain("금요일");
+    expect(delivered).not.toContain("수요일");
+    await reopened.organize("a", ["a"], accept, { action: "repair" }, model);
+    expect((await reopened.read()).revision).toBe(snapshot.revision);
+    expect(await reopened.repairBatch(["a"], accept, model, false)).toBe(false);
+  },
+);
+test("different teams with the same generated title keep independent decisions", async () => {
+  const { memory, db, accept, restart } = await fixture();
+  seedExchange(db, 1, "기획팀 주간 회의는 매주 수요일 오전으로 정했어.", "확인");
+  await memory.organize(
+    "a",
+    ["a"],
+    accept,
+    { action: "repair" },
+    scheduleReview("주간 회의 일정", "기획팀 " + oldSchedule),
+  );
+  seedExchange(db, 3, "디자인팀 주간 회의는 매주 금요일 오후로 변경했어.", "확인");
+  await restart().organize(
+    "a",
+    ["a"],
+    accept,
+    { action: "repair" },
+    scheduleReview("주간 회의 일정", "디자인팀 " + newSchedule),
+  );
+  expect((await restart().read()).entries.map((e) => e.text)).toEqual([
+    "기획팀 " + oldSchedule,
+    "디자인팀 " + newSchedule,
+  ]);
+});
+test("a new title cannot override a manually edited decision", async () => {
+  const { memory, db, accept, restart } = await fixture();
+  await memory.apply({ kind: "save", key: "약속", text: oldSchedule }, accept);
+  seedExchange(db, 1, scheduleChange, "확인");
+  await restart().organize(
+    "a",
+    ["a"],
+    accept,
+    { action: "repair" },
+    scheduleReview("새 약속", newSchedule),
+  );
+  expect((await restart().read()).entries).toMatchObject([
+    { text: oldSchedule, source: { kind: "settings" } },
+  ]);
+});
+
+test("explicit repair revisits a mistaken source despite a newer unrelated request", async () => {
+  const { db, memory, restart, accept, catalog } = await fixture();
+  seedExchange(db, 1, "주간 회의는 매주 금요일 오후로 정했어.", "확인");
+  // Simulate a legacy notebook. The current validator must reject a wrong day.
+  const origin = { agentId: "a", messageId: "a-1" };
+  await memory.apply(
+    { kind: "save", key: "주간 회의 일정", text: oldSchedule },
+    accept,
+    origin,
+    true,
+    {
+      confidence: "moderate",
+      evidence: [{ ...origin, at: catalog.recoveryPage("a")!.rows[0].at }],
+    },
+    true,
+  );
+  await memory.organize(
+    "a",
+    ["a"],
+    accept,
+    { action: "repair" },
+    scheduleReview("주간 회의 일정", oldSchedule, true),
+  );
+  expect((await memory.read()).entries[0].text).toBe(oldSchedule);
+  seedExchange(db, 3, "기억을 다시 정리해줘.", "확인");
+  const model = scheduleReview("정기 미팅", "주간 회의는 매주 금요일 오후에 진행한다.", true);
+  await restart().organize("a", ["a"], accept, { action: "repair" }, model);
+  expect((await restart().read()).entries).toMatchObject([
+    { text: "주간 회의는 매주 금요일 오후에 진행한다." },
+  ]);
+});
+test("a verified correction retires an existing stale twin without advancing deletion boundary", async () => {
+  const { db, memory, restart, accept } = await fixture();
+  seedExchange(db, 1, "주간 회의는 매주 수요일 오전으로 정했어.", "확인");
+  seedExchange(db, 3, scheduleChange, "확인");
+  const review = historyModel(async () => ({
+    notes: [
+      { key: "일정", text: oldSchedule, kind: "decision", sources: [0] },
+      { key: "요일", text: newSchedule, kind: "decision", sources: [1] },
+    ],
+  }));
+  const origin = { agentId: "a", messageId: "a-1" };
+  const other = { agentId: "a", messageId: "a-3" };
+  const at = Date.now() - 2 * 86400000;
+  await memory.apply(
+    { kind: "save", key: "일정", text: oldSchedule },
+    accept,
+    origin,
+    true,
+    { confidence: "moderate", evidence: [{ ...origin, at }] },
+    true,
+  );
+  await memory.apply(
+    { kind: "save", key: "요일", text: newSchedule },
+    accept,
+    other,
+    true,
+    { confidence: "moderate", evidence: [{ ...other, at: at + 1 }] },
+    true,
+  );
+  const previous = await memory.read();
+  expect(previous.entries).toHaveLength(2);
+  await restart().organize("a", ["a"], accept, { action: "repair" }, review);
+  const result = await restart().read();
+  expect(result.entries).toMatchObject([{ key: "요일", text: newSchedule }]);
+  expect(result.recoveryAfter).toEqual(previous.recoveryAfter);
+});
+test("an exhausted empty batch does not block correction of an existing memory on another page", async () => {
+  const { db, memory, restart, accept } = await fixture();
+  seedExchange(db, 1, "주간 회의는 매주 수요일 오전으로 정했어.", "확인");
+  seedExchange(db, 3, scheduleChange, "확인");
+  seedHistory(
+    db,
+    "a",
+    1,
+    [...Array<string>(30).fill("어때?"), "기획팀 예산을 올해부터 변경했어."],
+    5,
+  );
+  const repair = async (m: OwnerMemory, g: ReturnType<typeof historyModel>) =>
+    m.organize("a", ["a"], accept, { action: "repair" }, g);
+  await repair(memory, scheduleReview("회의 일정", oldSchedule, true));
+  const empty = historyModel(async () => ({ notes: [] }));
+  await memory.repairBatch(["a"], accept, empty, false);
+  expect(memory.historyProgress()?.deferredBatches).toBe(1);
+  expect(await repair(restart(), empty)).toMatchObject({ history: { unresolved: 1 } });
+  const store = restart();
+  const review = vi.fn<import("./memory-backfill.js").ReviewHistory>(async (turns) => {
+    expect(turns[1].request).toBe(scheduleChange);
+    return { notes: [{ kind: "decision", text: newSchedule, key: "새 일정", sources: [1] }] };
+  });
+  const model = historyModel(review);
+  await repair(store, model);
+  await store.repairBatch(["a"], accept, model, false);
+  expect(review).toHaveBeenCalledTimes(1);
+  expect(store.historyProgress()).toMatchObject({
+    remaining: 0,
+    unresolved: 1,
+    deferredBatches: 0,
+  });
+  expect((await restart().read()).entries).toMatchObject([{ text: newSchedule }]);
+});
+
+test("history grounds a single natural statement independently of labels and neighboring questions", async () => {
+  const { memory, db, accept, restart, catalog } = await fixture();
+  seedExchange(
+    db,
+    1,
+    "사진 보정은 자연스러운 색감 쪽이 편하더라. 야간 촬영은 어떻게 해?",
+    "삼각대를 추천해.",
+  );
+  seedExchange(db, 3, "편집 작업은 노트북에서 하고 있어.", "확인");
+  const report = await memory.organize(
+    "a",
+    ["a"],
+    accept,
+    { action: "repair" },
+    historyModel(async () => ({
+      notes: [
+        {
+          kind: "preference",
+          key: "사진 취향",
+          text: "사진 보정은 자연스러운 색감을 선호한다.",
+          sources: [0],
+        },
+        { kind: "fact", key: "촬영 장비", text: "야간 촬영은 삼각대를 사용한다.", sources: [0] },
+        {
+          kind: "decision",
+          key: "작업 기기",
+          text: "편집 작업은 노트북에서 진행한다.",
+          sources: [1],
+        },
+      ],
+    })),
+  );
+  expect(report.history).toMatchObject({ created: 2, invalid: 1 });
+  const entries = (await restart().read()).entries;
+  expect(entries.map((e) => e.key)).toEqual(["사진 취향", "작업 기기"]);
+  expect(catalog.inference(entries[0])?.evidence).toHaveLength(1);
+});
+
+test("repeating a question, speculation or one-time request never grants durable evidence", async () => {
+  const { memory, db, accept } = await fixture();
+  seedHistory(db, "a", 1, [
+    "여행 중 기차 이동을 해볼까?",
+    "여행 중 기차 이동을 해볼까?",
+    "아마 여행 중 기차 이동을 좋아할 것 같아",
+    "이번만 여행 중 기차 이동을 예약해줘",
+    "여행 중 기차 이동을 예약해줘",
+  ]);
+  const result = await memory.organize(
+    "a",
+    ["a"],
+    accept,
+    { action: "repair" },
+    historyModel(async () => ({
+      notes: [
+        {
+          kind: "preference",
+          key: "교통 취향",
+          text: "여행 중 기차 이동을 선호한다.",
+          sources: [0, 1, 2, 3, 4],
+        },
+      ],
+    })),
+  );
+  expect(result.history).toMatchObject({ created: 0, invalid: 1 });
+});
+
+test.each([1, -5])(
+  "paraphrased single source with one anchor needs a positive local rerank at moderate similarity (%s)",
+  async (score) => {
+    const model = pairModel(score);
+    model.embed.mockImplementation(async (texts) =>
+      texts.map((_, i) =>
+        i === 0 ? Float32Array.of(1, 0) : Float32Array.of(0.45, Math.sqrt(1 - 0.45 ** 2)),
+      ),
+    );
+    const { memory, db, accept } = await fixture(model);
+    seedHistory(db, "a", 1, ["산책은 해가 뜨기 전에 나가는 쪽이 편하더라"]);
+    const result = await memory.organize(
+      "a",
+      ["a"],
+      accept,
+      { action: "repair" },
+      historyModel(async () => ({
+        notes: [
+          {
+            kind: "preference",
+            key: "산책 시간",
+            text: "산책은 이른 새벽에 즐긴다.",
+            sources: [0],
+          },
+        ],
+      })),
+    );
+    expect(result.history?.created).toBe(score > 0 ? 1 : 0);
+  },
+);
+test("live paraphrases can rely on strong semantic support without a shared literal word", async () => {
+  const { memory, capture, accept } = await fixture(pairModel());
+  await capture("I use a bicycle for my commute.", "a");
+  const offer = await memory.prepareSynthesis("a", await memory.read(), accept);
+  expect(offer?.evidence).toHaveLength(1);
+  expect(
+    await memory.resolveSynthesis("a", {
+      ticket: offer!.ticket,
+      action: "create",
+      key: "교통수단",
+      observation: "출퇴근할 때 자전거를 이용한다.",
+      sources: [0],
+    }),
+  ).toEqual({ saved: true });
+});
+
+test.each([
+  ["나는 아침 음료로 녹차를 좋아해.", "아침 음료로 커피를 선호한다.", false],
+  ["나는 아침 음료로 녹차를 좋아해.", "아침 음료로 녹차를 선호한다.", true],
+  ["내 사촌은 아침 음료로 녹차를 좋아해.", "사용자는 아침 음료로 녹차를 좋아한다.", false],
+  ["나는 출장 갈 때만 기차 이동을 선호해.", "기차 이동을 선호한다.", false],
+  ["나는 출장 갈 때만 기차 이동을 선호해.", "출장 갈 때만 기차 이동을 선호한다.", true],
+  ["월간 도서 예산은 20만원으로 결정했어.", "월간 도서 예산은 20달러로 결정했다.", false],
+  ["나는 종이책보다 전자책을 더 좋아해.", "전자책보다 종이책을 선호한다.", false],
+  ["나는 종이책보다 전자책을 더 좋아해.", "종이책보다 전자책을 선호한다.", true],
+  ['나는 편집 도구로 "Final Cut"을 선호해.', "편집 도구로 Final Cut을 선호한다.", true],
+  [
+    "나는 사진 보정은 자연스러운 색감이 제일 좋은 것 같아.",
+    "사진 보정은 자연스러운 색감을 선호하는 편이다.",
+    true,
+  ],
+  ["다른 사람 취향과 달리 나는 여행 중 기차 이동을 좋아해.", "여행 중 기차 이동을 선호한다.", true],
+  ["나는 여행 중 기차 이동을 좋아하는데, 표 예매 가능해?", "여행 중 기차 이동을 선호한다.", true],
+  ["I prefer dark mode if I work at night.", "When working at night I prefer dark mode.", true],
+  ["I prefer dark mode if I work at night.", "I prefer dark mode for work.", false],
+  [
+    "주간 보고서는 금요일 오전에 발송하기로 결정했어.",
+    "주간 보고서는 월요일 오전에 발송하기로 했다.",
+    false,
+  ],
+  ["나는 사진 보정에서 자연스러운 색감을 선호해.", "사진 보정에서 강렬한 색감을 선호한다.", false],
+  ["동생은 여행 중 기차 이동을 좋아해.", "사용자는 여행 중 기차 이동을 선호한다.", false],
+  ["나는 종종 여행 중 기차 이동을 선택해.", "여행 중 항상 기차 이동을 선택한다.", false],
+  [
+    "야간 작업에 한해서 편집 도구는 다크 모드를 사용해.",
+    "편집 도구는 모든 작업에서 다크 모드를 사용한다.",
+    false,
+  ],
+] as const)(
+  "live and repair share scope and attribution checks %#",
+  async (request, text, expected) => {
+    const { memory, db, accept } = await fixture(pairModel());
+    seedHistory(db, "a", 1, [request]);
+    const key = "작업 선택";
+    const report = await memory.organize(
+      "a",
+      ["a"],
+      accept,
+      { action: "repair" },
+      historyModel(async () => ({ notes: [{ key, text, kind: "preference", sources: [0] }] })),
+    );
+    expect(report.history?.created).toBe(Number(expected));
+    const engine = new ConversationConsolidator(Date.now, pairModel());
+    engine.observe({ agentId: "a", messageId: "m", at: Date.now(), text: request });
+    const snap = { enabled: true, revision: 0, entries: [] };
+    const offer = await engine.prepare("a", snap, () => true);
+    if (!offer) {
+      expect(expected).toBe(false);
+      return;
+    }
+    const result = engine.validate(
+      "a",
+      { ticket: offer.ticket, action: "create", key, observation: text, sources: [0] },
+      snap,
+    );
+    if (expected) await expect(result).resolves.toBeDefined();
+    else await expect(result).rejects.toThrow();
+  },
+);
+
+test("require both citations and one explicit accepted proposal", async () => {
+  const { memory, db, accept } = await fixture();
+  seedExchange(
+    db,
+    1,
+    "주간 보고서는 언제 보낼까?",
+    "주간 보고서는 금요일 오전에 발송하는 걸로 할까?",
+  );
+  seedExchange(db, 3, "응 그걸로 하자", "확인");
+  seedExchange(
+    db,
+    5,
+    "주간 보고서는 언제 보낼까?",
+    "주간 보고서는 금요일 또는 월요일 오전에 발송하는 걸로 할까?",
+  );
+  seedExchange(db, 7, "응 그걸로 하자", "확인");
+  const report = await memory.organize(
+    "a",
+    ["a"],
+    accept,
+    { action: "repair" },
+    historyModel(async () => ({
+      notes: [[1], [2, 3], [0, 1], [0, 1]].map((sources, i) => ({
+        kind: "decision" as const,
+        key: "발송 일정",
+        sources,
+        text: "주간 보고서는 " + (i === 2 ? "월요일" : "금요일") + " 오전에 발송하기로 결정했다.",
+      })),
+    })),
+  );
+  expect(report.history).toMatchObject({ created: 1, invalid: 3 });
+});
+
+test("a rejected durable proposal is retried once on explicit repair, with no speculative write", async () => {
+  const { memory, db, accept, restart } = await fixture();
+  seedExchange(db, 1, "주간 보고서는 금요일 오전에 발송하기로 결정했어.", "확인");
+  const wrong = scheduleReview("발송 일정", "주간 보고서는 월요일 오전에 발송하기로 했다.", true);
+  await memory.organize("a", ["a"], accept, { action: "repair" }, wrong);
+  expect((await memory.read()).entries).toHaveLength(0);
+  expect(memory.historyProgress()?.deferredBatches).toBe(1);
+  const next = restart();
+  await next.organize("a", ["a"], accept, { action: "repair" }, wrong);
+  expect(next.historyProgress()).toMatchObject({ deferredBatches: 0, unresolved: 1 });
+  expect((await next.read()).entries).toHaveLength(0);
+});

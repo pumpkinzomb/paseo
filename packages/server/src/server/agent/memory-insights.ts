@@ -1,3 +1,4 @@
+import { traceLinks } from "./memory-graph.js";
 import type { OwnerMemorySnapshot } from "@getpaseo/protocol/messages";
 import type { Inference } from "./memory-synthesis.js";
 import { credentialLabel, containsCredential, personalFact } from "./memory-facts.js";
@@ -125,7 +126,15 @@ export function notebookInsights(
       strength = refs.size >= 3 && independent ? "strong" : "supported";
       if (now - last > 90 * day) strength = "aging";
     }
-    return { key: note.key, related, lastConfirmed: last, evidence: refs.size, strength };
+    return traceLinks(
+      { key: note.key, related, lastConfirmed: last, evidence: refs.size, strength },
+      (key) => {
+        const j = headings.get(key)!;
+        if (direct[i].has(j)) return "reference";
+        for (const ref of refs) if (data[j].refs.has(ref)) return "sharedSource";
+        return semantic?.get(note.key)?.includes(key) ? "semantic" : "lexical";
+      },
+    );
   });
 }
 function clean(text: string) {

@@ -1,4 +1,10 @@
-import { explicitEvidence } from "./memory-evidence.js";
+import {
+  explicitEvidence,
+  compatibleClaim,
+  preservesScope,
+  sourceStatements,
+  standaloneSignal,
+} from "./memory-evidence.js";
 import { cleanObservation, privateValue, withoutPrivateValues } from "./memory-redaction.js";
 import { informativeObservation } from "./memory-topics.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -99,6 +105,9 @@ function durableStatement(message: string) {
     )
   )
     return;
+  const claims = sourceStatements(message).filter((t) => eligibleExcerpt(t) && standaloneSignal(t));
+  if (claims.length === 1 && /(?:좋아해|선호해|좋아하는 편이|선호하는 편이)/u.test(claims[0]))
+    return claims[0];
   const sentences = message
     .split(
       /(?<=[.!?。！？])\s+|[\r\n]+|(?<=선호해|좋겠어|편해|중요해|좋아|결정했어|하자)\s+(?=(?:너는|그럼|어떻게|어떤|혹시|이거|그건|뭐가))/u,
@@ -220,6 +229,21 @@ export function overlap(a: string, b: string) {
   const bWords = words(normalizeReplyPreference(b));
   return [...words(normalizeReplyPreference(a))].filter((x) => bWords.has(x)).length;
 }
+// For paraphrases require both local similarity and an independent rerank.
+export function semanticSupport(r: { score?: number; similarity: number; shared: number }) {
+  return (
+    r.score !== undefined &&
+    r.score >= -3 &&
+    (r.similarity >= 0.48 || (r.shared > 0 && r.similarity >= 0.42 && r.score >= 0))
+  );
+}
+export function supportsClaim(r: { score?: number; similarity: number; shared: number }) {
+  return r.score === undefined
+    ? r.shared >= 2 || (r.shared > 0 && r.similarity >= 0.5)
+    : // A weak rerank alone cannot veto a paraphrase corroborated by
+      // independent embedding similarity and multiple lexical anchors.
+      (r.shared >= 2 && (r.score >= -3 || r.similarity >= 0.42)) || semanticSupport(r);
+}
 export async function compareMemoryEvidence(
   model: Embedder | undefined,
   query: string,
@@ -259,7 +283,7 @@ export async function compareMemoryEvidence(
 }
 const same = (a: string, b: string) =>
   a.toLowerCase().replace(/[\s\p{P}]/gu, "") === b.toLowerCase().replace(/[\s\p{P}]/gu, "");
-const replacement =
+export const replacement =
   /(이제부터|바꿔|변경|대신|앞으로는|바꿨|정정|더 이상|instead|no longer|switch|changed|from now on)/iu;
 const negative = /(않|말아|하지\s*마|싫|안 해|금지|제외|아니야|아니다|never|don't|\bnot\b|avoid)/iu;
 // Extract only a statement independently supported by another owner message.
@@ -355,6 +379,8 @@ export class ConversationConsolidator {
     }));
   }
   observe(item: Evidence) {
+    const excerpt = decisionExcerpt(item.text);
+    if (excerpt) item = { ...item, text: excerpt };
     if (
       item.at <= this.now() - 14 * 86400000 ||
       !eligibleExcerpt(item.text) ||
@@ -383,7 +409,7 @@ export class ConversationConsolidator {
     if (
       !snapshot.enabled ||
       !last ||
-      (items.length === 1 && !explicitEvidence(last.text)) ||
+      (items.length === 1 && !standaloneSignal(last.text)) ||
       last.at <= this.offeredAt ||
       (this.lastIssued && this.now() - this.lastIssued < 300000)
     )
@@ -421,7 +447,7 @@ export class ConversationConsolidator {
       .slice(0, 5)
       .map((r) => previous[r.index])
       .sort((a, b) => a.at - b.at);
-    if (!facts.length && !explicitEvidence(last.text)) return;
+    if (!facts.length && !standaloneSignal(last.text)) return;
     facts.push(last);
     const related = ranks
       .filter((r) => r.index >= previous.length)
@@ -601,17 +627,21 @@ export class ConversationConsolidator {
       text,
       selected.map((f) => f.text),
     );
+    // Multiple independent clauses may each support only part of a contrast.
+    // compareMemoryEvidence has already ranked them and rejected weak matches.
     const facts = selected.filter((_, i) => supported.some((r) => r.index === i));
     if (
       !active() ||
       !enoughEvidence(offer, facts) ||
+      (facts.length === 1 && !supported.some(supportsClaim)) ||
       (offer.historical &&
         !supported.every((r) => r.score !== undefined && r.score >= -3 && r.similarity >= 0.48))
     )
       throw new SynthesisSkipped("Insufficient semantic support");
     checkOmissions(offer, selected, facts, text, input.action);
-    const corpus = checkDetails(text, prior, facts, input);
-    if (!overlap(text, corpus)) throw new SynthesisSkipped("Insufficient semantic support");
+    checkDetails(text, prior, facts, input);
+    if (facts.some((f) => !compatibleClaim(f.text, text)))
+      throw new SynthesisSkipped("Conflicting evidence");
     return {
       key,
       text,
@@ -660,7 +690,7 @@ function checkOmissions(
 function enoughEvidence(offer: Offer, facts: Evidence[]) {
   return (
     facts.length >= 2 ||
-    (!offer.historical && facts.length === 1 && explicitEvidence(facts[0].text))
+    (!offer.historical && facts.length === 1 && sourceStatements(facts[0].text).length > 0)
   );
 }
 function selectedFacts(offer: Offer, input: Decision, snapshot: OwnerMemorySnapshot) {
@@ -713,5 +743,6 @@ function checkDetails(text: string, prior: Entry | undefined, facts: Evidence[],
     )
   )
     throw new SynthesisSkipped("Unverified number");
+  if (!preservesScope([corpus], text)) throw new SynthesisSkipped("Unverified scope or frequency");
   return corpus;
 }

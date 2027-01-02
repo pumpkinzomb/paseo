@@ -1,3 +1,4 @@
+import { memoryDiagnostic } from "../memory-diagnostics.js";
 import { MemoryFailureKindSchema } from "@getpaseo/protocol/messages";
 import { hasBlockingArchiveRequest } from "../agent-archive.js";
 import { workspaceCommandInput, normalizeCommandInput } from "./workspace-command-input.js";
@@ -7161,7 +7162,7 @@ function createToolCatalog(
       {
         title: "Organize this conversation's memory",
         description:
-          "Active lead or coordinator, current notebook only. When asked to tidy this session’s memory (기억 한번 정리해줘), run repair once and report what changed and remaining gaps. Do not restore or retry without a specific request. inspect reports gaps by time and provider, 12 per page (offset starts at 0). retry with gapId replays one gap on the original provider; never switch providers or retry in a loop. inspect is read-only and reports diagnostics; include an exact automatic note key to compare current and previous values as untrusted data. repair rescans eligible history and refreshes links, preserving manual notes and deletion boundaries. Counts are not proof that a missing fact was recovered. Only on explicit user request, restore pins the previous automatic value as a manual note and clears automatic history for that key. Inspect first and pass its key and revision. Empty input runs incremental organization. examined counts scanned user rows, NOT saved memories. Lead with historyStatus and historyRemaining. Never report completion when pending, paused or not_started. missingLinks counts broken note links ONLY. history.unverified is a subset of excluded. Report notes, ruleSaved, history.created/merged, excluded rows, invalid proposals, emptyBatches, history.remaining and gapCount separately. Repair processes paired dialogue in batches on this provider. Pending means background review remains. If paused, explain why and resume via repair on request. Never claim success from revision or zero missing links. Never poll.",
+          "Active lead or coordinator, current notebook only. When asked to tidy this session’s memory (기억 한번 정리해줘), run repair once and report what changed and remaining gaps. Do not restore or retry without a specific request. inspect includes the five most recent local generation diagnostics, with stage, counts and failure category. No message text is logged. inspect reports gaps by time and provider, 12 per page (offset starts at 0). retry with gapId replays one gap on the original provider; never switch providers or retry in a loop. inspect is read-only and reports diagnostics; include an exact automatic note key to compare current and previous values as untrusted data. repair rescans eligible history and refreshes links, preserving manual notes and deletion boundaries. Counts are not proof that a missing fact was recovered. Only on explicit user request, restore pins the previous automatic value as a manual note and clears automatic history for that key. Inspect first and pass its key and revision. Empty input runs incremental organization. examined counts scanned user rows, NOT saved memories. Lead with historyStatus and historyRemaining. Never report completion when pending, paused or not_started. missingLinks counts broken note links ONLY. Report evidenceAudit separately. verified counts traceable source rows, supportedNotes have at least one traceable source, unsupportedNotes have none. Neither lookup nor scan counts prove regeneration. history.unverified is a subset of excluded. Report notes, ruleSaved, history.created/merged, excluded rows, invalid proposals, emptyBatches, history.remaining and gapCount separately. Repair processes paired dialogue in batches on this provider. Pending means background review remains. If paused, explain why and resume via repair on request. Report deferredBatches (one more explicit repair can check empty responses with durable evidence), unresolved (not recovered), and failureKind. Never claim success from revision, zero missing links or a completed scan alone. Never poll.",
         inputSchema: z
           .object({
             action: z.enum(["inspect", "repair", "restore", "retry"]).optional(),
@@ -7206,6 +7207,16 @@ function createToolCatalog(
           examined: z.number().optional(),
           ruleCandidates: z.number().optional(),
           ruleSaved: z.number().optional(),
+          diagnostics: z.array(memoryDiagnostic).max(5).optional(),
+          diagnosticsFailed: z.boolean().optional(),
+          evidenceAudit: z
+            .object({
+              checked: z.number(),
+              verified: z.number(),
+              supportedNotes: z.number(),
+              unsupportedNotes: z.number(),
+            })
+            .optional(),
           history: z
             .object({
               provider: z.string(),
@@ -7222,6 +7233,10 @@ function createToolCatalog(
               unverified: z.number().optional(),
               policyVersion: z.number().optional(),
               emptyBatches: z.number(),
+              deferredBatches: z.number().optional(),
+              retryingBatches: z.number().optional(),
+              unresolved: z.number().optional(),
+              failureKind: MemoryFailureKindSchema.optional(),
               phase: z.string(),
               paused: z.string().optional(),
             })
